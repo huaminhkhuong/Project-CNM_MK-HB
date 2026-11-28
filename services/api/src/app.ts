@@ -78,9 +78,11 @@ export function createApp() {
   // 3. Input Sanitization against XSS & script injection
   app.use(sanitizeInputMiddleware);
 
-  // Swagger API Documentation Page
-  app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
-  app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+  // Swagger API Documentation Page (disabled in production to prevent public schema & credential exposure)
+  if (!isProd) {
+    app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+    app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+  }
 
   app.use("/api", (_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");

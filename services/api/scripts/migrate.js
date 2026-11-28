@@ -105,6 +105,10 @@ async function runCanonicalMigrations() {
   try {
     connection = await pool.getConnection();
   } catch (err) {
+    if (process.env.NODE_ENV === "production") {
+      console.error(`❌ [Migration] Could not connect to MySQL at ${process.env.DB_HOST || "127.0.0.1"}:${process.env.DB_PORT || 3306} (${err.message}).`);
+      process.exit(1);
+    }
     console.warn(`⚠️ [Migration] Could not connect to MySQL at ${process.env.DB_HOST || "127.0.0.1"}:${process.env.DB_PORT || 3307} (${err.message}).`);
     console.warn("⚠️ [Migration] Skipping schema migration for now. Backend server will start and wait for MySQL.");
     return;
@@ -436,7 +440,19 @@ async function runCanonicalMigrations() {
     }
     console.log("✅ [Migration] Ensured P2-02 integrity constraints, unique indexes, WarrantyRequest FKs & DATETIME coupons.");
 
-    // 9. Seed default system_settings
+    // 9. Ensure core RBAC roles exist idempotently (prevents 500 Role CUSTOMER not found on fresh VPS boot)
+    if (await hasTable(connection, "roles")) {
+      const CORE_ROLES = ["ADMIN", "CUSTOMER", "SALES_STAFF", "TECH_STAFF", "STAFF"];
+      for (const roleName of CORE_ROLES) {
+        const [existingRole] = await connection.query("SELECT id FROM roles WHERE name = ? LIMIT 1", [roleName]);
+        if (!Array.isArray(existingRole) || existingRole.length === 0) {
+          await connection.query("INSERT INTO roles (name) VALUES (?)", [roleName]);
+        }
+      }
+      console.log("✅ [Migration] Ensured core RBAC roles (ADMIN, CUSTOMER, SALES_STAFF, TECH_STAFF, STAFF).");
+    }
+
+    // 10. Seed default system_settings
     for (const item of DEFAULT_SETTINGS) {
       await connection.query(
         `

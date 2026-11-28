@@ -19,9 +19,17 @@ function normalizePaymentStatus(status) {
   return normalized;
 }
 
+function normalizeBackendOrigin(raw) {
+  const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return "";
+  }
+  return trimmed.replace(/\/api$/i, "").replace(/\/+$/, "");
+}
+
 function getBackendBaseUrl(reqOrBaseUrl = null) {
   if (typeof reqOrBaseUrl === "string" && reqOrBaseUrl.trim()) {
-    return reqOrBaseUrl.trim().replace(/\/+$/, "");
+    return normalizeBackendOrigin(reqOrBaseUrl) || reqOrBaseUrl.trim().replace(/\/+$/, "").replace(/\/api$/i, "");
   }
 
   if (reqOrBaseUrl && typeof reqOrBaseUrl.get === "function") {
@@ -32,9 +40,13 @@ function getBackendBaseUrl(reqOrBaseUrl = null) {
     }
   }
 
-  const backend = env.backendUrl || env.apiBaseUrl || process.env.BACKEND_URL || process.env.API_BASE_URL;
+  const backend =
+    normalizeBackendOrigin(process.env.BACKEND_URL) ||
+    normalizeBackendOrigin(env.backendUrl) ||
+    normalizeBackendOrigin(process.env.API_BASE_URL) ||
+    normalizeBackendOrigin(env.apiBaseUrl);
   if (backend) {
-    return backend.trim().replace(/\/+$/, "");
+    return backend;
   }
 
   const port = env.port || process.env.PORT || 4000;

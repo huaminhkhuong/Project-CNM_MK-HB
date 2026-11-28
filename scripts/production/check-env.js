@@ -5,21 +5,24 @@ const envFile = process.env.ENV_FILE || ".env";
 const envPath = path.resolve(process.cwd(), envFile);
 
 const requiredKeys = [
-  "MYSQL_ROOT_PASSWORD",
-  "MYSQL_DATABASE",
-  "MYSQL_USER",
-  "MYSQL_PASSWORD",
+  "DB_NAME",
+  "DB_USER",
+  "DB_PASSWORD",
   "JWT_ACCESS_SECRET",
   "JWT_REFRESH_SECRET",
+  "AI_SERVICE_INTERNAL_KEY",
+  "AI_CONFIG_ENCRYPTION_KEY",
   "FRONTEND_URL",
+  "BACKEND_URL",
   "API_BASE_URL"
 ];
 
 const strongKeys = [
+  "DB_PASSWORD",
   "JWT_ACCESS_SECRET",
   "JWT_REFRESH_SECRET",
-  "MYSQL_ROOT_PASSWORD",
-  "MYSQL_PASSWORD"
+  "AI_SERVICE_INTERNAL_KEY",
+  "AI_CONFIG_ENCRYPTION_KEY"
 ];
 
 function parseEnv(content) {
@@ -52,10 +55,10 @@ function parseEnv(content) {
 }
 
 function isPlaceholder(value) {
-  return /^(your_|replace_|change_me)/i.test(value);
+  return /^(your_|replace_|change_me)/i.test(String(value || "").trim());
 }
 
-function assertUrl(key, value) {
+function assertHttpUrl(key, value) {
   try {
     const url = new URL(value);
     if (!["http:", "https:"].includes(url.protocol)) {
@@ -66,8 +69,16 @@ function assertUrl(key, value) {
   }
 }
 
+function assertApiBaseUrl(key, value) {
+  const trimmed = String(value || "").trim();
+  if (trimmed.startsWith("/")) {
+    return;
+  }
+  assertHttpUrl(key, trimmed);
+}
+
 if (!fs.existsSync(envPath)) {
-  console.error(`Missing ${envFile}. Copy env.production.example to .env and fill production values.`);
+  console.error(`Missing ${envFile}. Copy .env.production.example to .env and fill production values.`);
   process.exit(1);
 }
 
@@ -94,7 +105,13 @@ for (const key of strongKeys) {
   }
 }
 
-assertUrl("FRONTEND_URL", values.FRONTEND_URL);
-assertUrl("API_BASE_URL", values.API_BASE_URL);
+if (values.JWT_ACCESS_SECRET === values.JWT_REFRESH_SECRET) {
+  console.error("JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct values.");
+  process.exit(1);
+}
+
+assertHttpUrl("FRONTEND_URL", values.FRONTEND_URL);
+assertHttpUrl("BACKEND_URL", values.BACKEND_URL);
+assertApiBaseUrl("API_BASE_URL", values.API_BASE_URL);
 
 console.log("Production environment check passed.");

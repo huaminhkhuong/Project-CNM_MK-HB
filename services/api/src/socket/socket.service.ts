@@ -131,10 +131,17 @@ export function releaseStaffSession(staffName?: string | null): void {
 }
 
 export function initSocketIO(httpServer: HttpServer, frontendUrl: string): SocketIOServer {
-  const allowedOrigins =
-    env.nodeEnv === "production"
-      ? [frontendUrl].filter(Boolean)
-      : Array.from(new Set([frontendUrl, "http://localhost:5173", "http://localhost:3000"].filter(Boolean)));
+  const isProd = env.nodeEnv === "production" || process.env.NODE_ENV === "production";
+  const configuredFrontend = (frontendUrl || "").trim().replace(/\/+$/, "");
+  const extraOrigins = (process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  const allowedOrigins = isProd
+    ? Array.from(new Set([configuredFrontend, ...extraOrigins].filter(Boolean)))
+    : Array.from(
+        new Set([configuredFrontend, "http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000", ...extraOrigins].filter(Boolean))
+      );
 
   io = new SocketIOServer(httpServer, {
     cors: {

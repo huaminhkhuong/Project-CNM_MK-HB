@@ -6,4 +6,5 @@ __pycache__/
 data_store/chroma_db/
 .git/
 *.log
-
+.env
+.env.*

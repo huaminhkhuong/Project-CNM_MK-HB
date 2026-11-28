@@ -30,9 +30,6 @@ function getTransporter(): nodemailer.Transporter | null {
       auth: {
         user: env.mailUser,
         pass: env.mailPass
-      },
-      tls: {
-        rejectUnauthorized: false
       }
     });
   }

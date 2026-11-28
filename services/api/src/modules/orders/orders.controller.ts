@@ -784,7 +784,14 @@ export const createMomoUrl = asyncHandler(async (req: Request, res: Response) =>
       data: { paymentUrl: payUrl, requestId, provider: "MOMO" }
     });
   } catch (error) {
-    // Fallback to Mock Payment Mode if MoMo sandbox is unreachable
+    if (env.nodeEnv === "production" || process.env.NODE_ENV === "production") {
+      if (error instanceof AppError) {
+        throw error;
+      }
+      throw new AppError("Cổng thanh toán MoMo hiện không khả dụng, vui lòng chọn phương thức thanh toán khác.", 503);
+    }
+
+    // Fallback to Mock Payment Mode in non-production environments if MoMo sandbox is unreachable
     const frontendUrl = env.frontendUrl || process.env.FRONTEND_URL || "http://localhost:5173";
     const mockUrl = `${frontendUrl}/payment/mock?orderId=${order.id}&amount=${amount}&provider=MOMO`;
     await syncGatewayPaymentOnRedirect(order, {

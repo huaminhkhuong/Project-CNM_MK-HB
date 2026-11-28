@@ -32,6 +32,14 @@ export function isMomoConfigured(): boolean {
   return Boolean(partnerCode && accessKey && secretKey);
 }
 
+function normalizeBackendOrigin(raw?: string | null): string {
+  const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return "";
+  }
+  return trimmed.replace(/\/api$/i, "").replace(/\/+$/, "");
+}
+
 /**
  * Tạo yêu cầu thanh toán tới cổng MoMo (API v2 - HMAC SHA256)
  */
@@ -45,8 +53,13 @@ export async function generateMomoUrl(
     throw new AppError("Cổng thanh toán MoMo chưa được cấu hình đầy đủ (thiếu MOMO_PARTNER_CODE/ACCESS_KEY/SECRET_KEY)", 503);
   }
   const requestId = `MOMO_${orderId}_${Date.now()}`;
-  const redirectUrl = `${env.frontendUrl || process.env.FRONTEND_URL || "http://localhost:5173"}/payment/result`;
-  const backendBase = (env.backendUrl || process.env.BACKEND_URL || process.env.API_BASE_URL || `http://localhost:${env.port || 4000}`).replace(/\/+$/, "");
+  const redirectUrl = `${(env.frontendUrl || process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "")}/payment/result`;
+  const backendBase =
+    normalizeBackendOrigin(process.env.BACKEND_URL) ||
+    normalizeBackendOrigin(env.backendUrl) ||
+    normalizeBackendOrigin(process.env.API_BASE_URL) ||
+    normalizeBackendOrigin(env.apiBaseUrl) ||
+    `http://localhost:${env.port || 4000}`;
   const ipnUrl = `${backendBase}/api/orders/momo/ipn`;
   const requestType = "captureWallet";
   const extraData = ""; // base64 encoded strings if needed

@@ -53,6 +53,14 @@ function serializeSortedVnpayParams(sorted: Record<string, string>) {
     .join("&");
 }
 
+function normalizeBackendOrigin(raw?: string | null): string {
+  const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return "";
+  }
+  return trimmed.replace(/\/api$/i, "").replace(/\/+$/, "");
+}
+
 export function generateVnpayUrl(
   ipAddr: string,
   orderId: string,
@@ -62,13 +70,12 @@ export function generateVnpayUrl(
   const tmnCode = process.env.VNPAY_TMN_CODE || env.vnpayTmnCode;
   const secretKey = process.env.VNPAY_HASH_SECRET || env.vnpayHashSecret;
   let vnpUrl = env.vnpayUrl || process.env.VNPAY_URL || "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html";
-  const backendBase = (
-    env.backendUrl ||
-    env.apiBaseUrl ||
-    process.env.BACKEND_URL ||
-    process.env.API_BASE_URL ||
-    `http://localhost:${env.port || 4000}`
-  ).replace(/\/+$/, "");
+  const backendBase =
+    normalizeBackendOrigin(process.env.BACKEND_URL) ||
+    normalizeBackendOrigin(env.backendUrl) ||
+    normalizeBackendOrigin(process.env.API_BASE_URL) ||
+    normalizeBackendOrigin(env.apiBaseUrl) ||
+    `http://localhost:${env.port || 4000}`;
   const returnUrl = `${backendBase}/api/orders/vnpay/return`;
 
   if (!tmnCode || !secretKey) {
