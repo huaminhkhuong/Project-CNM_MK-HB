@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
 
@@ -174,6 +174,13 @@ const PAYMENT_METHOD_GUIDANCE = {
 
 const VALID_PAYMENT_METHODS = PAYMENT_METHOD_CARDS.map((option) => option.value);
 
+function generateCheckoutIdempotencyKey() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `checkout-${crypto.randomUUID()}`;
+  }
+  return `checkout-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function formatCurrency(value) {
   return Number(value || 0).toLocaleString("vi-VN");
 }
@@ -266,6 +273,7 @@ export function CheckoutPage() {
   const [loading, setLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const idempotencyKeyRef = useRef({ fingerprint: "", key: "" });
   
   // Custom toast notification state
   const [toast, setToast] = useState({ type: "", message: "" });
@@ -755,14 +763,30 @@ export function CheckoutPage() {
           }))
         : undefined;
 
-      const response = await createOrder({
+      const orderPayload = {
         shippingAddress: shippingAddressStr,
         addressId: Number(formValues.addressId),
         paymentMethod: formValues.paymentMethod,
         couponCode: appliedCoupon?.code || undefined,
         note: String(formValues.note || "").trim() || undefined,
         ...(orderItemsPayload ? { items: orderItemsPayload } : {})
+      };
+
+      const itemsFingerprint = (items || [])
+        .map((it) => `${it.productVariantId || it.variant?.id || it.id}:${it.quantity}`)
+        .join(",");
+      const currentFingerprint = JSON.stringify({ orderPayload, itemsFingerprint });
+      if (idempotencyKeyRef.current.fingerprint !== currentFingerprint || !idempotencyKeyRef.current.key) {
+        idempotencyKeyRef.current = {
+          fingerprint: currentFingerprint,
+          key: generateCheckoutIdempotencyKey()
+        };
+      }
+
+      const response = await createOrder(orderPayload, {
+        idempotencyKey: idempotencyKeyRef.current.key
       });
+      idempotencyKeyRef.current = { fingerprint: "", key: "" };
 
       const order = response?.data?.data || response?.data || response;
 
@@ -778,15 +802,30 @@ export function CheckoutPage() {
       setDirectCheckoutDraft(null);
 
       if (formValues.paymentMethod === "VNPAY") {
-        const urlRes = await createVnpayUrl(order.id, { amount: finalAmount });
-        const urlData = urlRes?.data?.data || urlRes?.data || urlRes;
-        
-        if (urlData?.paymentUrl) {
-          window.location.href = urlData.paymentUrl;
-        } else {
-          throw new Error("Lỗi VNPAY: Không lấy được paymentUrl");
+        try {
+          const urlRes = await createVnpayUrl(order.id, { amount: finalAmount });
+          const urlData = urlRes?.data?.data || urlRes?.data || urlRes;
+
+          if (urlData?.paymentUrl) {
+            window.location.href = urlData.paymentUrl;
+            return;
+          }
+          throw new Error("Không lấy được liên kết thanh toán VNPay.");
+        } catch (vnpayError) {
+          const initErr =
+            vnpayError?.response?.data?.message ||
+            vnpayError?.message ||
+            "Không thể mở cổng thanh toán VNPay lúc này. Đơn hàng đã được tạo, bạn có thể bấm thanh toán lại bên dưới.";
+          navigate(routeConfig.public.orderDetail.replace(":orderId", String(order.id)), {
+            replace: true,
+            state: {
+              createdOrderId: order.id,
+              paymentMethod: "VNPAY",
+              paymentInitError: initErr
+            }
+          });
+          return;
         }
-        return;
       }
 
       if (formValues.paymentMethod === "BANK_TRANSFER") {

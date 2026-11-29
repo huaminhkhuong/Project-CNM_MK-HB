@@ -8,7 +8,15 @@ import { getDbPool } from "../src/config/database";
 import { env, parseBooleanEnv } from "../src/config/env";
 import { prisma } from "../src/config/prisma";
 import { signAccessToken } from "../src/services/token.service";
-import { generateVnpayUrl, getVnTime, sortObject, verifyVnpayReturn } from "../src/utils/vnpay";
+import { updateOrderStatus } from "../src/modules/orders/orders.repository";
+import {
+  generateVnpayUrl,
+  getVnTime,
+  parseVnpayOrderId,
+  resolveVnpayProvider,
+  sortObject,
+  verifyVnpayReturn
+} from "../src/utils/vnpay";
 
 function signVnpayParams(params: Record<string, string>, secretKey: string) {
   const sorted = sortObject(params);
@@ -68,6 +76,20 @@ describe("VNPay verification", () => {
         queryObj[k] = v;
       });
       assert.equal(verifyVnpayReturn(queryObj), true);
+
+      // Retry-safe unique vnp_TxnRef generation & parser
+      const urlRetry = generateVnpayUrl("::1", "9876", 250000, "Thanh toán đơn hàng #9876");
+      const txnRef1 = parsed.searchParams.get("vnp_TxnRef") || "";
+      const txnRef2 = new URL(urlRetry).searchParams.get("vnp_TxnRef") || "";
+      assert.match(txnRef1, /^9876T[A-Za-z0-9]+$/);
+      assert.notEqual(txnRef1, txnRef2, "Retry VNPay URL must generate a unique vnp_TxnRef");
+      assert.equal(parseVnpayOrderId(txnRef1), 9876);
+      assert.equal(parseVnpayOrderId("9876"), 9876);
+      assert.equal(parseVnpayOrderId("9876_1732875000"), 9876);
+      assert.equal(parseVnpayOrderId("invalid"), null);
+
+      assert.equal(resolveVnpayProvider("https://sandbox.vnpayment.vn/paymentv2/vpcpay.html"), "VNPAY_SANDBOX");
+      assert.equal(resolveVnpayProvider("https://pay.vnpayment.vn/vpcpay.html"), "VNPAY");
     } finally {
       if (prevTmn === undefined) delete process.env.VNPAY_TMN_CODE;
       else process.env.VNPAY_TMN_CODE = prevTmn;
@@ -472,5 +494,98 @@ describe("Payment Hardening - VNPay IPN/Return, Mock Guard & Payments SSOT", () 
       ).catch(() => {});
       invalidatePaymentModeCache();
     }
+  });
+
+  it("serializes concurrent VNPay IPN callbacks with FOR UPDATE using retry-safe vnp_TxnRef and restores stock+payment atomically on concurrent admin cancel", async () => {
+    const [users]: any = await pool.execute("SELECT id, email FROM users ORDER BY id ASC LIMIT 1");
+    assert.ok(users.length > 0);
+    const user = users[0];
+
+    const [skus]: any = await pool.execute(
+      "SELECT id, product_id, price, stock FROM product_skus WHERE is_active = 1 AND stock >= 4 ORDER BY id ASC LIMIT 1"
+    );
+    assert.ok(skus.length > 0);
+    const sku = skus[0];
+    const customerToken = signAccessToken({ userId: String(user.id), email: user.email, role: "CUSTOMER" });
+
+    // A. Concurrent VNPay IPN race with retry-safe vnp_TxnRef ("<orderId>T<suffix>")
+    const checkoutRes = await request(app)
+      .post("/api/orders/checkout")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({
+        paymentMethod: "VNPAY",
+        shippingAddress: "Race Test - 0909333444 - Q1 HCM",
+        items: [{ productId: sku.product_id, productVariantId: sku.id, quantity: 1 }]
+      });
+    assert.equal(checkoutRes.status, 201);
+    const raceOrderId = Number(checkoutRes.body.data.id);
+    const raceExpectedVnd = Math.round(Number(checkoutRes.body.data.final_amount || sku.price));
+    createdOrderIds.push(raceOrderId);
+    stockAdjustments.push({ skuId: sku.id, delta: 1 });
+
+    const prevSecret = process.env.VNPAY_HASH_SECRET;
+    process.env.VNPAY_HASH_SECRET = "test_vnpay_secret";
+    try {
+      const retryTxnRef = `${raceOrderId}T1795840001ab`;
+      const okParams = {
+        vnp_Amount: String(raceExpectedVnd * 100),
+        vnp_ResponseCode: "00",
+        vnp_TmnCode: "TEST",
+        vnp_TransactionNo: "VNP_RACE_01",
+        vnp_TxnRef: retryTxnRef
+      };
+      const okSig = signVnpayParams(okParams, process.env.VNPAY_HASH_SECRET);
+      const queryPayload = { ...okParams, vnp_SecureHash: okSig };
+
+      const [resA, resB] = await Promise.all([
+        request(app).get("/api/orders/vnpay/ipn").query(queryPayload),
+        request(app).get("/api/orders/vnpay/ipn").query(queryPayload)
+      ]);
+      assert.equal(resA.status, 200);
+      assert.equal(resB.status, 200);
+      assert.equal(resA.body.RspCode, "00");
+      assert.equal(resB.body.RspCode, "00");
+
+      const messages = [resA.body.Message, resB.body.Message].sort();
+      assert.deepEqual(messages, ["Confirm Success", "Confirm Success (Already Paid)"]);
+
+      const [orderRows]: any = await pool.execute("SELECT status, payment_status FROM orders WHERE id = ?", [raceOrderId]);
+      assert.equal(orderRows[0].status, "PROCESSING");
+      assert.equal(orderRows[0].payment_status, "PAID");
+    } finally {
+      if (prevSecret === undefined) delete process.env.VNPAY_HASH_SECRET;
+      else process.env.VNPAY_HASH_SECRET = prevSecret;
+    }
+
+    // B. Concurrent repository updateOrderStatus(CANCELED) restores stock ONCE and cancels unpaid payment
+    const [stockBeforeRows]: any = await pool.execute("SELECT stock FROM product_skus WHERE id = ?", [sku.id]);
+    const stockBeforeCancelOrder = Number(stockBeforeRows[0].stock);
+
+    const cancelCheckoutRes = await request(app)
+      .post("/api/orders/checkout")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({
+        paymentMethod: "VNPAY",
+        shippingAddress: "Admin Cancel Atomicity - 0909333555 - Q1 HCM",
+        items: [{ productId: sku.product_id, productVariantId: sku.id, quantity: 2 }]
+      });
+    assert.equal(cancelCheckoutRes.status, 201);
+    const cancelOrderId = Number(cancelCheckoutRes.body.data.id);
+    createdOrderIds.push(cancelOrderId);
+
+    await Promise.all([
+      updateOrderStatus(cancelOrderId, "CANCELED"),
+      updateOrderStatus(cancelOrderId, "CANCELED")
+    ]);
+
+    const [stockAfterRows]: any = await pool.execute("SELECT stock FROM product_skus WHERE id = ?", [sku.id]);
+    assert.equal(
+      Number(stockAfterRows[0].stock),
+      stockBeforeCancelOrder,
+      "Concurrent updateOrderStatus(CANCELED) must restore stock exactly once"
+    );
+
+    const [payAfterCancel]: any = await pool.execute("SELECT status FROM payments WHERE order_id = ?", [cancelOrderId]);
+    assert.equal(payAfterCancel[0].status, "CANCELED");
   });
 });

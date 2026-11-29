@@ -182,13 +182,30 @@ async function runCanonicalMigrations() {
       await connection.query("ALTER TABLE orders ADD COLUMN discount_amount DECIMAL(12, 2) DEFAULT 0.00");
       console.log("✅ [Migration] Added discount_amount to orders.");
     }
+    if (!(await hasColumn(connection, "orders", "idempotency_key"))) {
+      await connection.query("ALTER TABLE orders ADD COLUMN idempotency_key VARCHAR(128) NULL");
+      console.log("✅ [Migration] Added idempotency_key to orders.");
+    }
+    if (!(await hasIndex(connection, "orders", "uq_orders_user_idempotency"))) {
+      await connection.query("ALTER TABLE orders ADD UNIQUE INDEX uq_orders_user_idempotency (user_id, idempotency_key)");
+      console.log("✅ [Migration] Added uq_orders_user_idempotency unique index to orders.");
+    }
 
-    // 2b. Ensure payments columns support long gateway URLs (VNPay > 500 chars) & proof image URLs
+    // 2b. Ensure payments columns support long gateway URLs (VNPay > 500 chars), proof image URLs, and cumulative partial payments
     if (await hasColumn(connection, "payments", "redirect_url")) {
       await connection.query("ALTER TABLE payments MODIFY COLUMN redirect_url TEXT NULL");
     }
     if (!(await hasColumn(connection, "payments", "proof_image_url"))) {
       await connection.query("ALTER TABLE payments ADD COLUMN proof_image_url VARCHAR(500) NULL");
+    }
+    if (!(await hasColumn(connection, "payments", "paid_amount"))) {
+      await connection.query("ALTER TABLE payments ADD COLUMN paid_amount DECIMAL(12, 2) NOT NULL DEFAULT 0.00 AFTER amount");
+      await connection.query("UPDATE payments SET paid_amount = amount WHERE status = 'PAID' AND paid_amount = 0");
+      console.log("✅ [Migration] Added paid_amount to payments and backfilled PAID rows.");
+    }
+    if (!(await hasColumn(connection, "payments", "received_tx_ids"))) {
+      await connection.query("ALTER TABLE payments ADD COLUMN received_tx_ids TEXT NULL AFTER transaction_code");
+      console.log("✅ [Migration] Added received_tx_ids to payments.");
     }
     if (await hasColumn(connection, "orders", "payment_proof")) {
       await connection.query("ALTER TABLE orders MODIFY COLUMN payment_proof VARCHAR(500) NULL");

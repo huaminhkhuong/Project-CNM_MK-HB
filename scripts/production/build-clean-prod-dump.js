@@ -122,6 +122,28 @@ async function main() {
       throw new Error(`Failed to import into ${STAGE_DB}: ${loadRes.stderr?.toString("utf8")}`);
     }
 
+    console.log(`[3b/6] Applying canonical schema migration (services/api/scripts/migrate.js) to ${STAGE_DB}...`);
+    const stageDbUrl = `mysql://${encodeURIComponent(cfg.user)}:${encodeURIComponent(cfg.password)}@${cfg.host}:${cfg.port}/${STAGE_DB}`;
+    const migrateRes = spawnSync(process.execPath, [path.join(rootDir, "services/api/scripts/migrate.js")], {
+      cwd: path.join(rootDir, "services/api"),
+      env: {
+        ...process.env,
+        DATABASE_URL: stageDbUrl,
+        DB_HOST: cfg.host,
+        DB_PORT: String(cfg.port),
+        DB_USER: cfg.user,
+        DB_PASSWORD: cfg.password,
+        DB_NAME: STAGE_DB
+      },
+      encoding: "utf8"
+    });
+    if (migrateRes.status !== 0) {
+      throw new Error(`Failed to migrate ${STAGE_DB}: ${migrateRes.stderr || migrateRes.stdout}`);
+    }
+    if (migrateRes.stdout) {
+      process.stdout.write(migrateRes.stdout);
+    }
+
     console.log(`[4/6] Cleaning test/demo data inside ${STAGE_DB}...`);
     await conn.query(`USE \`${STAGE_DB}\``);
     await conn.query("SET FOREIGN_KEY_CHECKS = 0");

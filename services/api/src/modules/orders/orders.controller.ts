@@ -9,20 +9,25 @@ import {
   completeDeliveredOrder,
   createOrderPaymentRecord,
   getOrderById,
+  getOrderByIdempotencyKey,
   getOrdersByUser,
+  getPaymentProviderForMethod,
   listOrders,
+  listOrdersPaginated,
   markOrderPaymentCancelled,
   markOrderPaymentFailed,
+  markOrderPaymentFailedInTx,
   markOrderPaid,
+  markOrderPaidInTx,
   normalizeOrderRecord,
   saveOrderPaymentProof,
   syncGatewayPaymentOnRedirect,
   updateOrderPaymentProofDecision,
   updateOrderStatus
 } from "./orders.repository";
-import { checkoutSchema, updateOrderStatusSchema } from "./orders.validator";
-import { generateVnpayUrl, verifyVnpayReturn } from "../../utils/vnpay";
-import { generateMomoUrl, isMomoConfigured, verifyMomoSignature } from "../../utils/momo";
+import { checkoutSchema, refundOrderPaymentSchema, switchPaymentMethodSchema, updateOrderStatusSchema } from "./orders.validator";
+import { generateVnpayUrl, parseVnpayOrderId, resolveVnpayProvider, verifyVnpayReturn } from "../../utils/vnpay";
+import { generateMomoUrl, isMomoConfigured, parseMomoOrderId, resolveMomoProvider, verifyMomoSignature } from "../../utils/momo";
 import { env } from "../../config/env";
 import jwt from "jsonwebtoken";
 import { sendEmailAsync } from "../../services/email.service";
@@ -65,10 +70,35 @@ export const checkout = asyncHandler(async (req: Request, res: Response) => {
   }
 
   const currentUser = req.user;
+  const numericUserId = Number(currentUser.userId);
+  const rawIdempotencyKey = String(req.get("Idempotency-Key") || req.get("X-Idempotency-Key") || "").trim();
+  let idempotencyKey: string | null = null;
+  if (rawIdempotencyKey) {
+    if (rawIdempotencyKey.length < 8 || rawIdempotencyKey.length > 128) {
+      throw new AppError("Idempotency-Key header must be between 8 and 128 characters", 400);
+    }
+    idempotencyKey = rawIdempotencyKey;
+  }
+
   const payload = checkoutSchema.parse(req.body);
   const directItems = Array.isArray(payload.items) && payload.items.length > 0 ? payload.items : null;
 
-  const result = await prisma.$transaction(async (tx: any) => {
+  if (idempotencyKey) {
+    const existingOrder = await getOrderByIdempotencyKey(numericUserId, idempotencyKey);
+    if (existingOrder) {
+      res.setHeader("Idempotency-Replayed", "true");
+      res.status(200).json({
+        success: true,
+        replayed: true,
+        data: await normalizeOrderRecord(existingOrder)
+      });
+      return;
+    }
+  }
+
+  let result: any;
+  try {
+    result = await prisma.$transaction(async (tx: any) => {
     let cartId: number | null = null;
     let orderSourceItems: Array<{
       product_variant_id: number;
@@ -251,6 +281,7 @@ export const checkout = asyncHandler(async (req: Request, res: Response) => {
         payment_status: payload.paymentMethod === "COD" ? "UNPAID" : "PENDING_GATEWAY",
         status: "PENDING",
         note: payload.note || null,
+        idempotency_key: idempotencyKey,
         created_at: new Date(),
         updated_at: new Date()
       }
@@ -328,6 +359,21 @@ export const checkout = asyncHandler(async (req: Request, res: Response) => {
 
     return createdOrder;
   });
+  } catch (checkoutErr: any) {
+    if (idempotencyKey) {
+      const existingAfterRace = await getOrderByIdempotencyKey(numericUserId, idempotencyKey).catch(() => null);
+      if (existingAfterRace) {
+        res.setHeader("Idempotency-Replayed", "true");
+        res.status(200).json({
+          success: true,
+          replayed: true,
+          data: await normalizeOrderRecord(existingAfterRace)
+        });
+        return;
+      }
+    }
+    throw checkoutErr;
+  }
 
   const normalizedOrder = await normalizeOrderRecord(result);
 
@@ -470,12 +516,41 @@ export const getOrderDetail = asyncHandler(async (req: Request, res: Response) =
   });
 });
 
-export const getAllOrders = asyncHandler(async (_req: Request, res: Response) => {
-  const orders = await listOrders();
+export const getAllOrders = asyncHandler(async (req: Request, res: Response) => {
+  const hasServerFilterOrPagination = Boolean(
+    req.query.page ||
+      req.query.limit ||
+      req.query.paymentMethod ||
+      req.query.paymentStatus ||
+      req.query.status ||
+      req.query.reconciliation ||
+      req.query.search
+  );
+
+  if (!hasServerFilterOrPagination) {
+    const orders = await listOrders();
+    res.status(200).json({
+      success: true,
+      data: await Promise.all(orders.map((order) => normalizeOrderRecord(order)))
+    });
+    return;
+  }
+
+  const { orders, pagination, summary } = await listOrdersPaginated({
+    page: req.query.page ? Number(req.query.page) : 1,
+    limit: req.query.limit ? Number(req.query.limit) : 15,
+    paymentMethod: req.query.paymentMethod ? String(req.query.paymentMethod) : undefined,
+    paymentStatus: req.query.paymentStatus ? String(req.query.paymentStatus) : undefined,
+    status: req.query.status ? String(req.query.status) : undefined,
+    reconciliation: req.query.reconciliation ? String(req.query.reconciliation) : undefined,
+    search: req.query.search ? String(req.query.search) : undefined
+  });
 
   res.status(200).json({
     success: true,
-    data: await Promise.all(orders.map((order) => normalizeOrderRecord(order)))
+    data: await Promise.all(orders.map((order) => normalizeOrderRecord(order))),
+    pagination,
+    summary
   });
 });
 
@@ -580,7 +655,7 @@ export const patchOrderStatus = asyncHandler(async (req: Request, res: Response)
       await tx.payment.updateMany({
         where: {
           order_id: orderId,
-          status: { in: ["PENDING_GATEWAY", "UNPAID", "AWAITING_ADMIN_CONFIRMATION"] }
+          status: { in: ["PENDING_GATEWAY", "UNPAID", "AWAITING_ADMIN_CONFIRMATION", "FAILED"] }
         },
         data: { status: "CANCELED", updated_at: new Date() }
       }).catch(() => {});
@@ -693,7 +768,7 @@ export const payOrderMock = asyncHandler(async (req: Request, res: Response) => 
   res.status(200).json({
     success: true,
     data: await normalizeOrderRecord(paid),
-    message: "Payment confirmed (mock)"
+    message: "Payment confirmed by staff/admin"
   });
 });
 
@@ -743,10 +818,11 @@ export const createVnpayUrl = asyncHandler(async (req: Request, res: Response) =
     `Thanh toan don hang ${order.id}`
   );
 
+  const vnpayProvider = resolveVnpayProvider();
   await syncGatewayPaymentOnRedirect(order, {
     redirectUrl: url,
-    provider: "VNPAY_SANDBOX",
-    note: "VNPay sandbox URL generated"
+    provider: vnpayProvider,
+    note: vnpayProvider === "VNPAY_SANDBOX" ? "VNPay sandbox URL generated" : "VNPay payment URL generated"
   });
 
   res.status(200).json({
@@ -774,10 +850,11 @@ export const createMomoUrl = asyncHandler(async (req: Request, res: Response) =>
 
   try {
     const { payUrl, requestId } = await generateMomoUrl(String(order.id), amount, orderInfo);
+    const momoProvider = resolveMomoProvider();
     await syncGatewayPaymentOnRedirect(order, {
       redirectUrl: payUrl,
-      provider: "MOMO_SANDBOX",
-      note: "MoMo sandbox URL generated"
+      provider: momoProvider,
+      note: momoProvider === "MOMO_SANDBOX" ? "MoMo sandbox URL generated" : "MoMo payment URL generated"
     });
     res.status(200).json({
       success: true,
@@ -1049,7 +1126,9 @@ function getVnpayFailureReason(responseCode: string): string {
 
 async function processVnpayCallback(vnp_Params: Record<string, any>) {
   const isSecure = verifyVnpayReturn(vnp_Params);
-  const rawOrderId = String(vnp_Params["vnp_TxnRef"] || "").trim();
+  const rawTxnRef = String(vnp_Params["vnp_TxnRef"] || "").trim();
+  const parsedOrderId = parseVnpayOrderId(rawTxnRef);
+  const normalizedOrderIdStr = parsedOrderId ? String(parsedOrderId) : rawTxnRef;
 
   if (!isSecure) {
     return {
@@ -1057,97 +1136,155 @@ async function processVnpayCallback(vnp_Params: Record<string, any>) {
       rspCode: "97",
       rspMessage: "Invalid checksum",
       reason: "invalid_signature",
-      orderId: rawOrderId
+      orderId: normalizedOrderIdStr
     };
   }
 
-  const parsedOrderId = parseInt(rawOrderId, 10);
-  if (!Number.isInteger(parsedOrderId) || parsedOrderId <= 0) {
+  if (!parsedOrderId) {
     return {
       ok: false,
       rspCode: "01",
       rspMessage: "Order not found",
       reason: "order_not_found",
-      orderId: rawOrderId
-    };
-  }
-
-  const order = await getOrderById(parsedOrderId);
-  if (!order) {
-    return {
-      ok: false,
-      rspCode: "01",
-      rspMessage: "Order not found",
-      reason: "order_not_found",
-      orderId: rawOrderId
+      orderId: rawTxnRef
     };
   }
 
   const vnpAmountRaw = Number(vnp_Params["vnp_Amount"]);
   const vnpAmountVnd = Math.round(vnpAmountRaw / 100);
-  const expectedAmountVnd = Math.round(Number(order.final_amount ?? order.total_amount ?? 0));
-  if (!Number.isFinite(vnpAmountRaw) || vnpAmountVnd !== expectedAmountVnd) {
+  const responseCode = String(vnp_Params["vnp_ResponseCode"] || "").trim();
+  const vnpTxnNo = String(vnp_Params["vnp_TransactionNo"] || "").trim();
+  const vnpayProvider = resolveVnpayProvider();
+
+  // Single atomic row-locked transaction: prevents IPN + Return double-processing & timeout worker races
+  const txOutcome = await prisma.$transaction(async (tx: any) => {
+    const lockedRows = (await tx.$queryRawUnsafe(
+      `SELECT id, user_id, status, payment_status, final_amount, total_amount FROM orders WHERE id = ? FOR UPDATE`,
+      parsedOrderId
+    )) as Array<{
+      id: number;
+      user_id: number | null;
+      status: string | null;
+      payment_status: string | null;
+      final_amount: number | string | null;
+      total_amount: number | string | null;
+    }>;
+
+    const lockedOrder = lockedRows[0];
+    if (!lockedOrder) {
+      return { outcome: "NOT_FOUND" as const };
+    }
+
+    const expectedAmountVnd = Math.round(Number(lockedOrder.final_amount ?? lockedOrder.total_amount ?? 0));
+    if (!Number.isFinite(vnpAmountRaw) || vnpAmountVnd !== expectedAmountVnd) {
+      return { outcome: "INVALID_AMOUNT" as const, orderId: String(lockedOrder.id) };
+    }
+
+    const normalizedOrderStatus = String(lockedOrder.status || "").toUpperCase();
+    const normalizedPaymentStatus = String(lockedOrder.payment_status || "").toUpperCase();
+    if (normalizedOrderStatus === "CANCELED" || normalizedPaymentStatus === "EXPIRED") {
+      return { outcome: "CANCELED" as const, orderId: String(lockedOrder.id) };
+    }
+
+    if (responseCode === "00") {
+      if (normalizedPaymentStatus === "PAID") {
+        return { outcome: "ALREADY_PAID" as const, orderId: String(lockedOrder.id) };
+      }
+
+      const updated = await markOrderPaidInTx(tx, lockedOrder.id, {
+        transactionCode: vnpTxnNo || `VNPAY-${lockedOrder.id}-${Date.now()}`,
+        provider: vnpayProvider,
+        note: "Confirmed via VNPay"
+      });
+
+      return {
+        outcome: "PAID_NOW" as const,
+        orderId: String(lockedOrder.id),
+        userId: lockedOrder.user_id,
+        status: updated.status,
+        paymentStatus: updated.payment_status,
+        finalAmount: expectedAmountVnd
+      };
+    }
+
+    if (normalizedPaymentStatus !== "PAID") {
+      await markOrderPaymentFailedInTx(tx, lockedOrder.id, {
+        transactionCode: vnpTxnNo || null,
+        provider: vnpayProvider,
+        note: `VNPay failed with code ${responseCode || "UNKNOWN"}`
+      });
+      return {
+        outcome: "FAILED_NOW" as const,
+        orderId: String(lockedOrder.id),
+        userId: lockedOrder.user_id,
+        status: lockedOrder.status,
+        previousPaymentStatus: normalizedPaymentStatus
+      };
+    }
+
+    return { outcome: "IGNORED_FAILED_ALREADY_PAID" as const, orderId: String(lockedOrder.id) };
+  });
+
+  if (txOutcome.outcome === "NOT_FOUND") {
+    return {
+      ok: false,
+      rspCode: "01",
+      rspMessage: "Order not found",
+      reason: "order_not_found",
+      orderId: normalizedOrderIdStr
+    };
+  }
+
+  if (txOutcome.outcome === "INVALID_AMOUNT") {
     return {
       ok: false,
       rspCode: "04",
       rspMessage: "Invalid amount",
       reason: "invalid_amount",
-      orderId: String(order.id)
+      orderId: txOutcome.orderId
     };
   }
 
-  const normalizedOrderStatus = String(order.status || "").toUpperCase();
-  const normalizedPaymentStatus = String(order.payment_status || "").toUpperCase();
-  if (normalizedOrderStatus === "CANCELED" || normalizedPaymentStatus === "EXPIRED") {
+  if (txOutcome.outcome === "CANCELED") {
     return {
       ok: false,
       rspCode: "02",
       rspMessage: "Order already canceled or expired",
       reason: "order_canceled",
-      orderId: String(order.id)
+      orderId: txOutcome.orderId
     };
   }
 
-  const responseCode = String(vnp_Params["vnp_ResponseCode"] || "").trim();
-  const vnpTxnNo = String(vnp_Params["vnp_TransactionNo"] || "").trim();
+  if (txOutcome.outcome === "ALREADY_PAID") {
+    return {
+      ok: true,
+      alreadyPaid: true,
+      rspCode: "00",
+      rspMessage: "Confirm Success (Already Paid)",
+      reason: "",
+      orderId: txOutcome.orderId
+    };
+  }
 
-  if (responseCode === "00") {
-    if (normalizedPaymentStatus === "PAID") {
-      return {
-        ok: true,
-        alreadyPaid: true,
-        rspCode: "00",
-        rspMessage: "Confirm Success (Already Paid)",
-        reason: "",
-        orderId: String(order.id)
-      };
-    }
-
-    await markOrderPaid(order.id, {
-      transactionCode: vnpTxnNo || `VNPAY-${order.id}-${Date.now()}`,
-      provider: "VNPAY_SANDBOX",
-      note: "Confirmed via VNPay"
-    });
-
-    const updatedOrder = await getOrderById(order.id);
-    if (updatedOrder?.user_id) {
-      publishOrderEvent(updatedOrder.user_id, {
-        orderId: updatedOrder.id,
-        status: updatedOrder.status,
-        paymentStatus: updatedOrder.payment_status
+  if (txOutcome.outcome === "PAID_NOW") {
+    if (txOutcome.userId) {
+      publishOrderEvent(txOutcome.userId, {
+        orderId: parsedOrderId,
+        status: txOutcome.status,
+        paymentStatus: txOutcome.paymentStatus
       });
       sendOrderStatusNotification({
-        userId: Number(updatedOrder.user_id),
-        orderId: updatedOrder.id,
+        userId: Number(txOutcome.userId),
+        orderId: parsedOrderId,
         status: "PROCESSING",
         paymentMethod: "VNPAY",
         paymentStatus: "PAID"
       }).catch((err: Error) => console.warn("[Notification] VNPay payment notification failed:", err.message));
 
-      // 📧 Email: Gửi email kết quả thanh toán thành công
+      // 📧 Email: Gửi email kết quả thanh toán thành công (chỉ gửi 1 lần duy nhất cho transaction chuyển sang PAID)
       try {
         const customer = await prisma.user.findUnique({
-          where: { id: Number(updatedOrder.user_id) },
+          where: { id: Number(txOutcome.userId) },
           select: { email: true, full_name: true }
         });
         if (customer?.email) {
@@ -1156,9 +1293,9 @@ async function processVnpayCallback(vnp_Params: Record<string, any>) {
           const { subject, html } = buildResult({
             customerName: (customer as any).full_name || (customer as any).name || customer.email,
             customerEmail: customer.email,
-            orderId: updatedOrder.id,
+            orderId: parsedOrderId,
             approved: true,
-            finalAmount: Number((updatedOrder as any).final_amount || (updatedOrder as any).total_amount || 0),
+            finalAmount: txOutcome.finalAmount,
             reviewedAt: new Date()
           });
           sendAsync({ to: customer.email, subject, html });
@@ -1174,32 +1311,25 @@ async function processVnpayCallback(vnp_Params: Record<string, any>) {
       rspCode: "00",
       rspMessage: "Confirm Success",
       reason: "",
-      orderId: String(order.id)
+      orderId: txOutcome.orderId
     };
   }
 
-  if (normalizedPaymentStatus !== "PAID") {
-    await markOrderPaymentFailed(order.id, {
-      transactionCode: vnpTxnNo || null,
-      provider: "VNPAY_SANDBOX",
-      note: `VNPay failed with code ${responseCode || "UNKNOWN"}`
+  if (txOutcome.outcome === "FAILED_NOW" && txOutcome.userId) {
+    publishOrderEvent(txOutcome.userId, {
+      orderId: parsedOrderId,
+      status: txOutcome.status,
+      paymentStatus: "FAILED"
     });
-    if (order.user_id) {
-      publishOrderEvent(order.user_id, {
-        orderId: order.id,
-        status: order.status,
-        paymentStatus: "FAILED"
-      });
-      if (normalizedPaymentStatus !== "FAILED") {
-        sendOrderStatusNotification({
-          userId: Number(order.user_id),
-          orderId: order.id,
-          status: "PENDING",
-          paymentMethod: "VNPAY",
-          paymentStatus: "FAILED",
-          reason: getVnpayFailureReason(responseCode)
-        }).catch((err: Error) => console.warn("[Notification] VNPay failure notification failed:", err.message));
-      }
+    if (txOutcome.previousPaymentStatus !== "FAILED") {
+      sendOrderStatusNotification({
+        userId: Number(txOutcome.userId),
+        orderId: parsedOrderId,
+        status: "PENDING",
+        paymentMethod: "VNPAY",
+        paymentStatus: "FAILED",
+        reason: getVnpayFailureReason(responseCode)
+      }).catch((err: Error) => console.warn("[Notification] VNPay failure notification failed:", err.message));
     }
   }
 
@@ -1208,7 +1338,7 @@ async function processVnpayCallback(vnp_Params: Record<string, any>) {
     rspCode: "00",
     rspMessage: "Confirm Success",
     reason: `vnpay_${responseCode || "failed"}`,
-    orderId: String(order.id)
+    orderId: txOutcome.orderId
   };
 }
 
@@ -1257,20 +1387,23 @@ export const momoIpn = asyncHandler(async (req: Request, res: Response) => {
   }
 
   const { orderId, resultCode, transId, amount } = payload;
-  const numericOrderId = Number(orderId);
-  if (!Number.isInteger(numericOrderId) || numericOrderId <= 0) {
+  const numericOrderId = parseMomoOrderId(orderId);
+  if (!numericOrderId) {
     res.status(400).json({ message: "Invalid orderId", resultCode: 1 });
     return;
   }
   console.log(`[MoMo IPN] Order: ${numericOrderId}, ResultCode: ${resultCode}, TransId: ${transId}`);
 
   if (Number(resultCode) === 0) {
-    const checkOutcome = await prisma.$transaction(async (tx: any) => {
+    const momoProvider = resolveMomoProvider();
+    // Single atomic row-locked transaction: verify and mark PAID without releasing FOR UPDATE lock
+    const txOutcome = await prisma.$transaction(async (tx: any) => {
       const rows = (await tx.$queryRawUnsafe(
-        `SELECT id, status, payment_status, payment_method, final_amount, total_amount FROM orders WHERE id = ? FOR UPDATE`,
+        `SELECT id, user_id, status, payment_status, payment_method, final_amount, total_amount FROM orders WHERE id = ? FOR UPDATE`,
         numericOrderId
       )) as Array<{
         id: number;
+        user_id: number | null;
         status: string;
         payment_status: string;
         payment_method: string;
@@ -1282,7 +1415,10 @@ export const momoIpn = asyncHandler(async (req: Request, res: Response) => {
       if (String(lockedOrder.payment_method || "").toUpperCase() !== "MOMO") {
         return { state: "WRONG_METHOD" as const };
       }
-      if (String(lockedOrder.status || "").toUpperCase() === "CANCELED") {
+      if (
+        String(lockedOrder.status || "").toUpperCase() === "CANCELED" ||
+        String(lockedOrder.payment_status || "").toUpperCase() === "EXPIRED"
+      ) {
         return { state: "CANCELED" as const };
       }
       const expectedAmount = Math.round(Number(lockedOrder.final_amount || lockedOrder.total_amount || 0));
@@ -1293,47 +1429,60 @@ export const momoIpn = asyncHandler(async (req: Request, res: Response) => {
       if (String(lockedOrder.payment_status || "").toUpperCase() === "PAID") {
         return { state: "ALREADY_PAID" as const };
       }
-      return { state: "READY" as const };
+
+      const updated = await markOrderPaidInTx(tx, numericOrderId, {
+        transactionCode: transId ? String(transId) : undefined,
+        provider: momoProvider,
+        note: "Confirmed via MoMo IPN"
+      });
+      return {
+        state: "PAID_NOW" as const,
+        userId: lockedOrder.user_id,
+        status: updated.status,
+        paymentStatus: updated.payment_status,
+        finalAmount: expectedAmount
+      };
     });
 
-    if (checkOutcome.state === "NOT_FOUND") {
+    if (txOutcome.state === "NOT_FOUND") {
       res.status(404).json({ message: "Order not found", resultCode: 1 });
       return;
     }
-    if (checkOutcome.state === "WRONG_METHOD") {
+    if (txOutcome.state === "WRONG_METHOD") {
       res.status(400).json({ message: "Order payment method is not MOMO", resultCode: 2 });
       return;
     }
-    if (checkOutcome.state === "CANCELED") {
+    if (txOutcome.state === "CANCELED") {
       res.status(409).json({ message: "Order is canceled", resultCode: 3 });
       return;
     }
-    if (checkOutcome.state === "AMOUNT_MISMATCH") {
+    if (txOutcome.state === "AMOUNT_MISMATCH") {
       res.status(400).json({ message: "Invalid payment amount", resultCode: 4 });
       return;
     }
-    if (checkOutcome.state === "ALREADY_PAID") {
+    if (txOutcome.state === "ALREADY_PAID") {
       res.status(200).json({ message: "Already paid", resultCode: 0 });
       return;
     }
 
-    await markOrderPaid(numericOrderId, {
-      transactionCode: transId ? String(transId) : undefined,
-      provider: "MOMO_SANDBOX",
-      note: "Confirmed via MoMo IPN"
-    });
-    const updatedOrder = await getOrderById(numericOrderId);
-    if (updatedOrder?.user_id) {
-      publishOrderEvent(updatedOrder.user_id, {
-        orderId: updatedOrder.id,
-        status: updatedOrder.status,
-        paymentStatus: updatedOrder.payment_status
+    if (txOutcome.userId) {
+      publishOrderEvent(txOutcome.userId, {
+        orderId: numericOrderId,
+        status: txOutcome.status,
+        paymentStatus: txOutcome.paymentStatus
       });
+      sendOrderStatusNotification({
+        userId: Number(txOutcome.userId),
+        orderId: numericOrderId,
+        status: "PROCESSING",
+        paymentMethod: "MOMO",
+        paymentStatus: "PAID"
+      }).catch((err: Error) => console.warn("[Notification] MoMo payment notification failed:", err.message));
 
       // 📧 Email notification for MoMo Payment
       try {
         const customer = await prisma.user.findUnique({
-          where: { id: Number(updatedOrder.user_id) },
+          where: { id: Number(txOutcome.userId) },
           select: { email: true, full_name: true }
         });
         if (customer?.email) {
@@ -1342,9 +1491,9 @@ export const momoIpn = asyncHandler(async (req: Request, res: Response) => {
           const { subject, html } = buildResult({
             customerName: (customer as any).full_name || (customer as any).name || customer.email,
             customerEmail: customer.email,
-            orderId: updatedOrder.id,
+            orderId: numericOrderId,
             approved: true,
-            finalAmount: Number((updatedOrder as any).final_amount || (updatedOrder as any).total_amount || 0),
+            finalAmount: txOutcome.finalAmount,
             reviewedAt: new Date()
           });
           sendAsync({ to: customer.email, subject, html });
@@ -1387,6 +1536,17 @@ export const cancelMyOrder = asyncHandler(async (req: Request, res: Response) =>
 
     if (String(order.status || "").toUpperCase() !== "PENDING") {
       throw new AppError(`Cannot cancel order in ${order.status} status. Only PENDING orders can be canceled.`, 400);
+    }
+
+    const partialRows = (await tx
+      .$queryRawUnsafe(`SELECT COALESCE(MAX(paid_amount), 0) AS maxPaid FROM payments WHERE order_id = ?`, order.id)
+      .catch(() => [{ maxPaid: 0 }])) as Array<{ maxPaid: number | string }>;
+    const alreadyPaid = Math.round(Number(partialRows?.[0]?.maxPaid || 0));
+    if (alreadyPaid > 0) {
+      throw new AppError(
+        `Đơn hàng đã nhận chuyển khoản một phần (${alreadyPaid.toLocaleString("vi-VN")}đ). Vui lòng chuyển bổ sung phần còn lại hoặc liên hệ hỗ trợ để hoàn tiền trước khi hủy.`,
+        409
+      );
     }
 
     // Update order status
@@ -1436,7 +1596,7 @@ export const cancelMyOrder = asyncHandler(async (req: Request, res: Response) =>
     await tx.payment.updateMany({
       where: {
         order_id: order.id,
-        status: { in: ["PENDING_GATEWAY", "UNPAID", "AWAITING_ADMIN_CONFIRMATION"] }
+        status: { in: ["PENDING_GATEWAY", "UNPAID", "AWAITING_ADMIN_CONFIRMATION", "FAILED"] }
       },
       data: { status: "CANCELED", updated_at: new Date() }
     }).catch(() => {});
@@ -1462,6 +1622,210 @@ export const cancelMyOrder = asyncHandler(async (req: Request, res: Response) =>
   }).catch(() => {});
 });
 
+export const switchOrderPaymentMethod = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.user) {
+    throw new AppError("Unauthorized", 401);
+  }
+
+  const numericOrderId = Number(req.params.id);
+  if (!Number.isInteger(numericOrderId) || numericOrderId <= 0) {
+    throw new AppError("Invalid order id", 400);
+  }
+
+  const payload = switchPaymentMethodSchema.parse(req.body);
+  const nextMethod = payload.paymentMethod;
+  const actorUserId = Number(req.user.userId);
+  const actorRole = String(req.user.role || "").trim().toUpperCase();
+  const isStaffOrAdmin = actorRole === ROLES.ADMIN || actorRole === ROLES.SALES || actorRole === "SALES_STAFF";
+
+  const txResult = await prisma.$transaction(async (tx: any) => {
+    const lockedRows = (await tx.$queryRawUnsafe(
+      `
+        SELECT id, user_id, status, payment_method, payment_status, total_amount, shipping_fee, final_amount, shipping_address, created_at
+        FROM orders
+        WHERE id = ?
+        FOR UPDATE
+      `,
+      numericOrderId
+    )) as Array<{
+      id: number;
+      user_id: number | null;
+      status: string;
+      payment_method: string | null;
+      payment_status: string | null;
+      total_amount: number | string;
+      shipping_fee: number | string;
+      final_amount: number | string;
+      shipping_address: string | null;
+      created_at: Date | string;
+    }>;
+
+    const order = lockedRows[0];
+    if (!order) {
+      throw new AppError("Order not found", 404);
+    }
+
+    if (!isStaffOrAdmin && Number(order.user_id) !== actorUserId) {
+      throw new AppError("Forbidden: you can only change payment method for your own orders", 403);
+    }
+
+    const currentStatus = String(order.status || "").toUpperCase();
+    if (currentStatus !== "PENDING") {
+      throw new AppError(
+        `Không thể đổi phương thức thanh toán khi đơn hàng đang ở trạng thái ${currentStatus}. Chỉ hỗ trợ đơn chờ xử lý (PENDING).`,
+        400
+      );
+    }
+
+    const currentPaymentStatus = String(order.payment_status || "").toUpperCase();
+    const switchableStatuses = ["PENDING_GATEWAY", "UNPAID", "FAILED", "PAYMENT_CANCELLED", "REJECTED", ""];
+    if (!switchableStatuses.includes(currentPaymentStatus)) {
+      throw new AppError(
+        `Không thể đổi phương thức thanh toán khi trạng thái thanh toán là ${currentPaymentStatus}.`,
+        400
+      );
+    }
+
+    const paidRows = (await tx
+      .$queryRawUnsafe(`SELECT COALESCE(MAX(paid_amount), 0) AS maxPaid FROM payments WHERE order_id = ?`, order.id)
+      .catch(() => [{ maxPaid: 0 }])) as Array<{ maxPaid: number | string }>;
+    const alreadyPaid = Math.round(Number(paidRows?.[0]?.maxPaid || 0));
+    if (alreadyPaid > 0) {
+      throw new AppError(
+        `Đơn hàng đã nhận chuyển khoản một phần (${alreadyPaid.toLocaleString("vi-VN")}đ). Không thể đổi phương thức thanh toán; vui lòng chuyển bổ sung phần còn lại hoặc liên hệ hỗ trợ.`,
+        409
+      );
+    }
+
+    const previousMethod = String(order.payment_method || "COD").toUpperCase();
+    const nextPaymentStatus = nextMethod === "COD" ? "UNPAID" : "PENDING_GATEWAY";
+    const nextProvider = getPaymentProviderForMethod(nextMethod);
+    const changed = previousMethod !== nextMethod || currentPaymentStatus !== nextPaymentStatus;
+
+    if (changed) {
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          payment_method: nextMethod,
+          payment_status: nextPaymentStatus,
+          updated_at: new Date()
+        }
+      });
+
+      const latestPayment = await tx.payment.findFirst({
+        where: { order_id: order.id },
+        orderBy: { id: "desc" }
+      });
+
+      const switchNote = `Chuyển phương thức thanh toán từ ${previousMethod} sang ${nextMethod}`;
+      if (latestPayment) {
+        await tx.payment.update({
+          where: { id: latestPayment.id },
+          data: {
+            provider: nextProvider,
+            payment_method: nextMethod,
+            status: nextPaymentStatus,
+            redirect_url: null,
+            note: switchNote,
+            updated_at: new Date()
+          }
+        });
+      } else {
+        await createOrderPaymentRecord(tx, {
+          id: order.id,
+          user_id: order.user_id,
+          payment_method: nextMethod,
+          final_amount: order.final_amount,
+          total_amount: order.total_amount
+        }, {
+          provider: nextProvider,
+          status: nextPaymentStatus,
+          note: switchNote
+        });
+      }
+    }
+
+    return {
+      order,
+      previousMethod,
+      previousPaymentStatus: currentPaymentStatus,
+      nextMethod,
+      nextPaymentStatus,
+      changed
+    };
+  });
+
+  const refreshedOrder = await getOrderById(numericOrderId);
+  const normalizedOrder = await normalizeOrderRecord(refreshedOrder);
+
+  if (txResult.changed) {
+    recordAuditLog({
+      actorUserId: actorUserId || null,
+      actorRole: actorRole || "CUSTOMER",
+      action: "ORDER_PAYMENT_METHOD_CHANGED",
+      entityType: "ORDER",
+      entityId: numericOrderId,
+      description: `Đổi phương thức thanh toán đơn #${numericOrderId} từ ${txResult.previousMethod} sang ${txResult.nextMethod}.`,
+      metadata: {
+        previousMethod: txResult.previousMethod,
+        nextMethod: txResult.nextMethod,
+        previousPaymentStatus: txResult.previousPaymentStatus,
+        nextPaymentStatus: txResult.nextPaymentStatus
+      }
+    }).catch(() => {});
+
+    if (txResult.order.user_id) {
+      publishOrderEvent(txResult.order.user_id, {
+        orderId: numericOrderId,
+        status: "PENDING",
+        paymentMethod: txResult.nextMethod,
+        paymentStatus: txResult.nextPaymentStatus
+      });
+
+      if (txResult.nextMethod === "COD" && txResult.previousMethod !== "COD" && refreshedOrder) {
+        try {
+          const customer = await prisma.user.findUnique({
+            where: { id: Number(txResult.order.user_id) },
+            select: { email: true, full_name: true }
+          });
+          if (customer?.email) {
+            const items = ((refreshedOrder as any).OrderItem || []).map((item: any) => ({
+              name: item.name_snapshot || item.sku_snapshot || "Sản phẩm",
+              sku: item.sku_snapshot,
+              quantity: Number(item.quantity),
+              unitPrice: Number(item.unit_price),
+              lineTotal: Number(item.line_total)
+            }));
+            const { subject, html } = buildOrderConfirmEmail({
+              customerName: (customer as any).full_name || customer.email,
+              customerEmail: customer.email,
+              orderId: refreshedOrder.id,
+              orderDate: (refreshedOrder as any).created_at || new Date(),
+              items,
+              totalAmount: Number((refreshedOrder as any).total_amount || 0),
+              shippingFee: Number((refreshedOrder as any).shipping_fee || 0),
+              finalAmount: Number((refreshedOrder as any).final_amount || (refreshedOrder as any).total_amount || 0),
+              paymentMethod: "COD",
+              shippingAddress: (refreshedOrder as any).shipping_address || ""
+            });
+            sendEmailAsync({ to: customer.email, subject, html });
+          }
+        } catch (emailErr) {
+          console.warn("[Email] Switch-to-COD confirm email failed:", (emailErr as Error).message);
+        }
+      }
+    }
+  }
+
+  res.status(200).json({
+    success: true,
+    data: normalizedOrder,
+    message: txResult.changed
+      ? `Đã chuyển phương thức thanh toán sang ${txResult.nextMethod}`
+      : `Đơn hàng đã ở phương thức thanh toán ${txResult.nextMethod}`
+  });
+});
+
 export const cleanupExpiredOrders = asyncHandler(async (req: Request, res: Response) => {
   const timeoutMinutes = req.query.timeoutMinutes ? Number(req.query.timeoutMinutes) : undefined;
   const { processPaymentTimeouts } = await import("../../workers/payment-timeout.worker");
@@ -1470,6 +1834,195 @@ export const cleanupExpiredOrders = asyncHandler(async (req: Request, res: Respo
     success: true,
     message: "Expired orders cleanup completed",
     data: result
+  });
+});
+
+export const refundOrderPayment = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.user) {
+    throw new AppError("Unauthorized", 401);
+  }
+
+  const numericOrderId = Number(req.params.id);
+  if (!Number.isInteger(numericOrderId) || numericOrderId <= 0) {
+    throw new AppError("Invalid order id", 400);
+  }
+
+  const payload = refundOrderPaymentSchema.parse(req.body || {});
+  const actorUserId = Number(req.user.userId);
+  const actorRole = String(req.user.role || "ADMIN").toUpperCase();
+
+  const txOutcome = await prisma.$transaction(async (tx: any) => {
+    const lockedRows = (await tx.$queryRawUnsafe(
+      `SELECT id, user_id, status, payment_status, payment_method, final_amount, total_amount FROM orders WHERE id = ? FOR UPDATE`,
+      numericOrderId
+    )) as Array<{
+      id: number;
+      user_id: number | null;
+      status: string;
+      payment_status: string | null;
+      payment_method: string | null;
+      final_amount: number | string;
+      total_amount: number | string;
+    }>;
+
+    const order = lockedRows[0];
+    if (!order) {
+      throw new AppError("Order not found", 404);
+    }
+
+    const latestPayment = await tx.payment.findFirst({
+      where: { order_id: order.id },
+      orderBy: { id: "desc" }
+    });
+
+    const orderStatus = String(order.status || "").toUpperCase();
+    const paymentStatus = String(order.payment_status || "").toUpperCase();
+    const expectedAmount = Math.round(Number(order.final_amount ?? order.total_amount ?? 0));
+    const paidAmount = Math.max(0, Math.round(Number(latestPayment?.paid_amount || 0)));
+    const overpaidAmount = Math.max(0, paidAmount - expectedAmount);
+
+    const isLateOrCanceledRefund =
+      paymentStatus === "REFUND_PENDING" || (orderStatus === "CANCELED" && paidAmount > 0 && paymentStatus !== "REFUNDED");
+    const isOverpaymentRefund = paymentStatus === "PAID" && overpaidAmount > 0;
+
+    if (!isLateOrCanceledRefund && !isOverpaymentRefund) {
+      throw new AppError(
+        "Đơn hàng không có khoản tiền chờ hoàn (REFUND_PENDING) hoặc khoản chuyển dư cần xử lý.",
+        400
+      );
+    }
+
+    const maxRefundable = isLateOrCanceledRefund ? Math.max(paidAmount, expectedAmount > 0 && paidAmount === 0 ? expectedAmount : paidAmount) : overpaidAmount;
+    const requestedAmount = payload.refundAmount ? Math.round(Number(payload.refundAmount)) : maxRefundable;
+
+    if (!Number.isFinite(requestedAmount) || requestedAmount <= 0 || requestedAmount > maxRefundable) {
+      throw new AppError(
+        `Số tiền hoàn không hợp lệ (tối đa ${maxRefundable.toLocaleString("vi-VN")}đ).`,
+        400
+      );
+    }
+
+    const refSuffix = payload.refundReference ? ` | Mã GD hoàn: ${payload.refundReference}` : "";
+    const noteSuffix = payload.note ? ` | Ghi chú: ${payload.note}` : "";
+
+    if (isLateOrCanceledRefund) {
+      const refundNote = `${latestPayment?.note ? `${latestPayment.note} | ` : ""}[Đã hoàn tiền ${requestedAmount.toLocaleString("vi-VN")}đ${refSuffix}${noteSuffix}]`;
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          payment_status: "REFUNDED",
+          updated_at: new Date()
+        }
+      });
+      if (latestPayment) {
+        await tx.payment.update({
+          where: { id: latestPayment.id },
+          data: {
+            status: "REFUNDED",
+            note: refundNote,
+            updated_at: new Date()
+          }
+        });
+      }
+      return {
+        mode: "FULL_REFUND" as const,
+        userId: order.user_id,
+        orderStatus: order.status,
+        paymentStatus: "REFUNDED",
+        refundAmount: requestedAmount,
+        remainingExcess: 0
+      };
+    }
+
+    // Overpayment excess refund on a PAID order (keeps order PAID & PROCESSING/SHIPPED!)
+    const nextPaidAmount = Math.max(expectedAmount, paidAmount - requestedAmount);
+    const remainingExcess = Math.max(0, nextPaidAmount - expectedAmount);
+    const excessRefundNote = `${latestPayment?.note ? `${latestPayment.note} | ` : ""}[Đã hoàn phần tiền chuyển dư ${requestedAmount.toLocaleString("vi-VN")}đ${refSuffix}${noteSuffix}]`;
+
+    if (latestPayment) {
+      await tx.payment.update({
+        where: { id: latestPayment.id },
+        data: {
+          paid_amount: nextPaidAmount,
+          note: excessRefundNote,
+          updated_at: new Date()
+        }
+      });
+    }
+
+    return {
+      mode: "OVERPAYMENT_REFUND" as const,
+      userId: order.user_id,
+      orderStatus: order.status,
+      paymentStatus: "PAID",
+      refundAmount: requestedAmount,
+      remainingExcess
+    };
+  });
+
+  const refreshedOrder = await getOrderById(numericOrderId);
+  const normalizedOrder = await normalizeOrderRecord(refreshedOrder);
+
+  recordAuditLog({
+    actorUserId: actorUserId || null,
+    actorRole,
+    action: txOutcome.mode === "FULL_REFUND" ? "ORDER_PAYMENT_REFUNDED" : "ORDER_OVERPAYMENT_REFUNDED",
+    entityType: "ORDER",
+    entityId: numericOrderId,
+    description:
+      txOutcome.mode === "FULL_REFUND"
+        ? `Xác nhận hoàn tiền ${txOutcome.refundAmount.toLocaleString("vi-VN")}đ cho đơn hàng #${numericOrderId}.`
+        : `Xác nhận hoàn phần tiền chuyển dư ${txOutcome.refundAmount.toLocaleString("vi-VN")}đ cho đơn hàng #${numericOrderId}.`,
+    metadata: {
+      mode: txOutcome.mode,
+      refundAmount: txOutcome.refundAmount,
+      remainingExcess: txOutcome.remainingExcess,
+      refundReference: payload.refundReference || null,
+      note: payload.note || null
+    }
+  }).catch(() => {});
+
+  if (txOutcome.userId) {
+    publishOrderEvent(txOutcome.userId, {
+      orderId: numericOrderId,
+      status: txOutcome.orderStatus,
+      paymentStatus: txOutcome.paymentStatus
+    });
+
+    try {
+      const notificationsModule = require("../notifications/notifications.service");
+      if (typeof notificationsModule.createNotification === "function") {
+        notificationsModule
+          .createNotification({
+            userId: Number(txOutcome.userId),
+            type: "ORDER",
+            title:
+              txOutcome.mode === "FULL_REFUND"
+                ? `Đã hoàn tiền cho đơn hàng #${numericOrderId}`
+                : `Đã hoàn phần tiền chuyển dư đơn #${numericOrderId}`,
+            message:
+              txOutcome.mode === "FULL_REFUND"
+                ? `PC Mall đã xác nhận hoàn trả ${txOutcome.refundAmount.toLocaleString("vi-VN")}đ cho đơn hàng #${numericOrderId}${payload.refundReference ? ` (Mã GD: ${payload.refundReference})` : ""}.`
+                : `PC Mall đã hoàn trả phần tiền chuyển dư ${txOutcome.refundAmount.toLocaleString("vi-VN")}đ cho đơn hàng #${numericOrderId}${payload.refundReference ? ` (Mã GD: ${payload.refundReference})` : ""}.`,
+            referenceId: numericOrderId,
+            referenceType: "ORDER",
+            link: `/orders/${numericOrderId}`
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // ignore notification errors
+    }
+  }
+
+  res.status(200).json({
+    success: true,
+    data: normalizedOrder,
+    refund: txOutcome,
+    message:
+      txOutcome.mode === "FULL_REFUND"
+        ? `Đã xác nhận hoàn tiền ${txOutcome.refundAmount.toLocaleString("vi-VN")}đ cho đơn #${numericOrderId}.`
+        : `Đã xác nhận hoàn phần tiền chuyển dư ${txOutcome.refundAmount.toLocaleString("vi-VN")}đ cho đơn #${numericOrderId}.`
   });
 });
 

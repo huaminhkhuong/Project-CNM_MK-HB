@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import axios from "axios";
 
@@ -28,6 +28,7 @@ export function VietQrPaymentPage() {
   const [copiedField, setCopiedField] = useState("");
   const [qrSrc, setQrSrc] = useState("");
   const [remainingMs, setRemainingMs] = useState(null);
+  const lastPrimaryQrUrlRef = useRef("");
 
   const loadPaymentInfo = useCallback(
     async ({ silent = false } = {}) => {
@@ -38,7 +39,13 @@ export function VietQrPaymentPage() {
         const data = res?.data?.data || res?.data || res;
         setPaymentInfo(data);
         setErrorMessage("");
-        setQrSrc((prev) => prev || data?.qrUrl || data?.fallbackQrUrl || "");
+        const nextPrimaryQr = data?.qrUrl || "";
+        if (nextPrimaryQr && nextPrimaryQr !== lastPrimaryQrUrlRef.current) {
+          lastPrimaryQrUrlRef.current = nextPrimaryQr;
+          setQrSrc(nextPrimaryQr);
+        } else if (!nextPrimaryQr && data?.fallbackQrUrl) {
+          setQrSrc((prev) => prev || data.fallbackQrUrl);
+        }
 
         if (String(data?.paymentStatus || "").toUpperCase() === "PAID") {
           window.setTimeout(() => {
@@ -160,6 +167,17 @@ export function VietQrPaymentPage() {
   const normalizedPaymentStatus = String(paymentInfo.paymentStatus || "").toUpperCase();
   const isPaid = normalizedPaymentStatus === "PAID";
   const isCanceledOrExpired = normalizedOrderStatus === "CANCELED" || normalizedPaymentStatus === "EXPIRED";
+  const totalAmount = Math.round(Number(paymentInfo.amount || 0));
+  const paidAmount = Math.max(0, Math.round(Number(paymentInfo.paidAmount || 0)));
+  const remainingAmount =
+    paymentInfo.remainingAmount !== undefined && paymentInfo.remainingAmount !== null
+      ? Math.max(0, Math.round(Number(paymentInfo.remainingAmount)))
+      : Math.max(0, totalAmount - paidAmount);
+  const overpaidAmount = Math.max(0, Math.round(Number(paymentInfo.overpaidAmount || 0)));
+  const partialTransfersCount = Math.max(0, Number(paymentInfo.partialTransfersCount || 0));
+  const isPartiallyPaid = Boolean(paymentInfo.isPartiallyPaid) || (!isPaid && paidAmount > 0 && remainingAmount > 0);
+  const transferableAmount = isPartiallyPaid ? remainingAmount : totalAmount;
+  const progressPercent = totalAmount > 0 ? Math.min(100, Math.round((paidAmount / totalAmount) * 100)) : 0;
 
   return (
     <div style={{ maxWidth: 980, margin: "24px auto", display: "grid", gap: 24 }}>
@@ -225,6 +243,11 @@ export function VietQrPaymentPage() {
               Mã giao dịch ngân hàng: <strong style={{ fontFamily: "monospace" }}>{paymentInfo.transactionCode}</strong>
             </div>
           ) : null}
+          {overpaidAmount > 0 ? (
+            <div style={{ padding: "12px 14px", borderRadius: 12, background: "#fffbeb", border: "1px solid #fcd34d", color: "#92400e", fontSize: 13.5, fontWeight: 600 }}>
+              Hệ thống ghi nhận tổng số tiền chuyển vào là <strong>{formatCurrency(paidAmount)} VND</strong> (dư <strong>{formatCurrency(overpaidAmount)} VND</strong> so với giá trị đơn hàng). Bộ phận kế toán PC Mall sẽ kiểm tra và hỗ trợ hoàn phần tiền dư.
+            </div>
+          ) : null}
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
             <Link
               to={routeConfig.public.orderDetail.replace(":orderId", String(paymentInfo.orderId))}
@@ -282,7 +305,38 @@ export function VietQrPaymentPage() {
           <div style={{ padding: 28, borderRadius: 24, background: "#fff", border: "1px solid #e2e8f0", boxShadow: "0 12px 30px rgba(15, 23, 42, 0.04)", display: "grid", gap: 16 }}>
             <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900, color: "#0f172a" }}>Thông tin chuyển khoản chính xác</h2>
 
-            {paymentInfo.paymentNote && String(paymentInfo.paymentNote).includes("nhận thiếu") ? (
+            {isPartiallyPaid ? (
+              <div style={{ padding: "14px 16px", borderRadius: 16, background: "#fffbeb", border: "1.5px solid #f59e0b", display: "grid", gap: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 13.5, fontWeight: 800, color: "#92400e" }}>
+                    ⏳ Đã nhận chuyển khoản một phần ({partialTransfersCount || 1} đợt)
+                  </span>
+                  <span style={{ fontSize: 12, fontWeight: 800, color: "#b45309", background: "#fef3c7", padding: "3px 9px", borderRadius: 999 }}>
+                    {progressPercent}%
+                  </span>
+                </div>
+                <div style={{ height: 8, borderRadius: 999, background: "#fde68a", overflow: "hidden" }}>
+                  <div style={{ height: "100%", width: `${progressPercent}%`, background: "linear-gradient(90deg, #f59e0b, #10b981)", borderRadius: 999, transition: "width 0.35s ease" }} />
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 8, fontSize: 12.5 }}>
+                  <div>
+                    <div style={{ color: "#78350f" }}>Đã nhận</div>
+                    <strong style={{ color: "#047857", fontSize: 14 }}>{formatCurrency(paidAmount)} VND</strong>
+                  </div>
+                  <div>
+                    <div style={{ color: "#78350f" }}>Tổng đơn hàng</div>
+                    <strong style={{ color: "#0f172a", fontSize: 14 }}>{formatCurrency(totalAmount)} VND</strong>
+                  </div>
+                  <div>
+                    <div style={{ color: "#78350f" }}>Còn cần chuyển</div>
+                    <strong style={{ color: "#dc2626", fontSize: 14 }}>{formatCurrency(remainingAmount)} VND</strong>
+                  </div>
+                </div>
+                <div style={{ fontSize: 12.5, color: "#78350f", lineHeight: 1.5 }}>
+                  Mã VietQR bên trái đã tự động cập nhật sang đúng số tiền còn thiếu. Bạn chỉ cần quét lại hoặc chuyển bổ sung <strong>{formatCurrency(remainingAmount)} VND</strong> với cùng nội dung <strong>{paymentInfo.transferContent}</strong> để đơn được duyệt tự động.
+                </div>
+              </div>
+            ) : paymentInfo.paymentNote && String(paymentInfo.paymentNote).includes("nhận thiếu") ? (
               <div style={{ padding: "12px 14px", borderRadius: 14, background: "#fef2f2", border: "1px solid #fecaca", color: "#b91c1c", fontSize: 13, fontWeight: 700 }}>
                 ⚠️ {paymentInfo.paymentNote}
               </div>
@@ -319,12 +373,14 @@ export function VietQrPaymentPage() {
 
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "12px 14px", borderRadius: 14, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
                 <div>
-                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>Số tiền cần chuyển</div>
-                  <div style={{ fontWeight: 900, fontSize: 20, color: "#dc2626", marginTop: 2 }}>{formatCurrency(paymentInfo.amount)} VND</div>
+                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>
+                    {isPartiallyPaid ? "Số tiền cần chuyển bổ sung" : "Số tiền cần chuyển"}
+                  </div>
+                  <div style={{ fontWeight: 900, fontSize: 20, color: "#dc2626", marginTop: 2 }}>{formatCurrency(transferableAmount)} VND</div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleCopy("amount", String(paymentInfo.amount))}
+                  onClick={() => handleCopy("amount", String(transferableAmount))}
                   style={{ padding: "8px 12px", borderRadius: 10, border: "1px solid #cbd5e1", background: copiedField === "amount" ? "#dcfce7" : "#fff", color: copiedField === "amount" ? "#166534" : "#0f172a", fontWeight: 700, fontSize: 12, cursor: "pointer" }}
                 >
                   {copiedField === "amount" ? "Đã sao chép" : "Sao chép"}

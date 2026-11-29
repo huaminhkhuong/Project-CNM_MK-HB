@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import axios from "axios";
 
-import { createVnpayUrl } from "../../services/order.service";
+import { createVnpayUrl, switchOrderPaymentMethod } from "../../services/order.service";
 import { routeConfig } from "../../routes/routeConfig";
 
 function getErrorMessage(error, fallbackMessage) {
@@ -46,6 +46,7 @@ export function PaymentResultPage() {
   const method = String(searchParams.get("method") || "").toUpperCase();
   const reasonMessage = getReasonMessage(reason);
   const [payLoading, setPayLoading] = useState(false);
+  const [switchLoadingMethod, setSwitchLoadingMethod] = useState("");
   const [payError, setPayError] = useState("");
 
   async function handleRetryPay() {
@@ -67,6 +68,30 @@ export function PaymentResultPage() {
     } catch (error) {
       setPayError(getErrorMessage(error, "Không thể mở lại cổng thanh toán"));
       setPayLoading(false);
+    }
+  }
+
+  async function handleSwitchMethod(nextMethod) {
+    if (!orderId) return;
+    try {
+      setSwitchLoadingMethod(nextMethod);
+      setPayError("");
+      await switchOrderPaymentMethod(orderId, nextMethod);
+      if (nextMethod === "BANK_TRANSFER") {
+        navigate(routeConfig.public.paymentVietQr.replace(":orderId", String(orderId)));
+        return;
+      }
+      navigate(routeConfig.public.orderDetail.replace(":orderId", String(orderId)), {
+        state: {
+          switchMethodMessage:
+            nextMethod === "COD"
+              ? "Đã chuyển đơn hàng sang Thanh toán khi nhận hàng (COD)."
+              : "Đã cập nhật phương thức thanh toán thành công."
+        }
+      });
+    } catch (error) {
+      setPayError(getErrorMessage(error, "Không thể đổi phương thức thanh toán cho đơn hàng này"));
+      setSwitchLoadingMethod("");
     }
   }
 
@@ -151,14 +176,34 @@ export function PaymentResultPage() {
             Danh sách đơn hàng
           </Link>
           {canRetry ? (
-            <button
-              type="button"
-              disabled={payLoading}
-              onClick={handleRetryPay}
-              style={{ padding: "12px 20px", borderRadius: 16, border: "none", background: "#2563eb", color: "#fff", fontWeight: 700, cursor: "pointer" }}
-            >
-              {payLoading ? "Đang mở..." : "Thử thanh toán lại"}
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={payLoading || Boolean(switchLoadingMethod)}
+                onClick={handleRetryPay}
+                style={{ padding: "12px 20px", borderRadius: 16, border: "none", background: "#2563eb", color: "#fff", fontWeight: 700, cursor: "pointer" }}
+              >
+                {payLoading ? "Đang mở..." : "Thử thanh toán lại"}
+              </button>
+              {method !== "BANK_TRANSFER" ? (
+                <button
+                  type="button"
+                  disabled={payLoading || Boolean(switchLoadingMethod)}
+                  onClick={() => handleSwitchMethod("BANK_TRANSFER")}
+                  style={{ padding: "12px 20px", borderRadius: 16, border: "1px solid #1d4ed8", background: "#eff6ff", color: "#1d4ed8", fontWeight: 700, cursor: "pointer" }}
+                >
+                  {switchLoadingMethod === "BANK_TRANSFER" ? "Đang chuyển..." : "Đổi sang VietQR tự động"}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={payLoading || Boolean(switchLoadingMethod)}
+                onClick={() => handleSwitchMethod("COD")}
+                style={{ padding: "12px 20px", borderRadius: 16, border: "1px solid #cbd5e1", background: "#f8fafc", color: "#0f172a", fontWeight: 700, cursor: "pointer" }}
+              >
+                {switchLoadingMethod === "COD" ? "Đang chuyển..." : "Đổi sang COD"}
+              </button>
+            </>
           ) : null}
         </div>
       </section>

@@ -32,6 +32,20 @@ export function isMomoConfigured(): boolean {
   return Boolean(partnerCode && accessKey && secretKey);
 }
 
+export function resolveMomoProvider(endpoint?: string | null): "MOMO_SANDBOX" | "MOMO" {
+  const resolved = String(endpoint || getMomoConfig().endpoint || DEFAULT_MOMO_ENDPOINT).toLowerCase();
+  return resolved.includes("test-payment") || resolved.includes("sandbox") ? "MOMO_SANDBOX" : "MOMO";
+}
+
+export function parseMomoOrderId(rawOrderId: string | number | null | undefined): number | null {
+  const raw = String(rawOrderId ?? "").trim();
+  if (!raw) return null;
+  const match = raw.match(/^(\d+)(?:[T_-][A-Za-z0-9]+)?$/);
+  if (!match || !match[1]) return null;
+  const parsed = parseInt(match[1], 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 function normalizeBackendOrigin(raw?: string | null): string {
   const trimmed = String(raw || "").trim().replace(/\/+$/, "");
   if (!/^https?:\/\//i.test(trimmed)) {

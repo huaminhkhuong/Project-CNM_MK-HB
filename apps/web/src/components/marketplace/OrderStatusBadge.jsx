@@ -7,7 +7,21 @@ export function OrderStatusBadge({ status, paymentMethod, paymentStatus }) {
 
   let meta = getOrderStatusMeta(status);
 
-  if (normalizedStatus === "PENDING" && normalizedMethod && normalizedMethod !== "COD" && normalizedPayStatus !== "PAID") {
+  if (normalizedPayStatus === "REFUND_PENDING") {
+    meta = {
+      label: "Chờ hoàn tiền",
+      tone: "#b91c1c",
+      bg: "#fef2f2",
+      border: "#fca5a5"
+    };
+  } else if (normalizedPayStatus === "REFUNDED") {
+    meta = {
+      label: "Đã hoàn tiền",
+      tone: "#0f766e",
+      bg: "#f0fdfa",
+      border: "#99f6e4"
+    };
+  } else if (normalizedStatus === "PENDING" && normalizedMethod && normalizedMethod !== "COD" && normalizedPayStatus !== "PAID") {
     if (["FAILED", "PAYMENT_CANCELLED", "REJECTED"].includes(normalizedPayStatus)) {
       meta = {
         label: "Chờ thanh toán lại",

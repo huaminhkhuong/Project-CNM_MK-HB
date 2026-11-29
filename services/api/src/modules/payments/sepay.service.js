@@ -154,6 +154,60 @@ function normalizeAccountDigits(value) {
   return String(value || "").replace(/[^0-9a-zA-Z]/g, "").trim().toUpperCase();
 }
 
+function parseReceivedTxs(raw) {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(String(raw));
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => {
+        if (typeof item === "string") {
+          const trimmed = item.trim();
+          if (!trimmed) return null;
+          if (trimmed.startsWith("sepay:")) return { sepayId: trimmed.slice(6), ref: "", amount: 0, at: "", gateway: "" };
+          if (trimmed.startsWith("ref:")) return { sepayId: "", ref: trimmed.slice(4), amount: 0, at: "", gateway: "" };
+          return { sepayId: trimmed, ref: trimmed, amount: 0, at: "", gateway: "" };
+        }
+        if (item && typeof item === "object") {
+          return {
+            sepayId: item.sepayId ? String(item.sepayId).trim() : "",
+            ref: item.ref ? String(item.ref).trim() : "",
+            amount: Math.round(Number(item.amount || 0)),
+            at: item.at ? String(item.at).trim() : "",
+            gateway: item.gateway ? String(item.gateway).trim() : ""
+          };
+        }
+        return null;
+      })
+      .filter(Boolean);
+  } catch (_err) {
+    return [];
+  }
+}
+
+function isTxAlreadyRecorded(receivedTxs, { sepayId, referenceCode, note, transactionCode }) {
+  const cleanSepayId = String(sepayId || "").trim();
+  const cleanRef = String(referenceCode || "").trim();
+
+  if (cleanRef && transactionCode && String(transactionCode).trim() === cleanRef) {
+    return true;
+  }
+  if (cleanSepayId && note && String(note).includes(`[sepay_id:${cleanSepayId}]`)) {
+    return true;
+  }
+  if (Array.isArray(receivedTxs)) {
+    for (const item of receivedTxs) {
+      if (cleanSepayId && item.sepayId && item.sepayId === cleanSepayId) {
+        return true;
+      }
+      if (cleanRef && item.ref && item.ref === cleanRef) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function normalizeSepayApiTransaction(rawTx) {
   if (!rawTx || typeof rawTx !== "object") return null;
   const amountIn = Number(rawTx.transferAmount ?? rawTx.amount_in ?? 0);
@@ -373,70 +427,262 @@ async function reconcileIncomingSepayTransaction(rawPayload, options = {}) {
     const currentPaymentStatus = String(lockedOrder.payment_status || "").toUpperCase();
     const expectedAmount = Math.round(Number(lockedOrder.final_amount ?? lockedOrder.total_amount ?? 0));
 
-    if (currentPaymentStatus === "PAID") {
+    const [existingPayments] = await connection.execute(
+      `SELECT id, status, paid_amount, transaction_code, received_tx_ids, note FROM payments WHERE order_id = ? ORDER BY id DESC LIMIT 1`,
+      [lockedOrder.id]
+    );
+    const existingPayment = existingPayments?.[0] || null;
+    const existingTxs = parseReceivedTxs(existingPayment?.received_tx_ids);
+    const previousPaid = Math.max(0, Math.round(Number(existingPayment?.paid_amount || 0)));
+
+    if (
+      isTxAlreadyRecorded(existingTxs, {
+        sepayId,
+        referenceCode,
+        note: existingPayment?.note,
+        transactionCode: existingPayment?.transaction_code
+      })
+    ) {
       await connection.commit();
+      return {
+        success: true,
+        duplicate: true,
+        orderId: lockedOrder.id,
+        transactionCode: txnCode,
+        paidAmount: previousPaid,
+        expectedAmount,
+        remainingAmount: Math.max(0, expectedAmount - previousPaid)
+      };
+    }
+
+    if (currentPaymentStatus === "PAID") {
+      const updatedPaidTotal = Math.max(previousPaid, expectedAmount) + transferAmount;
+      const updatedTxs = [
+        ...existingTxs,
+        {
+          sepayId: sepayId || "",
+          ref: referenceCode || txnCode,
+          amount: transferAmount,
+          at: transactionDate || new Date().toISOString(),
+          gateway: gateway || "VietQR"
+        }
+      ];
+      if (existingPayment) {
+        const extraNote = `${existingPayment.note ? `${existingPayment.note} | ` : ""}Chuyển dư sau khi đã thanh toán: +${transferAmount.toLocaleString("vi-VN")}đ ${sepayTag}`.trim();
+        await connection.execute(
+          `UPDATE payments SET paid_amount = ?, received_tx_ids = ?, note = ?, updated_at = NOW() WHERE id = ?`,
+          [updatedPaidTotal, JSON.stringify(updatedTxs), extraNote, existingPayment.id]
+        );
+      }
+      await connection.commit();
+
+      recordAuditLog({
+        actorRole: "SYSTEM",
+        action: "SEPAY_PAYMENT_OVERPAID",
+        entityType: "ORDER",
+        entityId: lockedOrder.id,
+        description: `SePay (${source}) nhận thêm ${transferAmount.toLocaleString("vi-VN")}đ cho đơn #${lockedOrder.id} đã thanh toán trước đó (tổng nhận ${updatedPaidTotal.toLocaleString("vi-VN")}đ / cần ${expectedAmount.toLocaleString("vi-VN")}đ). Cần kiểm tra hoàn tiền phần dư.`,
+        metadata: {
+          source,
+          sepayId,
+          gateway,
+          transferAmount,
+          cumulativePaid: updatedPaidTotal,
+          expectedAmount,
+          overpaidAmount: Math.max(0, updatedPaidTotal - expectedAmount),
+          referenceCode,
+          transactionCode: txnCode,
+          lateDuplicatePayment: true
+        }
+      }).catch(() => {});
+
       return {
         success: true,
         matched: true,
         alreadyPaid: true,
+        overpaid: true,
+        overpaidAmount: Math.max(0, updatedPaidTotal - expectedAmount),
         orderId: lockedOrder.id
       };
     }
 
-    if (currentOrderStatus === "CANCELED" || currentPaymentStatus === "EXPIRED") {
+    if (
+      currentOrderStatus === "CANCELED" ||
+      currentPaymentStatus === "EXPIRED" ||
+      currentPaymentStatus === "REFUND_PENDING"
+    ) {
+      const lateCumulativePaid = previousPaid + transferAmount;
+      const lateUpdatedTxs = [
+        ...existingTxs,
+        {
+          sepayId: sepayId || "",
+          ref: referenceCode || txnCode,
+          amount: transferAmount,
+          at: transactionDate || new Date().toISOString(),
+          gateway: gateway || "VietQR",
+          lateAfterCancel: true
+        }
+      ];
+      const lateNote = `Nhận chuyển khoản muộn sau khi đơn đã hủy/hết hạn (${source}): +${transferAmount.toLocaleString("vi-VN")}đ (tổng chờ hoàn ${lateCumulativePaid.toLocaleString("vi-VN")}đ) ${sepayTag}`.trim();
+
+      await connection.execute(
+        `
+          UPDATE orders
+          SET payment_status = 'REFUND_PENDING',
+              updated_at = NOW()
+          WHERE id = ?
+        `,
+        [lockedOrder.id]
+      );
+
+      if (existingPayment) {
+        await connection.execute(
+          `
+            UPDATE payments
+            SET provider = 'SEPAY_VIETQR',
+                payment_method = 'BANK_TRANSFER',
+                status = 'REFUND_PENDING',
+                paid_amount = ?,
+                transaction_code = ?,
+                received_tx_ids = ?,
+                note = ?,
+                updated_at = NOW()
+            WHERE id = ?
+          `,
+          [lateCumulativePaid, txnCode, JSON.stringify(lateUpdatedTxs), lateNote, existingPayment.id]
+        );
+      } else {
+        await connection.execute(
+          `
+            INSERT INTO payments (order_id, user_id, provider, payment_method, amount, paid_amount, status, transaction_code, received_tx_ids, note, created_at, updated_at)
+            VALUES (?, ?, 'SEPAY_VIETQR', 'BANK_TRANSFER', ?, ?, 'REFUND_PENDING', ?, ?, ?, NOW(), NOW())
+          `,
+          [
+            lockedOrder.id,
+            lockedOrder.user_id || null,
+            expectedAmount,
+            lateCumulativePaid,
+            txnCode,
+            JSON.stringify(lateUpdatedTxs),
+            lateNote
+          ]
+        );
+      }
+
       await connection.commit();
+
       if (recordUnmatchedAudit) {
         recordAuditLog({
           actorRole: "SYSTEM",
           action: "SEPAY_WEBHOOK_CANCELED_ORDER",
           entityType: "ORDER",
           entityId: lockedOrder.id,
-          description: `Nhận chuyển khoản SePay (${source}) ${transferAmount.toLocaleString("vi-VN")}đ cho đơn #${lockedOrder.id} đã hủy/hết hạn. Cần kiểm tra hoàn tiền.`,
-          metadata: { source, sepayId, gateway, transferAmount, expectedAmount, referenceCode, transactionDate }
+          description: `Nhận chuyển khoản SePay (${source}) ${transferAmount.toLocaleString("vi-VN")}đ cho đơn #${lockedOrder.id} đã hủy/hết hạn — tự động chuyển trạng thái sang REFUND_PENDING (tổng chờ hoàn ${lateCumulativePaid.toLocaleString("vi-VN")}đ).`,
+          metadata: {
+            source,
+            sepayId,
+            gateway,
+            transferAmount,
+            cumulativePaid: lateCumulativePaid,
+            expectedAmount,
+            referenceCode,
+            transactionCode: txnCode,
+            transactionDate,
+            paymentStatus: "REFUND_PENDING"
+          }
         }).catch(() => {});
+      }
+
+      if (lockedOrder.user_id) {
+        const refundPendingEvent = {
+          orderId: lockedOrder.id,
+          status: "CANCELED",
+          paymentStatus: "REFUND_PENDING",
+          provider: "SEPAY_VIETQR",
+          paidAmount: lateCumulativePaid,
+          transactionCode: txnCode
+        };
+        publishOrderEvent(lockedOrder.user_id, refundPendingEvent);
+        safeEmitSocketPaymentUpdate(lockedOrder.user_id, refundPendingEvent);
+
+        safeNotifyUser({
+          userId: lockedOrder.user_id,
+          orderId: lockedOrder.id,
+          customTitle: `Đơn #${lockedOrder.id} đang chờ hoàn tiền`,
+          customMessage: `Hệ thống nhận được chuyển khoản muộn ${transferAmount.toLocaleString("vi-VN")}đ sau khi đơn hàng #${lockedOrder.id} đã hủy/hết hạn. Đơn đã được chuyển sang trạng thái Chờ hoàn tiền (${lateCumulativePaid.toLocaleString("vi-VN")}đ) để bộ phận kế toán PC Mall hoàn trả cho bạn.`
+        });
       }
 
       return {
         success: true,
         matched: true,
         warning: "order_already_canceled",
+        refundPending: true,
+        paymentStatus: "REFUND_PENDING",
+        paidAmount: lateCumulativePaid,
+        transactionCode: txnCode,
         orderId: lockedOrder.id
       };
     }
 
-    if (transferAmount < expectedAmount) {
-      const shortfall = expectedAmount - transferAmount;
-      const underpaidNote = `SePay nhận thiếu tiền: ${transferAmount.toLocaleString("vi-VN")}đ / ${expectedAmount.toLocaleString("vi-VN")}đ (thiếu ${shortfall.toLocaleString("vi-VN")}đ) ${sepayTag}`.trim();
+    const cumulativePaid = previousPaid + transferAmount;
+    const updatedTxs = [
+      ...existingTxs,
+      {
+        sepayId: sepayId || "",
+        ref: referenceCode || txnCode,
+        amount: transferAmount,
+        at: transactionDate || new Date().toISOString(),
+        gateway: gateway || "VietQR"
+      }
+    ];
+    const serializedTxs = JSON.stringify(updatedTxs);
 
-      const [existingPayments] = await connection.execute(
-        `SELECT id, note FROM payments WHERE order_id = ? ORDER BY id DESC LIMIT 1`,
-        [lockedOrder.id]
-      );
-      const alreadyRecordedThisUnderpay = Boolean(
-        sepayTag && existingPayments?.[0]?.note && String(existingPayments[0].note).includes(sepayTag)
-      );
+    if (cumulativePaid < expectedAmount) {
+      const shortfall = expectedAmount - cumulativePaid;
+      const underpaidNote = `SePay nhận thiếu tiền: đã nhận ${cumulativePaid.toLocaleString("vi-VN")}đ / ${expectedAmount.toLocaleString("vi-VN")}đ (còn thiếu ${shortfall.toLocaleString("vi-VN")}đ, ${updatedTxs.length} đợt) ${sepayTag}`.trim();
 
-      if (!alreadyRecordedThisUnderpay) {
-        if (existingPayments && existingPayments.length > 0) {
-          await connection.execute(
-            `UPDATE payments SET provider = 'SEPAY_VIETQR', note = ?, updated_at = NOW() WHERE id = ?`,
-            [underpaidNote, existingPayments[0].id]
-          );
-        } else {
-          await connection.execute(
-            `
-              INSERT INTO payments (order_id, user_id, provider, payment_method, amount, status, note, created_at, updated_at)
-              VALUES (?, ?, 'SEPAY_VIETQR', 'BANK_TRANSFER', ?, 'PENDING_GATEWAY', ?, NOW(), NOW())
-            `,
-            [lockedOrder.id, lockedOrder.user_id || null, expectedAmount, underpaidNote]
-          );
-        }
+      if (existingPayment) {
+        await connection.execute(
+          `
+            UPDATE payments
+            SET provider = 'SEPAY_VIETQR',
+                payment_method = 'BANK_TRANSFER',
+                paid_amount = ?,
+                received_tx_ids = ?,
+                note = ?,
+                updated_at = NOW()
+            WHERE id = ?
+          `,
+          [cumulativePaid, serializedTxs, underpaidNote, existingPayment.id]
+        );
+      } else {
+        await connection.execute(
+          `
+            INSERT INTO payments (order_id, user_id, provider, payment_method, amount, paid_amount, status, received_tx_ids, note, created_at, updated_at)
+            VALUES (?, ?, 'SEPAY_VIETQR', 'BANK_TRANSFER', ?, ?, 'PENDING_GATEWAY', ?, ?, NOW(), NOW())
+          `,
+          [lockedOrder.id, lockedOrder.user_id || null, expectedAmount, cumulativePaid, serializedTxs, underpaidNote]
+        );
       }
 
       await connection.commit();
-      outcome = { type: "UNDERPAID", shortfall, expectedAmount, alreadyRecordedThisUnderpay };
+      outcome = {
+        type: "UNDERPAID",
+        shortfall,
+        expectedAmount,
+        cumulativePaid,
+        transferCount: updatedTxs.length
+      };
     } else {
-      const verifiedNote = `SePay tự động xác nhận (${source === "POLLING_API" ? "API Sync" : "Webhook"}) qua ${gateway}${transactionDate ? ` lúc ${transactionDate}` : ""} ${sepayTag}`.trim();
+      const overpaidAmount = Math.max(0, cumulativePaid - expectedAmount);
+      const sourceLabel = source === "POLLING_API" ? "API Sync" : "Webhook";
+      const dateSuffix = transactionDate ? ` lúc ${transactionDate}` : "";
+      const verifiedNote = overpaidAmount > 0
+        ? `SePay tự động xác nhận (${sourceLabel}) qua ${gateway}${dateSuffix} — Tổng nhận ${cumulativePaid.toLocaleString("vi-VN")}đ / ${expectedAmount.toLocaleString("vi-VN")}đ (chuyển dư ${overpaidAmount.toLocaleString("vi-VN")}đ) ${sepayTag}`.trim()
+        : updatedTxs.length > 1
+          ? `SePay tự động xác nhận cộng dồn ${updatedTxs.length} giao dịch (${sourceLabel}) qua ${gateway}${dateSuffix} ${sepayTag}`.trim()
+          : `SePay tự động xác nhận (${sourceLabel}) qua ${gateway}${dateSuffix} ${sepayTag}`.trim();
 
       await connection.execute(
         `
@@ -449,37 +695,40 @@ async function reconcileIncomingSepayTransaction(rawPayload, options = {}) {
         [lockedOrder.id]
       );
 
-      const [existingPayments] = await connection.execute(
-        `SELECT id FROM payments WHERE order_id = ? ORDER BY id DESC LIMIT 1`,
-        [lockedOrder.id]
-      );
-
-      if (existingPayments && existingPayments.length > 0) {
+      if (existingPayment) {
         await connection.execute(
           `
             UPDATE payments
             SET provider = 'SEPAY_VIETQR',
                 payment_method = 'BANK_TRANSFER',
                 status = 'PAID',
+                paid_amount = ?,
                 transaction_code = ?,
+                received_tx_ids = ?,
                 note = ?,
                 updated_at = NOW()
             WHERE id = ?
           `,
-          [txnCode, verifiedNote, existingPayments[0].id]
+          [cumulativePaid, txnCode, serializedTxs, verifiedNote, existingPayment.id]
         );
       } else {
         await connection.execute(
           `
-            INSERT INTO payments (order_id, user_id, provider, payment_method, amount, status, transaction_code, note, created_at, updated_at)
-            VALUES (?, ?, 'SEPAY_VIETQR', 'BANK_TRANSFER', ?, 'PAID', ?, ?, NOW(), NOW())
+            INSERT INTO payments (order_id, user_id, provider, payment_method, amount, paid_amount, status, transaction_code, received_tx_ids, note, created_at, updated_at)
+            VALUES (?, ?, 'SEPAY_VIETQR', 'BANK_TRANSFER', ?, ?, 'PAID', ?, ?, ?, NOW(), NOW())
           `,
-          [lockedOrder.id, lockedOrder.user_id || null, expectedAmount, txnCode, verifiedNote]
+          [lockedOrder.id, lockedOrder.user_id || null, expectedAmount, cumulativePaid, txnCode, serializedTxs, verifiedNote]
         );
       }
 
       await connection.commit();
-      outcome = { type: "PAID", expectedAmount };
+      outcome = {
+        type: "PAID",
+        expectedAmount,
+        cumulativePaid,
+        overpaidAmount,
+        transferCount: updatedTxs.length
+      };
     }
   } catch (err) {
     await connection.rollback();
@@ -489,24 +738,45 @@ async function reconcileIncomingSepayTransaction(rawPayload, options = {}) {
   }
 
   if (outcome?.type === "UNDERPAID") {
-    if (!outcome.alreadyRecordedThisUnderpay) {
-      recordAuditLog({
-        actorRole: "SYSTEM",
-        action: "SEPAY_PAYMENT_UNDERPAID",
-        entityType: "ORDER",
-        entityId: lockedOrder.id,
-        description: `SePay (${source}) nhận thiếu tiền cho đơn #${lockedOrder.id}: nhận ${transferAmount.toLocaleString("vi-VN")}đ / cần ${outcome.expectedAmount.toLocaleString("vi-VN")}đ.`,
-        metadata: { source, sepayId, gateway, transferAmount, expectedAmount: outcome.expectedAmount, shortfall: outcome.shortfall, referenceCode }
-      }).catch(() => {});
-
-      if (lockedOrder.user_id) {
-        safeNotifyUser({
-          userId: lockedOrder.user_id,
-          orderId: lockedOrder.id,
-          customTitle: `Thanh toán chưa đủ số tiền #${lockedOrder.id}`,
-          customMessage: `Hệ thống nhận được ${transferAmount.toLocaleString("vi-VN")}đ nhưng đơn hàng #${lockedOrder.id} cần ${outcome.expectedAmount.toLocaleString("vi-VN")}đ (còn thiếu ${outcome.shortfall.toLocaleString("vi-VN")}đ). Vui lòng liên hệ hỗ trợ PC Mall.`
-        });
+    recordAuditLog({
+      actorRole: "SYSTEM",
+      action: "SEPAY_PAYMENT_UNDERPAID",
+      entityType: "ORDER",
+      entityId: lockedOrder.id,
+      description: `SePay (${source}) nhận chuyển khoản một phần cho đơn #${lockedOrder.id}: nhận đợt này ${transferAmount.toLocaleString("vi-VN")}đ, tổng đã nhận ${outcome.cumulativePaid.toLocaleString("vi-VN")}đ / cần ${outcome.expectedAmount.toLocaleString("vi-VN")}đ (còn thiếu ${outcome.shortfall.toLocaleString("vi-VN")}đ).`,
+      metadata: {
+        source,
+        sepayId,
+        gateway,
+        transferAmount,
+        cumulativePaid: outcome.cumulativePaid,
+        expectedAmount: outcome.expectedAmount,
+        shortfall: outcome.shortfall,
+        transferCount: outcome.transferCount,
+        referenceCode
       }
+    }).catch(() => {});
+
+    if (lockedOrder.user_id) {
+      const partialEvent = {
+        orderId: lockedOrder.id,
+        status: lockedOrder.status || "PENDING",
+        paymentStatus: lockedOrder.payment_status || "PENDING_GATEWAY",
+        provider: "SEPAY_VIETQR",
+        partialPayment: true,
+        paidAmount: outcome.cumulativePaid,
+        remainingAmount: outcome.shortfall,
+        expectedAmount: outcome.expectedAmount
+      };
+      publishOrderEvent(lockedOrder.user_id, partialEvent);
+      safeEmitSocketPaymentUpdate(lockedOrder.user_id, partialEvent);
+
+      safeNotifyUser({
+        userId: lockedOrder.user_id,
+        orderId: lockedOrder.id,
+        customTitle: `Đã nhận một phần tiền cho đơn #${lockedOrder.id}`,
+        customMessage: `Hệ thống đã nhận ${outcome.cumulativePaid.toLocaleString("vi-VN")}đ / ${outcome.expectedAmount.toLocaleString("vi-VN")}đ (còn thiếu ${outcome.shortfall.toLocaleString("vi-VN")}đ). Bạn chỉ cần chuyển bổ sung đúng số tiền còn thiếu với nội dung ${buildOrderTransferCode(lockedOrder.id)} để đơn được tự động duyệt.`
+      });
     }
 
     return {
@@ -514,8 +784,11 @@ async function reconcileIncomingSepayTransaction(rawPayload, options = {}) {
       matched: true,
       underpaid: true,
       orderId: lockedOrder.id,
-      paidAmount: transferAmount,
-      expectedAmount: outcome.expectedAmount
+      transferAmount,
+      paidAmount: outcome.cumulativePaid,
+      remainingAmount: outcome.shortfall,
+      expectedAmount: outcome.expectedAmount,
+      transferCount: outcome.transferCount
     };
   }
 
@@ -524,18 +797,43 @@ async function reconcileIncomingSepayTransaction(rawPayload, options = {}) {
     action: "SEPAY_PAYMENT_AUTO_APPROVED",
     entityType: "ORDER",
     entityId: lockedOrder.id,
-    description: `SePay (${source}) tự động duyệt thanh toán cho đơn #${lockedOrder.id} (${transferAmount.toLocaleString("vi-VN")}đ qua ${gateway}, mã GD: ${txnCode}).`,
+    description: `SePay (${source}) tự động duyệt thanh toán cho đơn #${lockedOrder.id} (tổng nhận ${outcome.cumulativePaid.toLocaleString("vi-VN")}đ qua ${gateway}, mã GD: ${txnCode}).`,
     metadata: {
       source,
       sepayId,
       gateway,
       transferAmount,
+      cumulativePaid: outcome.cumulativePaid,
       expectedAmount: outcome.expectedAmount,
+      overpaidAmount: outcome.overpaidAmount,
+      transferCount: outcome.transferCount,
       referenceCode,
       transactionCode: txnCode,
       transactionDate
     }
   }).catch(() => {});
+
+  if (outcome.overpaidAmount > 0) {
+    recordAuditLog({
+      actorRole: "SYSTEM",
+      action: "SEPAY_PAYMENT_OVERPAID",
+      entityType: "ORDER",
+      entityId: lockedOrder.id,
+      description: `SePay (${source}) ghi nhận chuyển dư ${outcome.overpaidAmount.toLocaleString("vi-VN")}đ cho đơn #${lockedOrder.id} (tổng nhận ${outcome.cumulativePaid.toLocaleString("vi-VN")}đ / cần ${outcome.expectedAmount.toLocaleString("vi-VN")}đ). Cần kiểm tra hoàn tiền phần dư.`,
+      metadata: {
+        source,
+        sepayId,
+        gateway,
+        transferAmount,
+        cumulativePaid: outcome.cumulativePaid,
+        expectedAmount: outcome.expectedAmount,
+        overpaidAmount: outcome.overpaidAmount,
+        transferCount: outcome.transferCount,
+        referenceCode,
+        transactionCode: txnCode
+      }
+    }).catch(() => {});
+  }
 
   if (lockedOrder.user_id) {
     const realtimeEvent = {
@@ -543,7 +841,10 @@ async function reconcileIncomingSepayTransaction(rawPayload, options = {}) {
       status: "PROCESSING",
       paymentStatus: "PAID",
       provider: "SEPAY_VIETQR",
-      transactionCode: txnCode
+      transactionCode: txnCode,
+      paidAmount: outcome.cumulativePaid,
+      remainingAmount: 0,
+      overpaidAmount: outcome.overpaidAmount
     };
     publishOrderEvent(lockedOrder.user_id, realtimeEvent);
     safeEmitSocketPaymentUpdate(lockedOrder.user_id, realtimeEvent);
@@ -563,7 +864,12 @@ async function reconcileIncomingSepayTransaction(rawPayload, options = {}) {
     orderId: lockedOrder.id,
     status: "PROCESSING",
     paymentStatus: "PAID",
-    transactionCode: txnCode
+    transactionCode: txnCode,
+    paidAmount: outcome.cumulativePaid,
+    expectedAmount: outcome.expectedAmount,
+    overpaidAmount: outcome.overpaidAmount,
+    overpaid: outcome.overpaidAmount > 0,
+    transferCount: outcome.transferCount
   };
 }
 
@@ -729,14 +1035,25 @@ async function getSepayOrderPaymentInfo(actor, orderId) {
   const order = rows?.[0];
   const paymentRows = await query(
     `
-      SELECT id, provider, status, transaction_code, note, updated_at
+      SELECT id, provider, status, paid_amount, transaction_code, received_tx_ids, note, updated_at
       FROM payments
       WHERE order_id = ?
       ORDER BY id DESC
       LIMIT 1
     `,
     [parsedOrderId]
-  ).catch(() => []);
+  ).catch(() =>
+    query(
+      `
+        SELECT id, provider, status, transaction_code, note, updated_at
+        FROM payments
+        WHERE order_id = ?
+        ORDER BY id DESC
+        LIMIT 1
+      `,
+      [parsedOrderId]
+    ).catch(() => [])
+  );
   const latestPayment = paymentRows?.[0] || null;
 
   const activeEnv = getActiveEnv();
@@ -746,6 +1063,14 @@ async function getSepayOrderPaymentInfo(actor, orderId) {
   const accountNumber = storeInfo.bankAccountNumber || "";
   const accountHolder = storeInfo.bankAccountHolder || "";
   const amount = Math.round(Number(order.final_amount ?? order.total_amount ?? 0));
+  const isOrderPaid = String(order.payment_status || "").toUpperCase() === "PAID";
+  const rawPaidAmount = Math.max(0, Math.round(Number(latestPayment?.paid_amount || 0)));
+  const paidAmount = isOrderPaid ? Math.max(rawPaidAmount, amount) : rawPaidAmount;
+  const remainingAmount = Math.max(0, amount - paidAmount);
+  const overpaidAmount = Math.max(0, paidAmount - amount);
+  const receivedTransactions = parseReceivedTxs(latestPayment?.received_tx_ids);
+  const isPartiallyPaid = !isOrderPaid && paidAmount > 0 && remainingAmount > 0;
+  const qrAmount = remainingAmount > 0 ? remainingAmount : amount;
   const transferContent = buildOrderTransferCode(order.id);
   const timeoutMinutes = Number(activeEnv.paymentTimeoutMinutes || process.env.PAYMENT_TIMEOUT_MINUTES || 30);
   const createdAtDate = order.created_at ? new Date(order.created_at) : new Date();
@@ -758,14 +1083,20 @@ async function getSepayOrderPaymentInfo(actor, orderId) {
     paymentMethod: order.payment_method,
     paymentStatus: order.payment_status,
     amount,
+    paidAmount,
+    remainingAmount,
+    overpaidAmount,
+    isPartiallyPaid,
+    partialTransfersCount: receivedTransactions.length,
+    receivedTransactions,
     transferContent,
     transferPrefix: getTransferPrefix(),
     bankCode,
     bankName,
     accountNumber,
     accountHolder,
-    qrUrl: buildSePayQrUrl({ bankCode, accountNumber, amount, memo: transferContent }),
-    fallbackQrUrl: buildFallbackVietQrUrl({ bankCode, accountNumber, accountHolder, amount, memo: transferContent }),
+    qrUrl: buildSePayQrUrl({ bankCode, accountNumber, amount: qrAmount, memo: transferContent }),
+    fallbackQrUrl: buildFallbackVietQrUrl({ bankCode, accountNumber, accountHolder, amount: qrAmount, memo: transferContent }),
     transactionCode: latestPayment?.transaction_code || null,
     paymentNote: latestPayment?.note || null,
     provider: latestPayment?.provider || "SEPAY_VIETQR",

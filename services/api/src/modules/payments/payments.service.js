@@ -3,6 +3,7 @@ const { query } = require("../../config/database");
 const { getTableColumns, pickColumn } = require("../../utils/schema-helpers");
 const { env } = require("../../config/env");
 const { isMockPaymentEnabled } = require("../../services/payment-mode.service");
+const { publishOrderEvent } = require("../../services/order-events");
 
 let schemaCache = null;
 
@@ -549,6 +550,14 @@ async function uploadPaymentProof(orderOrPaymentId, file, reqOrBaseUrl = null) {
     `UPDATE orders SET payment_proof = ?, payment_status = 'AWAITING_ADMIN_CONFIRMATION', updated_at = NOW() WHERE id = ?`,
     [proofUrl, orderId]
   );
+
+  if (orderRow.user_id) {
+    publishOrderEvent(orderRow.user_id, {
+      orderId,
+      status: orderRow.status || "PENDING",
+      paymentStatus: "AWAITING_ADMIN_CONFIRMATION"
+    });
+  }
 
   return {
     success: true,
