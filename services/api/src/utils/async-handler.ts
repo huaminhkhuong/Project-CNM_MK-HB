@@ -8,4 +8,13 @@ export function asyncHandler(
   };
 }
 
+(asyncHandler as any).default = asyncHandler;
+(asyncHandler as any).asyncHandler = asyncHandler;
+
 export default asyncHandler;
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = asyncHandler;
+  module.exports.asyncHandler = asyncHandler;
+  module.exports.default = asyncHandler;
+}

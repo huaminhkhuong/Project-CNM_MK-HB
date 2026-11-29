@@ -3,6 +3,8 @@ import sys
 import re
 import json
 import shutil
+from threading import Lock
+from uuid import uuid4
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from datetime import datetime
@@ -17,6 +19,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+from src.data import document_library as library
 from src.data.indexer import HardwareDataIndexer
 from src.data.document_processor import DocumentProcessor
 from src.vector_store.chroma_manager import ChromaKnowledgeStore
@@ -24,7 +27,7 @@ from src.retrieval.hybrid_engine import HybridRAGEngine
 from src.generation.prompt_builder import build_grounded_system_prompt
 from src.generation.question_engine import generate_dynamic_questions
 
-DOCS_DIR = BASE_DIR / "data" / "docs"
+DOCS_DIR = library.DOCS_DIR
 DOCS_DIR.mkdir(parents=True, exist_ok=True)
 
 # Biến global lưu trữ service singletons
@@ -33,45 +36,7 @@ chroma_store = None
 hybrid_engine = None
 all_cached_docs = []
 
-reindex_status = {
-    "is_running": False,
-    "progress": 0,
-    "message": "Sẵn sàng",
-    "last_completed": None,
-    "vectors_count": 0
-}
-
-def perform_reindex():
-    global reindex_status, all_cached_docs, hybrid_engine, chroma_store, indexer
-    reindex_status["is_running"] = True
-    reindex_status["progress"] = 10
-    reindex_status["message"] = "Đang thu thập dữ liệu sản phẩm và tài liệu..."
-    try:
-        if not indexer:
-            indexer = HardwareDataIndexer()
-        docs = indexer.load_all_documents()
-        reindex_status["progress"] = 40
-        reindex_status["message"] = f"Đang vector hóa {len(docs)} tài liệu vào ChromaDB..."
-        
-        if not chroma_store:
-            chroma_store = ChromaKnowledgeStore()
-        chroma_store.index_documents(docs, batch_size=150)
-        reindex_status["progress"] = 80
-        reindex_status["message"] = "Đang cập nhật chỉ mục tìm kiếm Hybrid BM25Okapi..."
-        
-        all_cached_docs = docs
-        hybrid_engine = HybridRAGEngine(chroma_store, all_cached_docs, rrf_k=60)
-        
-        reindex_status["is_running"] = False
-        reindex_status["progress"] = 100
-        reindex_status["message"] = f"Đã hoàn tất tái lập chỉ mục thành công! Tổng cộng {chroma_store.collection.count()} vectors."
-        reindex_status["last_completed"] = datetime.now().isoformat()
-        reindex_status["vectors_count"] = chroma_store.collection.count()
-        print(f"🎉 [Reindex] Hoàn tất tái lập chỉ mục ({chroma_store.collection.count()} vectors).")
-    except Exception as ex:
-        reindex_status["is_running"] = False
-        reindex_status["message"] = f"Lỗi khi tái lập chỉ mục: {str(ex)}"
-        print(f"❌ [Reindex Error] {ex}")
+library_lock = Lock()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -80,6 +45,13 @@ async def lifespan(app: FastAPI):
     indexer = HardwareDataIndexer()
     chroma_store = ChromaKnowledgeStore()
     
+    for detached in (DOCS_DIR / ".library" / ".trash").glob("*"):
+        if re.fullmatch(r"[0-9a-f]{32}", detached.name) and detached.is_dir():
+            library.reclaim(detached)
+    for record in library.manifests(DOCS_DIR):
+        if record["status"] == "processing":
+            record.update(status="error", error="Tiến trình bị gián đoạn. Có thể lập chỉ mục lại.")
+            library.write_manifest(DOCS_DIR, record)
     # Load tài liệu
     all_cached_docs = indexer.load_all_documents()
     
@@ -115,6 +87,7 @@ app.add_middleware(
 
 class RetrieveRequest(BaseModel):
     query: str
+    file_name: Optional[str] = None
     top_k: Optional[int] = 5
     doc_type: Optional[str] = None # 'product', 'compatibility_rule', 'budget_rule', 'store_policy', 'custom_document'
     target_service: Optional[str] = None # 'chatbot', 'pc_builder', 'all'
@@ -136,6 +109,7 @@ class QuestionRequest(BaseModel):
     budget: Optional[int] = 20000000
     step: Optional[int] = 1
     previous_answers: Optional[Dict[str, Any]] = None
+    personalized: bool = False
 
 class BuildRecommendRequest(BaseModel):
     purpose: str
@@ -152,7 +126,7 @@ def health():
         "service": "pcmall-ai-rag-service",
         "scope": "Exclusively serves Chatbot and Smart PC Builder",
         "total_documents_cached": len(all_cached_docs),
-        "chroma_vectors_count": chroma_store.collection.count() if chroma_store else 0,
+        "chroma_vectors_count": chroma_store.writable_collection().count() if chroma_store else 0,
         "features": [
             "Admin Document Management (Upload PDF/MD/TXT, Recursive Chunking)",
             "Hybrid Search (Dense Cosine + Sparse BM25Okapi)",
@@ -176,7 +150,8 @@ def retrieve(req: RetrieveRequest):
     top_docs = hybrid_engine.search(
         query=query, 
         top_k=req.top_k, 
-        doc_type_filter=req.doc_type
+        doc_type_filter=req.doc_type,
+        target_service=req.target_service, file_name=req.file_name
     )
 
     grounded_prompt = build_grounded_system_prompt(top_docs)
@@ -206,19 +181,31 @@ reindex_status = {
 }
 
 def do_reindex_task():
+    with library_lock:
+        rebuild_library()
+
+
+def rebuild_library():
     global all_cached_docs, hybrid_engine, reindex_status
     try:
         reindex_status["is_running"] = True
         reindex_status["message"] = "Đang nạp lại dữ liệu phần cứng..."
         print("🔄 [Reindex] Bắt đầu nạp lại toàn bộ tri thức trong background...")
-        all_cached_docs = indexer.load_all_documents()
-        total = len(all_cached_docs)
+        docs = indexer.load_all_documents()
+        total = len(docs)
         reindex_status["total"] = total
         reindex_status["message"] = f"Đang vector hóa {total} tài liệu vào ChromaDB..."
         
-        chroma_store.index_documents(all_cached_docs, batch_size=150)
-        hybrid_engine = HybridRAGEngine(chroma_store, all_cached_docs, rrf_k=60)
-        
+        engine = HybridRAGEngine(chroma_store, docs, rrf_k=60)
+        chroma_store.index_documents(docs, batch_size=150)
+        all_cached_docs, hybrid_engine = docs, engine
+        for record in library.manifests(DOCS_DIR):
+            if record["status"] == "unverified":
+                count = sum(doc["metadata"].get("file_name") == record["name"] for doc in docs)
+                record.update(count=count, status="ready" if count else "error",
+                              error=None if count else "Không trích xuất được nội dung.")
+                library.write_manifest(DOCS_DIR, record)
+
         reindex_status["is_running"] = False
         reindex_status["progress"] = total
         reindex_status["message"] = f"Hoàn tất tái lập chỉ mục {total} tài liệu vào ChromaDB & BM25."
@@ -241,13 +228,14 @@ def trigger_reindex(background_tasks: BackgroundTasks):
             "reindex_status": reindex_status
         }
     
+    reindex_status["is_running"] = True
     background_tasks.add_task(do_reindex_task)
     return {
         "success": True,
         "message": "Đã kích hoạt tái lập chỉ mục Vector DB trong nền. Quá trình diễn ra an toàn và không làm nghẽn hệ thống!",
         "status": "started",
         "total_documents": len(all_cached_docs),
-        "chroma_vectors": chroma_store.collection.count() if chroma_store else 0
+        "chroma_vectors": chroma_store.writable_collection().count() if chroma_store else 0
     }
 
 @app.get("/v1/rag/reindex/status")
@@ -258,242 +246,139 @@ def get_reindex_status():
         "success": True,
         "status": reindex_status,
         "total_documents": len(all_cached_docs),
-        "chroma_vectors": chroma_store.collection.count() if chroma_store else 0
+        "chroma_vectors": chroma_store.writable_collection().count() if chroma_store else 0
     }
 
 # ----------------- ADMIN DOCUMENT MANAGEMENT ENDPOINTS -----------------
 
+def checked_name(filename):
+    name = (filename or "").strip()
+    if not name or "/" in name or chr(92) in name or ":" in name or Path(name).suffix.lower() not in library.FORMATS:
+        raise HTTPException(400, "Tên hoặc định dạng tài liệu không hợp lệ.")
+    return name
+
+
+def record_for(name):
+    record = library.read_manifest(DOCS_DIR, checked_name(name))
+    if not record or record["status"] == "deleted":
+        raise HTTPException(404, "Không tìm thấy tài liệu.")
+    return record
+
+
+def document_info(record):
+    name = record["name"]
+    source = library.source_path(DOCS_DIR, name, record["version"])
+    try:
+        size = round(source.stat().st_size / 1024, 2)
+    except FileNotFoundError:
+        size = None
+        record = dict(record, status="error", error="Thiếu tệp nguồn. Hãy tải lại tài liệu.")
+    return {"documentId": record["id"], "fileName": name, "title": Path(name).stem,
+            "version": record["version"], "activeVersion": record["active"], "indexStatus": record["status"],
+            "indexError": record.get("error"), "targetService": record["scope"], "chunkCount": record.get("count"),
+            "format": Path(name).suffix[1:].upper(), "fileSizeKb": size,
+            "uploadedAt": record["uploadedAt"]}
+
+
 @app.get("/v1/rag/documents")
 def list_documents():
-    """Liệt kê toàn bộ tài liệu tri thức mở rộng trong thư mục data/docs/."""
-    processor = DocumentProcessor(chunk_size=600, chunk_overlap=120)
-    docs = []
-    
-    supported_extensions = [".pdf", ".md", ".txt"]
-    for fpath in DOCS_DIR.iterdir():
-        if fpath.is_file() and fpath.suffix.lower() in supported_extensions:
-            file_stat = fpath.stat()
-            file_size_kb = round(file_stat.st_size / 1024, 2)
-            
-            # Đọc metadata sidecar nếu có
-            meta_path = fpath.with_suffix(".json")
-            target_service = "all"
-            uploaded_at = datetime.fromtimestamp(file_stat.st_mtime).isoformat()
-            chunk_count = None
-            if meta_path.exists():
-                try:
-                    with open(meta_path, "r", encoding="utf-8") as mf:
-                        mdata = json.load(mf)
-                        target_service = mdata.get("target_service", "all")
-                        uploaded_at = mdata.get("uploaded_at", uploaded_at)
-                        chunk_count = mdata.get("chunk_count")
-                except Exception:
-                    pass
+    documents = [document_info(record) for record in library.manifests(DOCS_DIR)]
+    return {"success": True, "total": len(documents), "documents": sorted(documents, key=lambda d: d["uploadedAt"], reverse=True)}
 
-            # Chỉ đọc lại file nếu chưa có chunk_count trong metadata cache
-            if chunk_count is None:
-                try:
-                    chunks = processor.process_file(fpath, target_service=target_service)
-                    chunk_count = len(chunks)
-                    with open(meta_path, "w", encoding="utf-8") as mf:
-                        json.dump({
-                            "file_name": fpath.name,
-                            "target_service": target_service,
-                            "chunk_count": chunk_count,
-                            "uploaded_at": uploaded_at
-                        }, mf, ensure_ascii=False, indent=2)
-                except Exception:
-                    chunk_count = 0
 
-            docs.append({
-                "fileName": fpath.name,
-                "title": fpath.stem.replace("-", " ").replace("_", " ").title(),
-                "format": fpath.suffix.lower().replace(".", "").upper(),
-                "fileSizeKb": file_size_kb,
-                "targetService": target_service,
-                "chunkCount": chunk_count,
-                "uploadedAt": uploaded_at
-            })
+def index_version(record):
+    global all_cached_docs, hybrid_engine
+    record.update(status="processing", error=None)
+    library.write_manifest(DOCS_DIR, record)
+    try:
+        chunks = library.chunks_for(DOCS_DIR, record)
+        if not chunks:
+            raise ValueError("Tài liệu không có nội dung văn bản để lập chỉ mục.")
+        remaining = [doc for doc in all_cached_docs if doc["metadata"].get("file_name") != record["name"]]
+        docs = remaining + chunks
+        engine = HybridRAGEngine(chroma_store, docs, rrf_k=60)
+        if chroma_store.upsert_chunks(chunks) != len(chunks):
+            raise ValueError("Chưa ghi đủ phân đoạn vào chỉ mục vector.")
+    except Exception as exc:
+        record.update(status="error", error=str(exc) if isinstance(exc, ValueError) else "Không thể cập nhật chỉ mục. Vui lòng thử lại.")
+        library.write_manifest(DOCS_DIR, record)
+        raise HTTPException(422, record["error"]) from exc
+    record.update(active=record["version"], activeScope=record["scope"], count=len(chunks), status="ready")
+    library.write_manifest(DOCS_DIR, record)
+    all_cached_docs, hybrid_engine = docs, engine
+    # Only prune after publication so the previous good version survives a failed write.
+    try:
+        chroma_store.delete_chunks_by_file(record["name"], keep=[chunk["id"] for chunk in chunks])
+    except Exception as exc:
+        print(f"[RAG] Chưa dọn được vector cũ ({type(exc).__name__}).")
+    return {"success": True, "message": f"Đã lập chỉ mục {len(chunks)} phân đoạn.", "file": document_info(record)}
 
-    return {
-        "success": True,
-        "total": len(docs),
-        "documents": sorted(docs, key=lambda x: x["uploadedAt"], reverse=True)
-    }
 
 @app.post("/v1/rag/documents/upload")
-async def upload_document(
-    file: UploadFile = File(...),
-    target_service: str = Form("all") # 'chatbot', 'pc_builder', 'all'
-):
-    """
-    Tiếp nhận file tài liệu tải lên từ Admin, lưu vào data/docs/,
-    tiền xử lý, chuẩn hóa Unicode NFC, cắt chunk và lập chỉ mục tức thì.
-    """
-    filename = file.filename
-    if not filename:
-        raise HTTPException(status_code=400, detail="Tên file không hợp lệ.")
+def upload_document(file: UploadFile = File(...), target_service: str = Form("all")):
+    name = checked_name(file.filename)
+    if target_service not in ("all", "chatbot", "pc_builder"):
+        raise HTTPException(400, "Phạm vi tài liệu không hợp lệ.")
+    with library_lock:
+        record = library.read_manifest(DOCS_DIR, name) or {"id": library.document_id(name), "name": name, "active": None}
+        record.update(version=uuid4().hex, scope=target_service, uploadedAt=datetime.now().isoformat(), count=None)
+        source = library.source_path(DOCS_DIR, name, record["version"])
+        source.parent.mkdir(parents=True, exist_ok=True)
+        with source.open("xb") as target:
+            shutil.copyfileobj(file.file, target)
+        return index_version(record)
 
-    suffix = Path(filename).suffix.lower()
-    if suffix not in [".pdf", ".md", ".txt"]:
-        raise HTTPException(
-            status_code=400, 
-            detail="Định dạng file không được hỗ trợ. Chỉ chấp nhận các file: .pdf, .md, .txt"
-        )
 
-    # Đảm bảo tên file an toàn
-    safe_name = re.sub(r"[^\w\.-]", "_", filename)
-    target_path = DOCS_DIR / safe_name
+@app.post("/v1/rag/documents/{filename}/reindex")
+def reindex_document(filename: str):
+    with library_lock:
+        record = record_for(filename)
+        if record["version"] == "legacy":
+            record["version"] = uuid4().hex
+            source = library.source_path(DOCS_DIR, filename, record["version"])
+            source.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(DOCS_DIR / filename, source)
+        return index_version(record)
 
-    # Ghi nội dung file
-    with open(target_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-
-    # Ghi sidecar metadata
-    meta_path = target_path.with_suffix(".json")
-    meta_data = {
-        "file_name": safe_name,
-        "target_service": target_service,
-        "uploaded_at": datetime.now().isoformat(),
-        "original_name": filename
-    }
-    with open(meta_path, "w", encoding="utf-8") as mf:
-        json.dump(meta_data, mf, ensure_ascii=False, indent=2)
-
-    # Xử lý cắt chunk
-    processor = DocumentProcessor(chunk_size=600, chunk_overlap=120)
-    try:
-        new_chunks = processor.process_file(target_path, target_service=target_service)
-    except Exception as e:
-        # Nếu lỗi thì xóa file và báo về
-        target_path.unlink(missing_ok=True)
-        meta_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=422, detail=f"Lỗi khi trích xuất và tiền xử lý tài liệu: {str(e)}")
-
-    if not new_chunks:
-        target_path.unlink(missing_ok=True)
-        meta_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=422, detail="Tài liệu không chứa văn bản hợp lệ hoặc không trích xuất được nội dung.")
-
-    meta_data["chunk_count"] = len(new_chunks)
-    with open(meta_path, "w", encoding="utf-8") as mf:
-        json.dump(meta_data, mf, ensure_ascii=False, indent=2)
-
-    # Nạp Vector hóa tức thì cho các chunk mới (Chỉ nạp tài liệu vừa tải lên, không re-index toàn bộ kho)
-    global all_cached_docs, hybrid_engine
-    try:
-        chroma_store.upsert_chunks(new_chunks)
-        # Cập nhật danh sách tài liệu cached trong RAM
-        all_cached_docs = [d for d in all_cached_docs if d.get("metadata", {}).get("file_name") != safe_name]
-        all_cached_docs.extend(new_chunks)
-        hybrid_engine = HybridRAGEngine(chroma_store, all_cached_docs, rrf_k=60)
-    except Exception as e:
-        print(f"⚠️ [Upload Vectorize Warning] {e}")
-
-    return {
-        "success": True,
-        "message": f"Tải lên và xử lý thành công tài liệu '{safe_name}'. Đã trích xuất {len(new_chunks)} chunks vào Vector DB.",
-        "file": {
-            "fileName": safe_name,
-            "format": suffix.replace(".", "").upper(),
-            "targetService": target_service,
-            "chunkCount": len(new_chunks),
-            "totalVectorsInStore": chroma_store.collection.count()
-        }
-    }
 
 @app.delete("/v1/rag/documents/{filename}")
 def delete_document(filename: str):
-    """Xóa tài liệu khỏi data/docs/ và cập nhật lại Vector DB."""
-    safe_name = Path(filename).name
-    target_path = DOCS_DIR / safe_name
-    meta_path = target_path.with_suffix(".json")
-
-    if not target_path.exists():
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu cần xóa.")
-
-    try:
-        target_path.unlink(missing_ok=True)
-        meta_path.unlink(missing_ok=True)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Không thể xóa file: {str(e)}")
-
-    # Xóa các vector tương ứng trong ChromaDB và cập nhật RAM mà không làm nghẽn server
     global all_cached_docs, hybrid_engine
-    try:
-        chroma_store.delete_chunks_by_file(safe_name)
-        all_cached_docs = [d for d in all_cached_docs if d.get("metadata", {}).get("file_name") != safe_name]
-        hybrid_engine = HybridRAGEngine(chroma_store, all_cached_docs, rrf_k=60)
-    except Exception as e:
-        print(f"⚠️ [Delete Chunks Warning] {e}")
+    with library_lock:
+        record = library.read_manifest(DOCS_DIR, checked_name(filename))
+        if not record:
+            raise HTTPException(404, "Không tìm thấy tài liệu.")
+        name = record["name"]
+        docs = [doc for doc in all_cached_docs if doc["metadata"].get("file_name") != name]
+        engine = HybridRAGEngine(chroma_store, docs, rrf_k=60)
+        chroma_store.delete_chunks_by_file(name)
+        record.update(status="deleted", active=None)
+        library.write_manifest(DOCS_DIR, record)
+        all_cached_docs, hybrid_engine = docs, engine
+        (DOCS_DIR / name).unlink(missing_ok=True)
+        (DOCS_DIR / (name + ".chunks.json")).unlink(missing_ok=True)
+        legacy = (DOCS_DIR / name).with_suffix(".json")
+        if legacy.exists() and json.loads(legacy.read_text(encoding="utf-8")).get("file_name") == name:
+            legacy.unlink()
+        folder = library.directory(DOCS_DIR, name)
+        # Detach all revisions before reclaiming disk space. Readers enumerate only live manifests.
+        trash = folder.parent / ".trash"
+        trash.mkdir(exist_ok=True)
+        detached = trash / uuid4().hex
+        folder.rename(detached)
+        reclaimed = library.reclaim(detached)
+    message = "Đã xóa tài liệu và các phân đoạn." if reclaimed else "Đã gỡ tài liệu khỏi thư viện. Tệp đang bị khóa sẽ được dọn khi dịch vụ khởi động lại."
+    return {"success": True, "cleanupPending": not reclaimed, "message": message}
 
-    return {
-        "success": True,
-        "message": f"Đã xóa vĩnh viễn tài liệu '{safe_name}' và đồng bộ lại Vector DB.",
-        "remainingVectors": chroma_store.collection.count()
-    }
 
 @app.get("/v1/rag/documents/{filename}/chunks")
 def preview_document_chunks(filename: str):
-    """Xem trước các chunks đã trích xuất từ 1 tài liệu để kiểm tra chất lượng phân đoạn."""
-    safe_name = Path(filename).name
-    target_path = DOCS_DIR / safe_name
+    record = record_for(filename)
+    chunks = library.chunks_for(DOCS_DIR, record)
+    return {"success": True, "fileName": filename, "version": record["version"], "totalChunks": len(chunks),
+            "chunks": [{"id": c["id"], "index": c["metadata"]["chunk_index"], "length": len(c["text"]),
+                        "text": c["text"], "targetService": record["scope"]} for c in chunks]}
 
-    if not target_path.exists():
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu.")
-
-    meta_path = target_path.with_suffix(".json")
-    target_service = "all"
-    if meta_path.exists():
-        try:
-            with open(meta_path, "r", encoding="utf-8") as mf:
-                mdata = json.load(mf)
-                target_service = mdata.get("target_service", "all")
-        except Exception:
-            pass
-
-    chunks_cache_file = target_path.with_name(f"{safe_name}.chunks.json")
-    if chunks_cache_file.exists():
-        try:
-            with open(chunks_cache_file, "r", encoding="utf-8") as cf:
-                cached_list = json.load(cf)
-                return {
-                    "success": True,
-                    "fileName": safe_name,
-                    "totalChunks": len(cached_list),
-                    "chunks": cached_list
-                }
-        except Exception:
-            pass
-
-    processor = DocumentProcessor(chunk_size=600, chunk_overlap=120)
-    try:
-        chunks = processor.process_file(target_path, target_service=target_service)
-    except Exception as e:
-        raise HTTPException(status_code=422, detail=f"Lỗi khi trích xuất chunks: {str(e)}")
-
-    formatted_chunks = [
-        {
-            "id": c["id"],
-            "index": c["metadata"].get("chunk_index"),
-            "length": len(c["text"]),
-            "text": c["text"],
-            "targetService": c["metadata"].get("target_service")
-        }
-        for c in chunks
-    ]
-    try:
-        with open(chunks_cache_file, "w", encoding="utf-8") as cf:
-            json.dump(formatted_chunks, cf, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
-
-    return {
-        "success": True,
-        "fileName": safe_name,
-        "totalChunks": len(formatted_chunks),
-        "chunks": formatted_chunks
-    }
 
 @app.get("/v1/rag/models")
 def get_embedding_models_info():
@@ -501,15 +386,13 @@ def get_embedding_models_info():
     Trả về thông tin chi tiết về các mô hình Vector Embedding và hồ sơ tài nguyên
     được tối ưu cho cấu hình máy chủ 4GB RAM + 2-4GB Swap.
     """
+    active_collection = chroma_store.collection if chroma_store and chroma_store.collection.count() else chroma_store.local_collection if chroma_store else None
+    uses_cloud = bool(chroma_store and chroma_store.is_using_gemini and active_collection is not chroma_store.local_collection)
     return {
         "currentModel": {
-            "name": "models/gemini-embedding-001 (Google Embedding API)",
-            "dimension": 3072,
-            "type": "Cloud API (Google TPU)",
-            "ramUsage": "0MB trên server (Toàn bộ Cloud TPU Google tính toán)",
-            "latency": "120 - 250ms / batch",
-            "rateLimit": "Google Gemini API Standard",
-            "status": "Active (Đang hoạt động)"
+            "name": chroma_store.embedding_model if uses_cloud else "all-MiniLM-L6-v2 (ONNX)",
+            "dimension": 3072 if uses_cloud else 384,
+            "type": "Cloud API" if uses_cloud else "Local ONNX"
         },
         "availableModels": [
             {
@@ -568,17 +451,26 @@ def get_embedding_models_info():
 
 # ----------------- DYNAMIC PC BUILDER QUESTIONNAIRE (100% LLM GENERATED) -----------------
 
+def builder_survey_context(query: str):
+    if not hybrid_engine:
+        return []
+    documents = hybrid_engine.search(query[:2400], top_k=4, doc_type_filter="custom_document", target_service="pc_builder")
+    return [{"id": d["id"], "text": d["text"][:700]} for d in documents
+            if "• chỉ mục SKU" not in d["text"]][:2]
+
+
 @app.post("/v1/rag/pc-builder/questions")
 def post_builder_questions(req: QuestionRequest):
     """
-    Sinh câu hỏi tương tác trắc nghiệm động 100% qua Gemini 3.5 Flash-Lite (kèm fallback 3.1 Flash-Lite)
-    dựa trên mục đích, ngân sách và các câu trả lời từ các vòng trước.
+    Phân loại nhu cầu bằng LLM, sau đó chọn và diễn đạt câu hỏi theo những chủ đề còn thiếu.
     """
     return generate_dynamic_questions(
         purpose=req.purpose,
         budget=req.budget,
         previous_answers=req.previous_answers,
-        step=req.step or 1
+        step=req.step or 1,
+        personalized=req.personalized,
+        retrieve_context=builder_survey_context
     )
 
 @app.get("/v1/rag/pc-builder/questions")
@@ -590,7 +482,8 @@ def get_builder_questions(purpose: str = "gaming", budget: int = 20000000, step:
         purpose=purpose,
         budget=budget,
         previous_answers=None,
-        step=step
+        step=step,
+        retrieve_context=builder_survey_context
     )
 
 if __name__ == "__main__":

@@ -12,13 +12,24 @@
 import { env  } from "../../config/env";
 import { validateChatMessageDomain  } from "./ai-guardrail.service";
 
+interface LlmConfig {
+  provider: string;
+  apiKey: string;
+  model: string;
+  fallbackModel: string;
+  endpoint: string;
+  temperature: number;
+  maxTokens: number;
+}
+
 class UnifiedLlmService {
-  constructor(config = {}) {
+  config: LlmConfig;
+  constructor(config: Partial<LlmConfig> = {}) {
     this.config = {
       provider: config.provider !== undefined ? config.provider : (env.llmProvider || "gemini"),
       apiKey: config.apiKey !== undefined ? config.apiKey : (env.llmApiKey || env.geminiApiKey || env.groqApiKey || ""),
       model: config.model !== undefined ? config.model : (env.llmModel || "gemini-3.5-flash-lite"),
-      fallbackModel: config.fallbackModel !== undefined ? config.fallbackModel : (env.llmFallbackModel || "gemini-3.1-flash-lite"),
+      fallbackModel: config.fallbackModel !== undefined ? config.fallbackModel : (process.env.LLM_FALLBACK_MODEL || "gemini-3.1-flash-lite"),
       endpoint: config.endpoint !== undefined ? config.endpoint : (env.llmEndpoint || ""),
       temperature: config.temperature !== undefined ? config.temperature : (env.llmTemperature || 0.7),
       maxTokens: config.maxTokens !== undefined ? config.maxTokens : (env.llmMaxTokens || 2048)
@@ -28,7 +39,7 @@ class UnifiedLlmService {
   /**
    * Cập nhật cấu hình khi cần thiết (runtime reconfiguration)
    */
-  configure(newConfig = {}) {
+  configure(newConfig: Partial<LlmConfig> = {}) {
     this.config = { ...this.config, ...newConfig };
   }
 
@@ -97,12 +108,13 @@ class UnifiedLlmService {
     // ── 3. ĐIỀU PHỐI ĐẾN ADAPTER PHÙ HỢP (STRATEGY PATTERN) ───────────────────
     try {
       if (provider === "gemini") {
-        return await this.callGeminiAdapter({ prompt, systemInstruction, temp, maxTokens, signal, targetModel: this.config.model });
+        return await this.callGeminiAdapter({ prompt, systemInstruction, temp, maxTokens, signal, targetModel: this.config.model, jsonMode: options.jsonMode });
       }
 
       // Các provider tương thích chuẩn OpenAI Chat Completions: Groq, DeepSeek, OpenAI, Ollama, OpenRouter, vLLM
       return await this.callOpenAiCompatibleAdapter({
         provider,
+        jsonMode: options.jsonMode,
         prompt,
         systemInstruction,
         temp,
@@ -126,7 +138,7 @@ class UnifiedLlmService {
               temp,
               maxTokens,
               signal,
-              targetModel: fbModel
+              targetModel: fbModel, jsonMode: options.jsonMode
             });
           } catch (fbErr: any) {
             console.warn(`[Unified LLM] Fallback sang ${fbModel} thất bại: ${fbErr.message}`);
@@ -393,7 +405,7 @@ class UnifiedLlmService {
   }
 
   // ── ADAPTER 1: GOOGLE GEMINI ────────────────────────────────────────────────
-  async callGeminiAdapter({ prompt, systemInstruction, temp, maxTokens, signal, targetModel }) {
+  async callGeminiAdapter({ prompt, systemInstruction, temp, maxTokens, signal, targetModel, jsonMode = false }) {
     const model = targetModel || this.config.model || "gemini-3.5-flash-lite";
     const apiKey = this.config.apiKey;
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
@@ -414,7 +426,8 @@ class UnifiedLlmService {
         ],
         generationConfig: {
           temperature: temp,
-          maxOutputTokens: maxTokens
+          maxOutputTokens: maxTokens,
+          ...(jsonMode ? { responseMimeType: "application/json" } : {})
         }
       })
     });
@@ -424,7 +437,7 @@ class UnifiedLlmService {
       throw new Error(data.error?.message || `Gemini API returned status ${res.status}`);
     }
 
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const text = (data.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("");
     const usage = data.usageMetadata
       ? {
           promptTokens: data.usageMetadata.promptTokenCount || 0,
@@ -443,7 +456,7 @@ class UnifiedLlmService {
   }
 
   // ── ADAPTER 2: OPENAI-COMPATIBLE (GROQ / DEEPSEEK / OPENAI / OLLAMA) ──────
-  async callOpenAiCompatibleAdapter({ provider, prompt, systemInstruction, temp, maxTokens, signal }) {
+  async callOpenAiCompatibleAdapter({ provider, prompt, systemInstruction, temp, maxTokens, signal, jsonMode = false }) {
     let endpoint = this.config.endpoint;
 
     if (!endpoint) {
@@ -479,7 +492,8 @@ class UnifiedLlmService {
           { role: "user", content: prompt }
         ],
         temperature: temp,
-        max_tokens: maxTokens
+        max_tokens: maxTokens,
+        ...(jsonMode ? { response_format: { type: "json_object" } } : {})
       })
     });
 

@@ -1,0 +1,1070 @@
+{
+  "domains": {
+    "retail": [
+      "quản lý quán",
+      "quản lý tiệm",
+      "quán cà phê",
+      "quán cafe",
+      "quán ăn",
+      "quầy thu ngân",
+      "quản lý cửa hàng",
+      "thu ngân",
+      "tính tiền tại quầy",
+      "kiotviet",
+      "kiot viet",
+      "sapo pos",
+      "ipos"
+    ],
+    "gaming": [
+      "chơi game",
+      "gaming",
+      "game",
+      "tft",
+      "đấu trường chân lý",
+      "lmht",
+      "lol",
+      "valorant",
+      "cs2",
+      "gta",
+      "pubg",
+      "esports",
+      "fifa",
+      "wukong",
+      "minecraft"
+    ],
+    "editing": [
+      "chỉnh ảnh",
+      "đồ họa",
+      "thiết kế",
+      "video",
+      "photoshop",
+      "premiere",
+      "capcut",
+      "render",
+      "blender",
+      "autocad",
+      "canva"
+    ],
+    "ai_programming": [
+      "lập trình",
+      "chạy ai",
+      "ai",
+      "docker",
+      "code",
+      "python",
+      "deep learning",
+      "máy ảo",
+      "machine learning"
+    ],
+    "office": [
+      "văn phòng",
+      "kế toán",
+      "học",
+      "học tập",
+      "word",
+      "excel",
+      "bảng tính",
+      "power bi",
+      "bán hàng",
+      "sinh viên",
+      "nhà hàng",
+      "email",
+      "làm ba",
+      "business analyst",
+      "business analysis",
+      "phân tích nghiệp vụ",
+      "jira",
+      "power bi",
+      "figma"
+    ]
+  },
+  "round1": {
+    "retail": [
+      "retail_software",
+      "retail_devices",
+      "retail_camera",
+      "monitor_count",
+      "retail_reports"
+    ],
+    "gaming": [
+      "game_genre",
+      "monitor_resolution",
+      "target_fps",
+      "game_stream",
+      "game_graphics",
+      "other_games"
+    ],
+    "office": [
+      "work_type",
+      "work_scale",
+      "monitor_count",
+      "office_calls",
+      "office_processing"
+    ],
+    "editing": [
+      "software_focus",
+      "project_size",
+      "export_frequency",
+      "media_resolution",
+      "editing_effects"
+    ],
+    "ai_programming": [
+      "dev_stack",
+      "dev_platform_env",
+      "local_compute",
+      "build_scale",
+      "parallel_services"
+    ],
+    "general": [
+      "primary_purpose",
+      "monitor_count",
+      "has_monitor",
+      "main_apps",
+      "daily_duration"
+    ]
+  },
+  "round2": [
+    "multitask_habit",
+    "storage_capacity",
+    "noise_preference",
+    "workspace_size",
+    "upgrade_priority",
+    "case_style",
+    "external_devices",
+    "power_usage",
+    "dust_environment"
+  ],
+  "named_games": [
+    "tft",
+    "đấu trường chân lý",
+    "lmht",
+    "lol",
+    "valorant",
+    "cs2",
+    "gta",
+    "pubg",
+    "fifa",
+    "wukong",
+    "minecraft"
+  ],
+  "known_topics_by_terms": {
+    "retail_software": ["kiotviet", "kiot viet", "sapo pos", "ipos"]
+  },
+  "questions": {
+    "peak_load": {
+      "label": "Bạn thường phải chạy tác vụ nặng liên tục trong bao lâu?",
+      "options": [
+        {"value":"light","label":"Chủ yếu thao tác nhẹ, ít khi phải chờ máy"},
+        {"value":"short","label":"Từng đợt ngắn, khoảng vài phút"},
+        {"value":"sustained","label":"Thường chạy liên tục hàng chục phút hoặc lâu hơn"}
+      ],
+      "anchors": ["liên tục", "bao lâu", "tác vụ nặng"]
+    },
+    "local_files": {
+      "label": "Tệp lớn nhất bạn thường mở trên máy thuộc mức nào?",
+      "options": [
+        {"value":"small","label":"Chủ yếu tài liệu nhỏ"},
+        {"value":"medium","label":"Tệp hàng trăm MB"},
+        {"value":"large","label":"Tệp từ vài GB trở lên"},
+        {"value":"unknown","label":"Mình chưa rõ"}
+      ],
+      "anchors": ["tệp", "dữ liệu", "tập tin"]
+    },
+    "camera_count": {
+      "label": "Khi xem camera tại quầy, bạn thường mở bao nhiêu góc quay cùng lúc?",
+      "options": [
+        {"value":"few","label":"Một hoặc hai góc quay"},
+        {"value":"several","label":"Ba đến bốn góc quay"},
+        {"value":"many","label":"Từ năm góc quay trở lên"}
+      ],
+      "anchors": ["camera", "góc quay"]
+    },
+    "storage_growth": {
+      "label": "Bạn thường giữ các tệp đã làm xong ở đâu?",
+      "options": [
+        {"value":"external","label":"Chuyển sang ổ ngoài hoặc lưu trực tuyến"},
+        {"value":"local","label":"Giữ phần lớn trên máy"},
+        {"value":"unknown","label":"Mình chưa rõ"}
+      ],
+      "anchors": ["tệp", "lưu", "dữ liệu", "giữ"]
+    },
+    "ram_expansion": {
+      "label": "Bạn có muốn chừa chỗ để thêm RAM sau này không?",
+      "options": [
+        {"value":"reserve","label":"Có, muốn thêm RAM mà vẫn dùng thanh cũ"},
+        {"value":"flexible","label":"Không cần chừa chỗ, ưu tiên cấu hình hiện tại"},
+        {"value":"unknown","label":"Mình chưa rõ"}
+      ],
+      "anchors": ["RAM", "bộ nhớ"]
+    },
+    "task_priority": {
+      "label": "Khi nhiều việc chạy cùng lúc, bạn muốn máy ưu tiên điều gì?",
+      "options": [
+        {"value":"foreground","label":"Ứng dụng đang dùng phản hồi nhanh"},
+        {"value":"background","label":"Tác vụ nặng chạy nền hoàn thành sớm"},
+        {"value":"balanced","label":"Cân bằng hai việc"}
+      ],
+      "anchors": ["ưu tiên", "phản hồi", "tác vụ"]
+    },
+    "retail_software": {
+      "label": "Bạn dùng phần mềm nào để tính tiền hoặc quản lý quán?",
+      "options": [
+        { "value": "pos", "label": "KiotViet, Sapo, iPOS hoặc phần mềm bán hàng tương tự" },
+        { "value": "spreadsheet", "label": "Excel, Google Sheets hoặc công cụ trên trình duyệt" },
+        { "value": "unsure", "label": "Chưa chọn phần mềm" }
+      ],
+      "anchors": ["phần mềm", "ứng dụng", "excel", "kiotviet", "sapo", "ipos"]
+    },
+    "retail_devices": {
+      "topic": "external_devices",
+      "label": "Bạn cần kết nối thiết bị gì với máy ở quầy?",
+      "options": [
+        { "value": "basic", "label": "Chuột và bàn phím" },
+        { "value": "printer", "label": "Có thêm máy in hóa đơn" },
+        { "value": "printer_and_scanner", "label": "Có máy in hóa đơn và máy quét mã" },
+        { "value": "other", "label": "Có thiết bị khác hoặc chưa rõ" }
+      ],
+      "anchors": ["thiết bị", "cắm thêm", "máy in", "máy quét"]
+    },
+    "retail_camera": {
+      "label": "Bạn thường xem camera của quán trên PC ở mức nào?",
+      "options": [
+        { "value": "none", "label": "Không xem camera trên PC này" },
+        { "value": "occasional", "label": "Thỉnh thoảng xem một hoặc hai camera" },
+        { "value": "continuous", "label": "Thường mở nhiều camera trong ca làm" }
+      ],
+      "anchors": ["camera", "giám sát"]
+    },
+    "retail_reports": {
+      "label": "Trên máy tại quầy, bạn xử lý báo cáo bán hàng ở mức nào?",
+      "options": [
+        { "value": "none", "label": "Tính tiền là chính, ít khi mở báo cáo" },
+        { "value": "daily", "label": "Xem doanh thu theo ca hoặc theo ngày" },
+        { "value": "large", "label": "Tổng hợp dữ liệu từ nhiều tháng hoặc nhiều chi nhánh" }
+      ],
+      "anchors": ["báo cáo", "doanh thu", "chi nhánh", "tổng hợp"]
+    },
+    "retail_daily_duration": {
+      "topic": "daily_duration",
+      "label": "Mỗi ngày bạn dự định bật máy ở quầy trong bao lâu?",
+      "options": [
+        { "value": "short", "label": "Vài giờ mỗi ngày" },
+        { "value": "full_shift", "label": "Suốt giờ mở cửa" },
+        { "value": "always", "label": "Cả ngày lẫn đêm" }
+      ],
+      "anchors": ["bao lâu", "bật máy", "giờ mở cửa", "thời gian"]
+    },
+    "primary_purpose": {
+      "label": "Bạn dành nhiều thời gian nhất cho việc gì trên máy?",
+      "options": [
+        {
+          "value": "office",
+          "label": "Học tập hoặc làm việc văn phòng"
+        },
+        {
+          "value": "gaming",
+          "label": "Chơi game"
+        },
+        {
+          "value": "editing",
+          "label": "Chỉnh ảnh hoặc dựng video"
+        },
+        {
+          "value": "ai_programming",
+          "label": "Lập trình hoặc chạy mô hình AI"
+        }
+      ],
+      "anchors": [
+        "việc",
+        "mục đích",
+        "sử dụng"
+      ]
+    },
+    "game_genre": {
+      "label": "Bạn thường chơi thể loại game nào?",
+      "options": [
+        {
+          "value": "esports",
+          "label": "Game thi đấu trực tuyến"
+        },
+        {
+          "value": "aaa",
+          "label": "Game có đồ họa chi tiết"
+        },
+        {
+          "value": "both",
+          "label": "Cả hai thể loại"
+        }
+      ],
+      "anchors": [
+        "thể loại",
+        "loại game",
+        "trò chơi",
+        "tựa game"
+      ]
+    },
+    "monitor_resolution": {
+      "label": "Bạn định chơi trên màn hình có độ phân giải nào?",
+      "options": [
+        {
+          "value": "1080p",
+          "label": "Full HD (1080p)"
+        },
+        {
+          "value": "1440p",
+          "label": "2K (1440p)"
+        },
+        {
+          "value": "4k",
+          "label": "4K"
+        },
+        {
+          "value": "unknown",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "độ phân giải",
+        "độ nét",
+        "màn hình"
+      ]
+    },
+    "target_fps": {
+      "label": "Bạn mong đợi hình ảnh chuyển động thế nào khi chơi?",
+      "options": [
+        {
+          "value": "standard",
+          "label": "Mượt ở mức thông thường"
+        },
+        {
+          "value": "high_refresh",
+          "label": "Phản hồi nhanh để thi đấu"
+        },
+        {
+          "value": "unknown",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "mượt",
+        "chuyển động",
+        "phản hồi"
+      ]
+    },
+    "game_stream": {
+      "label": "Bạn có định phát trực tiếp khi chơi không?",
+      "options": [
+        {
+          "value": "never",
+          "label": "Chỉ chơi game"
+        },
+        {
+          "value": "sometimes",
+          "label": "Thỉnh thoảng phát trực tiếp"
+        },
+        {
+          "value": "often",
+          "label": "Phát trực tiếp thường xuyên"
+        }
+      ],
+      "anchors": [
+        "phát trực tiếp",
+        "livestream"
+      ]
+    },
+    "work_type": {
+      "label": "Bạn thường dùng máy cho công việc nào nhất?",
+      "options": [
+        {
+          "value": "documents",
+          "label": "Soạn tài liệu hoặc học trực tuyến"
+        },
+        {
+          "value": "spreadsheets",
+          "label": "Làm bảng tính và báo cáo"
+        },
+        {
+          "value": "store",
+          "label": "Quản lý bán hàng"
+        }
+      ],
+      "anchors": [
+        "công việc",
+        "làm việc",
+        "công cụ",
+        "phần mềm"
+      ]
+    },
+    "work_scale": {
+      "label": "Những tệp làm việc của bạn thường lớn đến mức nào?",
+      "options": [
+        {
+          "value": "small",
+          "label": "Tài liệu ngắn, mở nhanh"
+        },
+        {
+          "value": "medium",
+          "label": "Bảng tính có nhiều trang"
+        },
+        {
+          "value": "large",
+          "label": "Báo cáo lớn, thường phải chờ xử lý"
+        }
+      ],
+      "anchors": [
+        "tệp",
+        "bảng tính",
+        "báo cáo"
+      ]
+    },
+    "monitor_count": {
+      "label": "Bạn muốn dùng mấy màn hình cùng lúc?",
+      "options": [
+        {
+          "value": "one",
+          "label": "Một màn hình"
+        },
+        {
+          "value": "two",
+          "label": "Hai màn hình"
+        },
+        {
+          "value": "many",
+          "label": "Ba màn hình trở lên"
+        },
+        {
+          "value": "unknown",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "màn hình"
+      ]
+    },
+    "has_monitor": {
+      "label": "Bạn đã có màn hình để dùng với máy mới chưa?",
+      "options": [
+        {
+          "value": "yes",
+          "label": "Đã có màn hình"
+        },
+        {
+          "value": "no",
+          "label": "Chưa có màn hình"
+        }
+      ],
+      "anchors": [
+        "màn hình"
+      ]
+    },
+    "software_focus": {
+      "label": "Bạn thường làm loại sản phẩm nào?",
+      "options": [
+        {
+          "value": "photo",
+          "label": "Ảnh và thiết kế hai chiều"
+        },
+        {
+          "value": "video",
+          "label": "Video"
+        },
+        {
+          "value": "scene",
+          "label": "Hình ảnh ba chiều"
+        }
+      ],
+      "anchors": [
+        "sản phẩm",
+        "thiết kế",
+        "phần mềm",
+        "đồ họa"
+      ]
+    },
+    "project_size": {
+      "label": "Dự án bạn làm thường có bao nhiêu chi tiết?",
+      "options": [
+        {
+          "value": "simple",
+          "label": "Ít lớp hình hoặc đoạn cắt ngắn"
+        },
+        {
+          "value": "complex",
+          "label": "Nhiều lớp hình hoặc nhiều cảnh"
+        },
+        {
+          "value": "unknown",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "dự án",
+        "lớp",
+        "cảnh"
+      ]
+    },
+    "export_frequency": {
+      "label": "Bạn thường xuất sản phẩm hoàn chỉnh bao lâu một lần?",
+      "options": [
+        {
+          "value": "rare",
+          "label": "Vài lần mỗi tháng"
+        },
+        {
+          "value": "weekly",
+          "label": "Vài lần mỗi tuần"
+        },
+        {
+          "value": "daily",
+          "label": "Hằng ngày"
+        }
+      ],
+      "anchors": [
+        "xuất",
+        "hoàn thành"
+      ]
+    },
+    "dev_stack": {
+      "label": "Công việc lập trình chính của bạn là gì?",
+      "options": [
+        {
+          "value": "web",
+          "label": "Làm trang web"
+        },
+        {
+          "value": "mobile",
+          "label": "Viết ứng dụng di động"
+        },
+        {
+          "value": "model",
+          "label": "Phát triển mô hình AI"
+        }
+      ],
+      "anchors": [
+        "lập trình",
+        "ứng dụng",
+        "phát triển"
+      ]
+    },
+    "dev_platform_env": {
+      "label": "Bạn có cần chạy máy ảo trên máy mới không?",
+      "options": [
+        {
+          "value": "none",
+          "label": "Không dùng máy ảo"
+        },
+        {
+          "value": "one",
+          "label": "Chạy một máy ảo"
+        },
+        {
+          "value": "many",
+          "label": "Chạy nhiều máy ảo cùng lúc"
+        },
+        {
+          "value": "unknown",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "máy ảo"
+      ]
+    },
+    "local_compute": {
+      "label": "Bạn chạy tác vụ tính toán nặng ở đâu?",
+      "options": [
+        {
+          "value": "local",
+          "label": "Chủ yếu trên máy cá nhân"
+        },
+        {
+          "value": "cloud",
+          "label": "Chủ yếu trên dịch vụ trực tuyến"
+        },
+        {
+          "value": "both",
+          "label": "Dùng cả hai"
+        },
+        {
+          "value": "unknown",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "tính toán",
+        "chạy mô hình",
+        "xử lý nặng"
+      ]
+    },
+    "multitask_habit": {
+      "label": "Khi làm việc chính, bạn thường mở thêm bao nhiêu ứng dụng?",
+      "options": [
+        {
+          "value": "light",
+          "label": "Chỉ dùng ứng dụng chính"
+        },
+        {
+          "value": "medium",
+          "label": "Mở thêm vài ứng dụng nhẹ"
+        },
+        {
+          "value": "heavy",
+          "label": "Mở nhiều ứng dụng cùng lúc"
+        }
+      ],
+      "anchors": [
+        "cùng lúc",
+        "đa nhiệm",
+        "mở thêm",
+        "ứng dụng",
+        "chương trình",
+        "tab"
+      ]
+    },
+    "storage_capacity": {
+      "label": "Bạn muốn giữ lại bao nhiêu dữ liệu trên máy?",
+      "options": [
+        {
+          "value": "light",
+          "label": "Chỉ giữ những tệp đang dùng"
+        },
+        {
+          "value": "medium",
+          "label": "Giữ nhiều tệp để dùng lại"
+        },
+        {
+          "value": "heavy",
+          "label": "Lưu cả kho dữ liệu lâu dài"
+        }
+      ],
+      "anchors": [
+        "lưu",
+        "giữ",
+        "dữ liệu",
+        "ổ đĩa",
+        "dung lượng"
+      ]
+    },
+    "noise_preference": {
+      "label": "Tiếng quạt có ảnh hưởng đến chỗ bạn dùng máy không?",
+      "options": [
+        {
+          "value": "quiet",
+          "label": "Cần yên tĩnh để làm việc hoặc nghỉ ngơi"
+        },
+        {
+          "value": "normal",
+          "label": "Tiếng quạt thông thường vẫn ổn"
+        }
+      ],
+      "anchors": [
+        "ồn",
+        "yên tĩnh",
+        "tiếng quạt"
+      ]
+    },
+    "workspace_size": {
+      "label": "Chỗ đặt thùng máy của bạn rộng thế nào?",
+      "options": [
+        {
+          "value": "compact",
+          "label": "Chỉ đủ chỗ cho thùng nhỏ"
+        },
+        {
+          "value": "standard",
+          "label": "Đủ chỗ cho thùng thông thường"
+        },
+        {
+          "value": "flexible",
+          "label": "Có thể sắp xếp linh hoạt"
+        }
+      ],
+      "anchors": [
+        "chỗ đặt",
+        "không gian",
+        "diện tích",
+        "góc bàn",
+        "thùng máy"
+      ]
+    },
+    "upgrade_priority": {
+      "label": "Bạn dự định nâng cấp linh kiện khi nào?",
+      "options": [
+        {
+          "value": "soon",
+          "label": "Trong một đến hai năm tới"
+        },
+        {
+          "value": "later",
+          "label": "Sau vài năm"
+        },
+        {
+          "value": "unknown",
+          "label": "Chưa có kế hoạch"
+        }
+      ],
+      "anchors": [
+        "nâng cấp"
+      ]
+    },
+    "case_style": {
+      "label": "Bạn muốn vỏ máy có màu nào?",
+      "options": [
+        {
+          "value": "black",
+          "label": "Màu đen"
+        },
+        {
+          "value": "white",
+          "label": "Màu trắng"
+        },
+        {
+          "value": "auto",
+          "label": "Màu nào cũng được"
+        }
+      ],
+      "anchors": [
+        "màu",
+        "vỏ máy"
+      ]
+    },
+    "game_graphics": {
+      "label": "Khi chơi game, bạn muốn chất lượng hình ảnh ở mức nào?",
+      "options": [
+        {
+          "value": "option_1",
+          "label": "Mức cơ bản là đủ"
+        },
+        {
+          "value": "option_2",
+          "label": "Muốn hình ảnh chi tiết hơn"
+        },
+        {
+          "value": "option_3",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "hình ảnh",
+        "đồ họa",
+        "chất lượng"
+      ]
+    },
+    "other_games": {
+      "label": "Ngoài game đã nêu, bạn có muốn chơi thêm game nào khác không?",
+      "options": [
+        {
+          "value": "option_1",
+          "label": "Chỉ chơi game đã nêu"
+        },
+        {
+          "value": "option_2",
+          "label": "Có chơi thêm game nhẹ hoặc game thi đấu"
+        },
+        {
+          "value": "option_3",
+          "label": "Có chơi thêm game có đồ họa nặng"
+        }
+      ],
+      "anchors": [
+        "thêm",
+        "khác",
+        "trò chơi",
+        "tựa game"
+      ]
+    },
+    "office_calls": {
+      "label": "Bạn có thường họp hoặc học trực tuyến trên máy không?",
+      "options": [
+        {
+          "value": "option_1",
+          "label": "Hiếm khi"
+        },
+        {
+          "value": "option_2",
+          "label": "Vài lần mỗi tuần"
+        },
+        {
+          "value": "option_3",
+          "label": "Gần như mỗi ngày"
+        }
+      ],
+      "anchors": [
+        "họp",
+        "học trực tuyến",
+        "gọi video"
+      ]
+    },
+    "office_processing": {
+      "label": "Phần việc xử lý dữ liệu của bạn thường chạy ở đâu?",
+      "options": [
+        {
+          "value": "option_1",
+          "label": "Trên máy này"
+        },
+        {
+          "value": "option_2",
+          "label": "Trên công cụ trực tuyến"
+        },
+        {
+          "value": "option_3",
+          "label": "Cả hai"
+        },
+        {
+          "value": "option_4",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "dữ liệu",
+        "trực tuyến",
+        "xử lý"
+      ]
+    },
+    "media_resolution": {
+      "label": "Hình ảnh hoặc video bạn làm thường cần độ chi tiết nào?",
+      "options": [
+        {
+          "value": "option_1",
+          "label": "Full HD hoặc ảnh đăng web"
+        },
+        {
+          "value": "option_2",
+          "label": "Video 4K hoặc ảnh độ phân giải cao"
+        },
+        {
+          "value": "option_3",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "độ chi tiết",
+        "độ phân giải",
+        "ảnh",
+        "video"
+      ]
+    },
+    "editing_effects": {
+      "label": "Bạn có thường dùng hiệu ứng nặng trong dự án không?",
+      "options": [
+        {
+          "value": "option_1",
+          "label": "Chủ yếu chỉnh sửa cơ bản"
+        },
+        {
+          "value": "option_2",
+          "label": "Hay dùng nhiều hiệu ứng"
+        },
+        {
+          "value": "option_3",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "hiệu ứng",
+        "chỉnh sửa"
+      ]
+    },
+    "build_scale": {
+      "label": "Các dự án bạn thường chạy hoặc biên dịch lớn đến mức nào?",
+      "options": [
+        {
+          "value": "option_1",
+          "label": "Dự án học tập hoặc cá nhân nhỏ"
+        },
+        {
+          "value": "option_2",
+          "label": "Dự án lớn có nhiều phần"
+        },
+        {
+          "value": "option_3",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "dự án",
+        "biên dịch"
+      ]
+    },
+    "parallel_services": {
+      "label": "Bạn thường chạy bao nhiêu dịch vụ phát triển cùng lúc?",
+      "options": [
+        {
+          "value": "option_1",
+          "label": "Một hoặc hai dịch vụ"
+        },
+        {
+          "value": "option_2",
+          "label": "Nhiều dịch vụ cùng lúc"
+        },
+        {
+          "value": "option_3",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "dịch vụ",
+        "cùng lúc",
+        "chạy"
+      ]
+    },
+    "main_apps": {
+      "label": "Công việc nào thường khiến máy bạn đang dùng bị chậm?",
+      "options": [
+        {
+          "value": "startup",
+          "label": "Khởi động hoặc mở ứng dụng"
+        },
+        {
+          "value": "editing",
+          "label": "Xử lý tệp hoặc dự án lớn"
+        },
+        {
+          "value": "games",
+          "label": "Chơi game"
+        },
+        {
+          "value": "unknown",
+          "label": "Chưa dùng máy hoặc chưa gặp tình trạng này"
+        }
+      ],
+      "anchors": [
+        "chậm",
+        "mất thời gian",
+        "bị đơ"
+      ]
+    },
+    "daily_duration": {
+      "label": "Bạn thường dùng máy liên tục trong bao lâu?",
+      "options": [
+        {
+          "value": "option_1",
+          "label": "Một đến hai giờ"
+        },
+        {
+          "value": "option_2",
+          "label": "Nửa ngày"
+        },
+        {
+          "value": "option_3",
+          "label": "Gần cả ngày"
+        }
+      ],
+      "anchors": [
+        "bao lâu",
+        "liên tục",
+        "thời gian"
+      ]
+    },
+    "external_devices": {
+      "label": "Bạn thường cắm thêm loại thiết bị nào khi sử dụng máy?",
+      "options": [
+        {
+          "value": "basic",
+          "label": "Chuột và bàn phím"
+        },
+        {
+          "value": "audio",
+          "label": "Tai nghe hoặc thiết bị thu âm"
+        },
+        {
+          "value": "drives",
+          "label": "Ổ cứng hoặc phụ kiện lưu trữ ngoài"
+        },
+        {
+          "value": "unsure",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "thiết bị",
+        "phụ kiện",
+        "cắm thêm"
+      ]
+    },
+    "power_usage": {
+      "label": "Bạn ưu tiên điều gì về điện năng khi dùng máy mỗi ngày?",
+      "options": [
+        {
+          "value": "low",
+          "label": "Ưu tiên tiết kiệm điện"
+        },
+        {
+          "value": "balanced",
+          "label": "Cân bằng điện năng và tốc độ"
+        },
+        {
+          "value": "performance",
+          "label": "Ưu tiên tốc độ xử lý"
+        }
+      ],
+      "anchors": [
+        "điện",
+        "điện năng",
+        "tiết kiệm điện"
+      ]
+    },
+    "dust_environment": {
+      "label": "Chỗ đặt máy của bạn thường có nhiều bụi không?",
+      "options": [
+        {
+          "value": "normal",
+          "label": "Trong phòng ít bụi"
+        },
+        {
+          "value": "dusty",
+          "label": "Gần cửa ra vào hoặc nơi nhiều bụi"
+        },
+        {
+          "value": "unknown",
+          "label": "Mình chưa rõ"
+        }
+      ],
+      "anchors": [
+        "bụi",
+        "chỗ đặt"
+      ]
+    }
+  },
+  "round2_by_domain": {
+    "retail": [
+      "retail_daily_duration",
+      "workspace_size",
+      "multitask_habit"
+    ],
+    "gaming": [
+      "multitask_habit",
+      "storage_capacity",
+      "noise_preference"
+    ],
+    "office": [
+      "multitask_habit",
+      "storage_capacity",
+      "workspace_size"
+    ],
+    "editing": [
+      "storage_capacity",
+      "multitask_habit",
+      "noise_preference"
+    ],
+    "ai_programming": [
+      "multitask_habit",
+      "storage_capacity",
+      "upgrade_priority"
+    ],
+    "general": [
+      "multitask_habit",
+      "storage_capacity",
+      "workspace_size"
+    ]
+  },
+  "round_limits": {
+    "1": {
+      "min": 4,
+      "max": 5
+    },
+    "2": {
+      "min": 3,
+      "max": 5
+    }
+  }
+}

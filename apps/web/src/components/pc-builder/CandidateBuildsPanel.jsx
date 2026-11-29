@@ -48,8 +48,8 @@ export function CandidateBuildsPanel({
       {/* PANEL HEADER WITH COMPARISON TOGGLE */}
       <div className="candidate-panel-header">
         <div>
-          <span className="candidate-panel-badge">⚡ AI DECISION SUPPORT ENGINE</span>
-          <h3 className="candidate-panel-title">3 Phương Án Cấu Hình AI Đề Xuất</h3>
+
+          <h3 className="candidate-panel-title">Các phương án cấu hình</h3>
           <p className="candidate-panel-subtitle">Phân tích & tối ưu theo mục đích sử dụng và hạn mức ngân sách của bạn</p>
         </div>
 

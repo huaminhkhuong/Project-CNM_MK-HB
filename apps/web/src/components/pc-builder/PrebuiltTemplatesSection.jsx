@@ -140,7 +140,6 @@ const PREBUILT_TEMPLATES = [
 ];
 
 export function PrebuiltTemplatesSection({
-  onSelectPreset,
   onCustomizePreset,
   isCollapsible = false,
   defaultExpanded = true
@@ -195,7 +194,7 @@ export function PrebuiltTemplatesSection({
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <h3 style={{ margin: 0, fontSize: "15px", fontWeight: "800", color: "#0f172a" }}>
-                Các Bộ PC Mẫu Sẵn Có (Chọn Nhanh Theo Nhu Cầu)
+                Cấu hình mẫu
               </h3>
               <span
                 style={{
@@ -208,11 +207,11 @@ export function PrebuiltTemplatesSection({
                   border: "1px solid #bfdbfe"
                 }}
               >
-                12 Bộ Chuẩn Lab
+                {PREBUILT_TEMPLATES.length} mẫu
               </span>
             </div>
             <p style={{ margin: "2px 0 0", fontSize: "12.5px", color: "#64748b" }}>
-              Được đội ngũ kỹ thuật cấu hình sẵn theo tỷ lệ P/P tối ưu, tương thích 100% chuẩn kỹ thuật.
+              Chọn một mẫu theo nhu cầu để bắt đầu lắp máy.
             </p>
           </div>
         </div>
@@ -220,6 +219,7 @@ export function PrebuiltTemplatesSection({
         {isCollapsible && (
           <button
             type="button"
+            aria-expanded={isExpanded}
             onClick={() => setIsExpanded(!isExpanded)}
             style={{
               background: "none",
@@ -345,37 +345,12 @@ export function PrebuiltTemplatesSection({
                   </p>
                 </div>
 
-                {/* 2 Nút hành động */}
-                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectPreset && onSelectPreset(tpl)}
-                    title="Nạp ngay cấu hình này để xem xét và đặt mua"
-                    style={{
-                      flex: 1,
-                      padding: "8px 10px",
-                      borderRadius: "8px",
-                      border: "none",
-                      backgroundColor: "#0f172a",
-                      color: "#ffffff",
-                      fontSize: "11.5px",
-                      fontWeight: "700",
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: "4px"
-                    }}
-                  >
-                    <span>⚡</span>
-                    <span>Chọn Nhanh Bộ Này</span>
-                  </button>
-
+                <div style={{ display: "flex" }}>
                   {onCustomizePreset && (
                     <button
                       type="button"
                       onClick={() => onCustomizePreset(tpl)}
-                      title="Mở bộ tiêu chí 5 bước với các thông số của bộ này"
+                      title="Làm rõ nhu cầu với ngân sách của cấu hình mẫu"
                       style={{
                         padding: "8px 10px",
                         borderRadius: "8px",
@@ -392,7 +367,7 @@ export function PrebuiltTemplatesSection({
                       }}
                     >
                       <span>⚙️</span>
-                      <span>Tùy Biến</span>
+                      <span>Tư vấn theo mẫu này</span>
                     </button>
                   )}
                 </div>

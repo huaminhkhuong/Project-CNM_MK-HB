@@ -7,6 +7,7 @@ import {
   getProductName,
   getProductPrice,
   getSelectedProduct,
+  getRamSticksPerUnit,
   getItemPrice,
   normalizeText,
   parseNumber,
@@ -85,8 +86,7 @@ export function calculateBuilderInsights(selectedItems = {}, selectedCount = 0, 
 
   const ramSlots = parseNumber(findSpec(mainboard, SPEC_ALIASES.ramSlots), 4);
   const ramName = normalizeText(getProductName(ram));
-  const ramSticksMatch = ramName.match(/(\d+)\s*x\s*\d+\s*gb/i);
-  const ramSticks = ramSticksMatch ? parseNumber(ramSticksMatch[1], 1) : 1;
+  const ramSticks = getRamSticksPerUnit(ram) * Number(s.ram?.quantity || 1);
 
   const m2Slots = parseNumber(findSpec(mainboard, SPEC_ALIASES.m2Slots), 2);
   const boardForm = findSpec(mainboard, SPEC_ALIASES.boardFormFactor);

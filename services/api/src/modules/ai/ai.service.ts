@@ -1711,7 +1711,7 @@ async function askDatabaseGroundedAdvisor(payload: any = {}) {
   // ── 🧠 TẦNG TRUY VẤN RAG MICROSERVICE (HYBRID DENSE + SPARSE RRF + RULES) ──
   let ragData = null;
   try {
-    ragData = await ragClientService.retrieve(message, 4);
+    ragData = await ragClientService.retrieve(message, 4, null, "chatbot");
     if (ragData && ragData.documents && ragData.documents.length > 0) {
       response.isRagAugmented = true;
       response.ragSources = ragData.documents.map((d) => ({

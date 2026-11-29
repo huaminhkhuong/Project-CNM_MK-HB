@@ -84,10 +84,10 @@ export function AuthRequiredModal({
               </span>
               <div>
                 <h3 style={{ margin: 0, fontSize: "16px", fontWeight: "800", letterSpacing: "-0.01em" }}>
-                  Đăng Nhập Để Dùng AI Builder
+                  Đăng nhập để tiếp tục tư vấn
                 </h3>
                 <span style={{ fontSize: "11px", opacity: 0.9, fontWeight: "500" }}>
-                  Tối ưu ngân sách & đồng bộ cấu hình vào tài khoản
+                  Chọn nhu cầu và ngân sách sau khi đăng nhập
                 </span>
               </div>
             </div>
@@ -138,7 +138,7 @@ export function AuthRequiredModal({
         {/* Modal Body */}
         <div style={{ padding: "24px" }}>
           <p style={{ margin: "0 0 16px", fontSize: "13px", color: "#64748b", lineHeight: "1.5" }}>
-            Hệ thống cần xác thực tài khoản để ghi nhận cấu hình đề xuất từ AI vào giỏ hàng và lưu lịch sử lắp ráp của bạn.
+            Sau khi đăng nhập, bạn có thể mô tả nhu cầu sử dụng và nhận đề xuất linh kiện phù hợp với ngân sách.
           </p>
 
           {error && (
@@ -226,7 +226,7 @@ export function AuthRequiredModal({
                 gap: "8px"
               }}
             >
-              {isLoading ? "⏳ Đang xác thực..." : "🚀 Đăng Nhập & Tiếp Tục Build AI"}
+              {isLoading ? "⏳ Đang xác thực..." : "Đăng nhập và tiếp tục"}
             </button>
           </form>
         </div>

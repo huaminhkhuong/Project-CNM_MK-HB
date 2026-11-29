@@ -57,6 +57,9 @@ pc_crawler/data/
 *.pyc
 
 data
+!services/ai-service/src/data/
+services/ai-service/src/data/*
+!services/ai-service/src/data/*.py
 apps/web/public/data/images/products/
 tự vẽ
 scripts

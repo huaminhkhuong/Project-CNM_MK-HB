@@ -20,12 +20,13 @@ export async function getAiBuildAdvice(buildId, payload) {
   return response.data;
 }
 
-export async function getAiBuilderQuestions(purpose = "gaming", step = 1, budget = 20000000, previousAnswers = null) {
+export async function getAiBuilderQuestions(purpose = "gaming", step = 1, budget = 20000000, previousAnswers = null, personalized = false) {
   const response = await httpClient.post("/ai/builder/questions", {
     purpose,
     step,
     budget,
-    previous_answers: previousAnswers
+    previous_answers: previousAnswers,
+    personalized
   });
   return response.data;
 }
@@ -111,6 +112,11 @@ export async function deleteAdminAiDocument(filename) {
 
 export async function getAdminAiDocumentChunks(filename) {
   const response = await httpClient.get(`/ai/admin/documents/${encodeURIComponent(filename)}/chunks`);
+  return response.data;
+}
+
+export async function reindexAdminAiDocument(fileName) {
+  const response = await httpClient.post("/ai/admin/documents/" + encodeURIComponent(fileName) + "/reindex", {}, { timeout: 120000 });
   return response.data;
 }
 

@@ -188,7 +188,7 @@ export function SharedBuildPage() {
       {/* ACTION BAR */}
       <div style={styles.actionBar}>
         <button style={styles.btnSecondary} onClick={() => setIsXaiDrawerOpen(true)}>
-          🧠 Xem Giải Thích XAI Chi Tiết
+          🧠 Xem chi tiết tương thích
         </button>
         <Link to="/pc-builder" style={styles.btnPrimary}>
           ⚙️ Tự Lắp Ráp Cấu Hình Mới →

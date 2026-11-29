@@ -99,7 +99,7 @@ export function FinalReviewModal({
             <div style={styles.badge}>🛒 FINAL PRE-PURCHASE CHECKOUT REVIEW</div>
             <h3 style={styles.title}>Xác Nhận Đặt Mua Nguyên Bộ Cấu Hình</h3>
             <p style={styles.subtitle}>
-              Kiểm tra lần cuối thông số kỹ thuật & dịch vụ hậu mãi từ hệ thống AI PC Mall
+              Kiểm tra thông số và dịch vụ đi kèm trước khi đặt hàng
             </p>
           </div>
 
@@ -140,7 +140,7 @@ export function FinalReviewModal({
           </div>
 
           <div style={styles.metricBox}>
-            <span style={styles.metricLabel}>🧠 ĐIỂM TƯƠNG THÍCH XAI</span>
+            <span style={styles.metricLabel}>🧠 ĐIỂM TƯƠNG THÍCH</span>
             <span style={{ ...styles.metricVal, color: score >= 85 ? "#16a34a" : score >= 65 ? "#d97706" : "#dc2626" }}>
               {score}/100
             </span>
@@ -172,7 +172,7 @@ export function FinalReviewModal({
           <div style={{ display: "flex", gap: "10px", alignItems: "center", marginBottom: "6px" }}>
             <span style={{ fontSize: "18px" }}>⚡</span>
             <h4 style={{ margin: 0, fontSize: "14px", fontWeight: "800", color: "#1e40af" }}>
-              Đánh Giá Tổng Quan Từ AI Advisor:
+              Tóm tắt cấu hình
             </h4>
           </div>
           <p style={{ margin: 0, fontSize: "13px", color: "#1e3a8a", lineHeight: "1.5" }}>

@@ -127,6 +127,7 @@ export function resolveProductImage(product = {}, options = {}) {
     return `/media/${url}`;
   }
 
+  if (options.allowCategoryFallback === false) return "";
   const categoryFallback = getFallbackImage(product, options);
   if (categoryFallback) return categoryFallback;
 

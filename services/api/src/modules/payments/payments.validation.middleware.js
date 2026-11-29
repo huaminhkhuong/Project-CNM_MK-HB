@@ -38,11 +38,7 @@ function validateConfirmPayment(req, res, next) {
   return next();
 }
 
-export {
-  validateCreatePayment,
-  validateConfirmPayment
-};
-export default {
+module.exports = {
   validateCreatePayment,
   validateConfirmPayment
 };

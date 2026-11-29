@@ -23,9 +23,12 @@ class AiDocumentController {
       }
 
       const targetService = req.body.target_service || req.body.targetService || "all";
+      const rawName = req.file.originalname;
+      const utf8Name = Buffer.from(rawName, "latin1").toString("utf8");
+      const filename = /^[\x00-\xff]+$/.test(rawName) && !utf8Name.includes("\ufffd") ? utf8Name : rawName;
       const result = await ragClientService.uploadDocument(
         req.file.buffer,
-        req.file.originalname,
+        filename.normalize("NFC"),
         targetService
       );
 
@@ -62,6 +65,11 @@ class AiDocumentController {
         message: err.message || "Lỗi khi đọc phân đoạn chunks tài liệu."
       });
     }
+  }
+
+  async reindexDocument(req, res) {
+    try { return res.json(await ragClientService.reindexDocument(req.params.filename)); }
+    catch (err: any) { return res.status(422).json({ success: false, message: err.message }); }
   }
 
   async reindex(req, res) {
@@ -107,7 +115,7 @@ class AiDocumentController {
       const budget = Number(req.body?.budget || req.query.budget || 20000000);
       const previousAnswers = req.body?.previous_answers || req.body?.previousAnswers || null;
 
-      const result = await ragClientService.getBuilderQuestions(purpose, step, budget, previousAnswers);
+      const result = await ragClientService.getBuilderQuestions(purpose, step, budget, previousAnswers, req.body?.personalized === true);
       return res.json({ success: true, data: result });
     } catch (err: any) {
       return res.status(500).json({

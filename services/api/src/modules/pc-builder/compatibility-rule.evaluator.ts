@@ -14,6 +14,7 @@ import {
   isFormFactorCompatible,
 } from "./heuristic-specs.parser";
 import { xaiExplanationService } from "./xai-explanation.service";
+import { gpuPowerConnection, modelSheet } from "./hardware-evidence";
 
 export interface DatabaseCompatibilityRule {
   id: number;
@@ -214,9 +215,13 @@ export function evaluateCompatibility(
   const psuWatt = extractNumericAttr(psu, ["psu_wattage", "wattage", "công suất", "công suất nguồn", "watt"], 0);
   const gpuTdp = extractNumericAttr(gpu, ["tdp", "power", "tiêu thụ", "tdp tiêu thụ", "công suất"], 150);
   const cpuTdp = extractNumericAttr(cpu, ["tdp", "power", "tiêu thụ", "tdp tiêu thụ", "công suất"], 65);
-  const requiredWatt = componentMap.gpu ? Math.round((gpuTdp + cpuTdp + 100) * 1.25) : Math.round((cpuTdp + 90) * 1.25);
+  const gpuSheet = modelSheet(gpu.productName)?.fields;
+  const connectorCheck = gpuPowerConnection(
+    { spec_source: modelSheet(gpu.productName)?.url, ...Object.fromEntries(gpu.specs.map(s => [s.key.toLowerCase(), s.value])), ...gpuSheet },
+    { spec_source: modelSheet(psu.productName)?.url, ...Object.fromEntries(psu.specs.map(s => [s.key.toLowerCase(), s.value])), ...modelSheet(psu.productName)?.fields });
+  const requiredWatt = componentMap.gpu ? Math.max(Number(gpuSheet?.recommended_psu || 0), Math.round((gpuTdp + cpuTdp + 100) * 1.25)) : Math.round((cpuTdp + 90) * 1.25);
 
-  const gpuLength = extractNumericAttr(gpu, ["gpu_length", "vga length", "card length", "chiều dài gpu", "length", "kích thước vga"], 0);
+  const gpuLength = parseFloat(gpuSheet?.gpu_length) || extractNumericAttr(gpu, ["gpu_length", "vga length", "card length", "chiều dài gpu", "length", "kích thước vga"], 0);
   const caseClearance = extractNumericAttr(caseProduct, ["case_gpu_clearance", "gpu clearance", "vga clearance", "không gian vga tối đa", "max gpu length", "max vga length"], 0);
   const hasCooling = Boolean(componentMap.cooling && (cooling.productName || cooling.skuId > 0));
   const requiresCooling = Boolean(cpu.productName || cpu.skuId > 0) ? !cpuHasStockCooler(cpu.specs, cpu.productName) : false;
@@ -369,9 +374,10 @@ export function evaluateCompatibility(
     },
     {
       key: "psu_connectors",
-      ok: !componentMap.psu || psuWatt >= (gpuTdp > 250 ? 650 : 450),
+      ok: !hasPsu || !hasGpu || connectorCheck.status === "pass",
       applicable: hasPsu && hasGpu,
-      detail: componentMap.psu ? `PSU ${psuWatt}W — kiểm tra đầu cắm PCIe / EPS` : "Chưa chọn nguồn"
+      meta: { ruleId: "COMP-008", severity: connectorCheck.status === "unknown" ? "WARNING" : "BLOCKER" },
+      detail: connectorCheck.detail
     },
     {
       // COMP-009: M.2 NVMe Slot Availability on Mainboard

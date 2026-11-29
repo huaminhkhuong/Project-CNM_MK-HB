@@ -103,7 +103,7 @@ export function BuilderProductWorkspace({
                 onClick={handlePickCoolingRecommendation}
                 disabled={processingComponent === "cooling" || activeProducts.length === 0}
               >
-                AI Gợi ý Cooling
+                Gợi ý tản nhiệt
               </button>
             )}
           </div>

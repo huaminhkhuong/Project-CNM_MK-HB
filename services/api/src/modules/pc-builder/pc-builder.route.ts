@@ -40,6 +40,7 @@ router.get("/my-builds", pcBuilderController.getMyBuilds);
 router.post("/", pcBuilderController.createBuild);
 router.get("/current", pcBuilderController.getCurrentBuild);
 router.get("/:buildId", pcBuilderController.getBuildDetail);
+router.put("/:buildId/items", pcBuilderController.applyProposal);
 router.post("/:buildId/items", pcBuilderController.addBuildItem);
 router.delete("/:buildId/items/:componentType", pcBuilderController.removeBuildItem);
 router.patch("/:buildId/save", pcBuilderController.saveBuild);

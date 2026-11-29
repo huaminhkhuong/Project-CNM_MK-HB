@@ -104,9 +104,9 @@ class XaiExplanationService {
       case "cooling_required":
         return { ruleId: "COMP-005", severity: ok ? "INFO" : "BLOCKER" };
       case "cooling_socket":
-        return { ruleId: "COMP-005", severity: ok ? "INFO" : "WARNING" };
+        return { ruleId: "COMP-005", severity: ok ? "INFO" : "BLOCKER" };
       case "cooling_tdp":
-        return { ruleId: "COMP-005", severity: ok ? "INFO" : "WARNING" };
+        return { ruleId: "COMP-005", severity: ok ? "INFO" : "BLOCKER" };
       case "radiator_fit":
         return { ruleId: "COMP-006", severity: ok ? "INFO" : "BLOCKER" };
       case "cooler_height":
@@ -131,6 +131,9 @@ class XaiExplanationService {
         return { ruleId: "COMP-MULTI-002", severity: ok ? "INFO" : "BLOCKER" };
       case "multi_cpu_cooling_case":
         return { ruleId: "COMP-MULTI-003", severity: ok ? "INFO" : "WARNING" };
+      case "gpu_required":
+      case "catalog_conflict":
+        return { ruleId: "COMP-000", severity: ok ? "INFO" : "BLOCKER" };
       default:
         return { ruleId: "COMP-000", severity: ok ? "INFO" : "ADVISORY" };
     }
@@ -181,6 +184,11 @@ class XaiExplanationService {
       };
     }
 
+    if (key === "cpu_bios") {
+      return { ruleId: meta.ruleId, severity: meta.severity, short: ok ? "BIOS hỗ trợ CPU" :
+        meta.severity === "WARNING" ? "Cần xác nhận BIOS trên bo mạch" : "Cần cập nhật BIOS để dùng CPU",
+        long: detail, level: ok ? "success" : meta.severity === "WARNING" ? "warning" : "error" };
+    }
     if (key.startsWith("rule_")) {
       const ruleName = check.meta?.ruleName || `Quy tắc #${key.replace("rule_", "")}`;
       const ruleDesc = check.meta?.ruleDescription || detail;
@@ -324,17 +332,17 @@ class XaiExplanationService {
             ruleId: meta.ruleId,
             severity: "INFO",
             short: "✅ [COMP-005] Hiệu suất giải nhiệt của tản tốt",
-            long: `Công suất giải nhiệt (TDP Cooling) cao hơn lượng nhiệt CPU tỏa ra (${detail}), giữ nhiệt độ ổn định < 75°C.`,
+            long: detail,
             level: "success"
           };
         }
         return {
           ruleId: meta.ruleId,
-          severity: "WARNING",
-          short: "⚠️ [COMP-005] [WARNING] Tản nhiệt yếu hơn lượng nhiệt CPU phát ra",
+          severity: meta.severity,
+          short: "[COMP-005] Tản nhiệt chưa đáp ứng mức công suất yêu cầu của CPU",
           long: `Khả năng giải nhiệt của tản (${detail}) thấp hơn mức tỏa nhiệt tối đa của CPU, làm CPU bị giảm xung (thermal throttling) khi tải nặng.`,
           suggestion: "Nâng cấp lên Tản nhiệt khí 4-6 ống đồng hoặc Tản nhiệt nước 240mm/360mm. [Xem các Tản nhiệt phù hợp →]",
-          level: "warning"
+          level: "error"
         };
 
       case "radiator_fit":
@@ -376,20 +384,24 @@ class XaiExplanationService {
         };
 
       case "psu_connectors":
+        if (!ok && meta.severity === "WARNING") {
+          return { ruleId: meta.ruleId, severity: "WARNING", short: "Chưa xác minh đầu nguồn PCIe của GPU",
+            long: detail, suggestion: "Kiểm tra bảng dây của đúng mã nguồn và yêu cầu trên card.", level: "warning" };
+        }
         if (ok) {
           return {
             ruleId: meta.ruleId,
             severity: "INFO",
-            short: "✅ [COMP-008] Đầu nguồn cấp điện (PCIe 8-pin / 12VHPWR) đầy đủ",
-            long: `Bộ nguồn cung cấp đầy đủ các đầu cắm nguồn 8-pin PCIe / 12V-2x6 chuẩn ATX 3.0 cho Card đồ họa và 8-pin EPS cho CPU (${detail}). Đảm bảo truyền tải điện an toàn không cần qua đầu chuyển.`,
+            short: "Đáp ứng số đầu PCIe mà GPU yêu cầu",
+            long: detail,
             level: "success"
           };
         }
         return {
           ruleId: meta.ruleId,
           severity: "BLOCKER",
-          short: "❌ [COMP-008] [BLOCKER] Thiếu đầu cắm nguồn mở rộng cho GPU / CPU",
-          long: `Bộ nguồn thiếu số lượng dây cáp cắm nguồn PCIe 8-pin hoặc cổng 12VHPWR cấp cho GPU (${detail}). Việc dùng dây nối chuyển Molex/SATA rất rủi ro và dễ gây cháy nổ.`,
+          short: "Thiếu đầu PCIe cấp nguồn cho GPU",
+          long: detail,
           suggestion: "Nâng cấp lên bộ nguồn chuẩn ATX 3.0 có sẵn dây 12VHPWR hoặc đủ số đầu 8-pin PCIe độc lập. [Xem các PSU phù hợp →]",
           level: "error"
         };

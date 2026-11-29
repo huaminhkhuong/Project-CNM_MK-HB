@@ -7,11 +7,8 @@ from .gemini_embedding import GeminiEmbeddingFunction
 
 def load_ai_env():
     """Tự động nạp cấu hình từ .env của ai-service hoặc api."""
-    paths = [
-        Path(__file__).resolve().parents[2] / ".env",
-        Path(__file__).resolve().parents[4] / "services" / "api" / ".env",
-        Path(__file__).resolve().parents[4] / ".env"
-    ]
+    base = Path(__file__).resolve().parents[2]
+    paths = [base / ".env", base.parent / "api" / ".env", base.parent.parent / ".env"]
     for p in paths:
         if p.exists():
             with open(p, "r", encoding="utf-8") as f:
@@ -82,116 +79,37 @@ class ChromaKnowledgeStore:
 
     def index_documents(self, documents: List[Dict[str, Any]], batch_size: int = 40):
         """Index toàn bộ danh sách tài liệu vào ChromaDB theo batch."""
-        total = len(documents)
-        print(f"🔄 Đang tiến hành Vector hóa {total} tài liệu vào ChromaDB Collection '{self.collection_name}'...")
-        
-        # Nếu đang dùng Gemini, thử nạp vào gemini_collection; nếu bị 429 thì fallback sang local ONNX
-        target_col = self.collection
-        try:
-            # Xóa dữ liệu cũ nếu muốn reindex
-            if target_col.count() > 0:
-                existing_ids = target_col.get()["ids"]
-                if existing_ids:
-                    for i in range(0, len(existing_ids), 200):
-                        target_col.delete(ids=existing_ids[i:i+200])
+        target = self.writable_collection()
+        self.upsert_chunks(documents, batch_size)
+        keep = {doc["id"] for doc in documents}
+        stale = [key for key in target.get(include=[])["ids"] if key not in keep]
+        for i in range(0, len(stale), 200):
+            target.delete(ids=stale[i:i+200])
 
-            for i in range(0, total, batch_size):
-                batch = documents[i:i+batch_size]
-                ids = [d["id"] for d in batch]
-                texts = [d["text"] for d in batch]
-                metadatas = []
-                for d in batch:
-                    clean_meta = {}
-                    for k, v in d.get("metadata", {}).items():
-                        if isinstance(v, (str, int, float, bool)):
-                            clean_meta[k] = v
-                        elif v is None:
-                            clean_meta[k] = ""
-                        else:
-                            clean_meta[k] = str(v)
-                    metadatas.append(clean_meta)
+    def writable_collection(self):
+        if self.is_using_gemini and not self.collection.count() and self.local_collection.count():
+            return self.local_collection
+        return self.collection
 
-                target_col.add(
-                    ids=ids,
-                    documents=texts,
-                    metadatas=metadatas
-                )
-                print(f"  + Tiến độ nạp Vector: {min(i + batch_size, total)}/{total} tài liệu...")
+    def upsert_chunks(self, chunks, batch_size=40):
+        target = self.writable_collection()
+        for i in range(0, len(chunks), batch_size):
+            batch = chunks[i:i+batch_size]
+            target.upsert(ids=[doc["id"] for doc in batch], documents=[doc["text"] for doc in batch],
+                          metadatas=[{k: v if isinstance(v, (str, bool, float, int)) else str(v or "")
+                                      for k, v in doc["metadata"].items()} for doc in batch])
+        return len(chunks)
 
-            print(f"✅ Hoàn tất vector hóa! Tổng cộng trong ChromaDB '{self.collection_name}': {target_col.count()} vectors.")
-
-        except Exception as ex:
-            print(f"⚠️ [ChromaDB Indexing] Lỗi khi nạp dữ liệu với Gemini Embedding ({ex}).")
-            if self.is_using_gemini:
-                print("🛡️ [ChromaDB] Tự động chuyển hướng sang Collection Local ONNX (1226 vectors sẵn có) để bảo toàn dịch vụ!")
-                self.collection = self.local_collection
-                self.collection_name = "pcmall_knowledge"
-                # Đảm bảo local_collection có dữ liệu
-                if self.local_collection.count() < total:
-                    print("🔄 Đang nạp vào Local ONNX...")
-                    for i in range(0, total, 100):
-                        batch = documents[i:i+100]
-                        self.local_collection.add(
-                            ids=[d["id"] for d in batch],
-                            documents=[d["text"] for d in batch],
-                            metadatas=[d.get("metadata", {}) for d in batch]
-                        )
-                print(f"✅ Collection Local ONNX đã sẵn sàng với {self.local_collection.count()} vectors!")
-
-    def upsert_chunks(self, chunks: List[Dict[str, Any]], batch_size: int = 40) -> int:
-        """Nạp các chunks tài liệu mới vào Vector DB (hỗ trợ cả Gemini và Fallback Local)."""
-        if not chunks:
-            return 0
-        total = len(chunks)
-        print(f"📥 Đang nạp thêm {total} chunks vào ChromaDB '{self.collection_name}'...")
-        target_col = self.collection
-        try:
-            for i in range(0, total, batch_size):
-                batch = chunks[i:i+batch_size]
-                ids = [d["id"] for d in batch]
-                texts = [d["text"] for d in batch]
-                metadatas = []
-                for d in batch:
-                    clean_meta = {}
-                    for k, v in d.get("metadata", {}).items():
-                        if isinstance(v, (str, int, float, bool)):
-                            clean_meta[k] = v
-                        elif v is None:
-                            clean_meta[k] = ""
-                        else:
-                            clean_meta[k] = str(v)
-                    metadatas.append(clean_meta)
-
-                target_col.upsert(
-                    ids=ids,
-                    documents=texts,
-                    metadatas=metadatas
-                )
-            print(f"✅ Đã nạp thành công {total} chunks vào ChromaDB '{self.collection_name}'!")
-            return total
-        except Exception as ex:
-            print(f"⚠️ [ChromaDB upsert_chunks] Lỗi khi nạp vào {self.collection_name} ({ex}). Thử upsert vào local ONNX...")
-            for i in range(0, total, 100):
-                batch = chunks[i:i+100]
-                self.local_collection.upsert(
-                    ids=[d["id"] for d in batch],
-                    documents=[d["text"] for d in batch],
-                    metadatas=[d.get("metadata", {}) for d in batch]
-                )
-            return total
-
-    def delete_chunks_by_file(self, file_name: str):
-        """Xóa toàn bộ các chunk thuộc file_name chỉ định trong ChromaDB."""
-        try:
-            self.collection.delete(where={"file_name": file_name})
-            if self.is_using_gemini:
-                try:
-                    self.local_collection.delete(where={"file_name": file_name})
-                except Exception:
-                    pass
-            print(f"🗑️ Đã xóa các chunks của file '{file_name}' khỏi ChromaDB.")
-        except Exception as e:
-            print(f"⚠️ [ChromaDB delete_chunks_by_file] Lỗi: {e}")
+    def delete_chunks_by_file(self, file_name, keep=()):
+        keep = set(keep)
+        collections = [self.collection]
+        if self.collection.name != self.local_collection.name:
+            collections.append(self.local_collection)
+        for collection in collections:
+            ids = collection.get(where={"file_name": file_name}, include=[])["ids"]
+            stale = [key for key in ids if key not in keep]
+            for i in range(0, len(stale), 200):
+                collection.delete(ids=stale[i:i+200])
 
     def search(self, query: str, top_k: int = 5, where: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """Tìm kiếm ngữ nghĩa Dense Vector Search bằng Cosine Similarity."""

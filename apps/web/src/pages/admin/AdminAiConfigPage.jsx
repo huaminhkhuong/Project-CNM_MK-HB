@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import {
@@ -30,6 +30,7 @@ import {
   deleteAdminAiDocument,
   getAdminAiDocumentChunks,
   reindexAdminAiDocuments,
+  reindexAdminAiDocument,
   getAdminAiReindexStatus,
   getAdminAiEmbeddingModels
 } from "../../services/ai.service";
@@ -134,6 +135,16 @@ export function AdminAiConfigPage({ initialTab }) {
   // RAG Knowledge Document Management States
   const [documents, setDocuments] = useState([]);
   const [loadingDocs, setLoadingDocs] = useState(false);
+  const [libraryQuery, setLibraryQuery] = useState("");
+  const [libraryScope, setLibraryScope] = useState("");
+  const [indexingFile, setIndexingFile] = useState("");
+  const [libraryError, setLibraryError] = useState("");
+  const fileInput = useRef(null);
+  const filteredDocuments = documents.filter(doc => {
+    const text = [doc.title, doc.fileName].join(" ").toLocaleLowerCase("vi");
+    return text.includes(libraryQuery.trim().toLocaleLowerCase("vi"))
+      && (!libraryScope || (doc.targetService || "all") === libraryScope);
+  });
   const [uploadFile, setUploadFile] = useState(null);
   const [uploadTargetService, setUploadTargetService] = useState("all");
   const [isUploading, setIsUploading] = useState(false);
@@ -167,8 +178,6 @@ export function AdminAiConfigPage({ initialTab }) {
       if (sysData.estimation) {
         setTokenEstimation(sysData.estimation);
       }
-      // Also preload documents for Tab 5 badge
-      loadDocuments();
     } catch (err) {
       setErrorMessage("Không thể tải cấu hình AI: " + (err.response?.data?.message || err.message));
     } finally {
@@ -213,12 +222,13 @@ export function AdminAiConfigPage({ initialTab }) {
   async function loadDocuments() {
     try {
       setLoadingDocs(true);
+      setLibraryError("");
       const res = await getAdminAiDocuments();
       if (res?.success) {
         setDocuments(res.documents || []);
       }
     } catch (err) {
-      setErrorMessage("Không thể nạp danh sách tài liệu RAG: " + (err.response?.data?.message || err.message));
+      setLibraryError("Không thể nạp danh sách tài liệu RAG: " + (err.response?.data?.message || err.message));
     } finally {
       setLoadingDocs(false);
     }
@@ -251,12 +261,27 @@ export function AdminAiConfigPage({ initialTab }) {
       if (res?.success) {
         setSuccessMessage(res.message || "Tải lên và vector hóa tài liệu thành công!");
         setUploadFile(null);
-        await loadDocuments();
+        if (fileInput.current) fileInput.current.value = "";
       }
     } catch (err) {
       setErrorMessage("Lỗi khi tải tài liệu: " + (err.response?.data?.message || err.message));
     } finally {
       setIsUploading(false);
+      await loadDocuments();
+    }
+  }
+
+  async function retryDocument(name) {
+    setIndexingFile(name);
+    setErrorMessage("");
+    try {
+      const result = await reindexAdminAiDocument(name);
+      setSuccessMessage(result.message);
+    } catch (err) {
+      setErrorMessage(err.response?.data?.message || err.message);
+    } finally {
+      await loadDocuments();
+      setIndexingFile("");
     }
   }
 
@@ -300,27 +325,41 @@ export function AdminAiConfigPage({ initialTab }) {
       const res = await reindexAdminAiDocuments();
       if (res?.success) {
         setSuccessMessage(res.message || "Đã kích hoạt tái lập chỉ mục trong nền...");
-        const pollInterval = setInterval(async () => {
-          try {
-            const statusRes = await getAdminAiReindexStatus();
-            const status = statusRes?.status;
-            if (status && !status.is_running) {
-              clearInterval(pollInterval);
-              setIsReindexing(false);
-              setSuccessMessage(status.message || "Đã hoàn tất tái lập chỉ mục Vector DB!");
-              await loadDocuments();
-            }
-          } catch {
-            clearInterval(pollInterval);
-            setIsReindexing(false);
-          }
-        }, 3000);
+      } else {
+        setIsReindexing(false);
+        setErrorMessage(res?.message || "Chưa khởi động được tác vụ lập chỉ mục.");
       }
     } catch (err) {
       setIsReindexing(false);
       setErrorMessage("Lỗi khi tái lập chỉ mục: " + (err.response?.data?.message || err.message));
     }
   }
+
+  useEffect(() => {
+    if (!isReindexing) return;
+    let active = true;
+    let timer;
+    async function poll() {
+      try {
+        const { status } = await getAdminAiReindexStatus();
+        if (!active) return;
+        if (status.is_running) {
+          timer = setTimeout(poll, 3000);
+          return;
+        }
+        setIsReindexing(false);
+        if (status.error || status.message?.startsWith("Lỗi")) setErrorMessage(status.message);
+        else setSuccessMessage(status.message || "Đã lập lại chỉ mục.");
+        await loadDocuments();
+      } catch {
+        if (!active) return;
+        setIsReindexing(false);
+        setErrorMessage("Mất kết nối khi kiểm tra tiến độ lập chỉ mục.");
+      }
+    }
+    timer = setTimeout(poll, 3000);
+    return () => { active = false; clearTimeout(timer); };
+  }, [isReindexing]);
 
   // Filtered Rules
   const filteredRules = useMemo(() => {
@@ -474,10 +513,10 @@ export function AdminAiConfigPage({ initialTab }) {
     <AdminPage>
       <AdminPageHead
         eyebrow={activeTab === "rag" ? "RAG Knowledge & Vector Database" : "AI Management Center"}
-        title={activeTab === "rag" ? "Quản Lý Tài Liệu RAG & Kho Tri Thức AI" : "Quản Trị Lọc Dữ Liệu Đầu Vào & AI Customization"}
+        title={activeTab === "rag" ? "Thư viện tài liệu RAG" : "Quản Trị Lọc Dữ Liệu Đầu Vào & AI Customization"}
         description={
           activeTab === "rag"
-            ? "Mở rộng tri thức cho Chatbot & Smart PC Builder bằng mô hình Google Gemini Embedding (models/gemini-embedding-001) kết hợp ChromaDB và tìm kiếm từ khóa BM25Okapi tiếng Việt."
+            ? "Tải tài liệu, chọn nơi sử dụng và kiểm tra nội dung mà trợ lý AI có thể truy xuất."
             : "Kiểm soát đầu vào cho 3 chức năng: Chat Tư Vấn, Đề Xuất Cấu Hình 32 Linh Kiện, và Giám Định Build PC. Tối ưu chi phí Token bằng bộ lọc 2 tầng (Tự trả lời / Chặn / Tiêm Prompt)."
         }
         actions={
@@ -530,8 +569,8 @@ export function AdminAiConfigPage({ initialTab }) {
           />
           <AdminMetric
             label="Mô hình Vector Embedding"
-            value="Gemini Embedding"
-            hint="models/gemini-embedding-001 (0MB RAM)"
+            value={embeddingModelInfo?.currentModel?.name || "—"}
+            hint="Mô hình cấu hình trên dịch vụ RAG"
             tone="success"
           />
           <AdminMetric
@@ -660,7 +699,7 @@ export function AdminAiConfigPage({ initialTab }) {
             boxShadow: activeTab === "rag" ? "0 4px 12px rgba(37,99,235,0.25)" : "none"
           }}
         >
-          📚 5. Quản Lý Tài Liệu RAG & Tri Thức ({documents.length})
+          Thư viện tài liệu RAG
         </button>
       </div>
 
@@ -1119,41 +1158,10 @@ export function AdminAiConfigPage({ initialTab }) {
       {/* ==================== TAB 5: QUẢN LÝ TÀI LIỆU RAG & TRI THỨC ==================== */}
       {activeTab === "rag" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 20, width: "100%" }}>
-          {/* Action Header */}
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18, background: "#fff", padding: "14px 20px", borderRadius: 12, border: "1px solid #e2e8f0" }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: 16, color: "#0f172a" }}>Cơ Sở Tri Thức RAG (Retrieval-Augmented Generation)</h3>
-              <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>
-                AI Service chạy độc lập tại cổng 5001, quản lý bộ nhớ vector hóa ChromaDB và từ vựng BM25Okapi tiếng Việt.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleReindexAll}
-              disabled={isReindexing}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "10px 18px",
-                background: isReindexing ? "#94a3b8" : "#2563eb",
-                color: "#fff",
-                border: "none",
-                borderRadius: 8,
-                fontWeight: 700,
-                fontSize: 13,
-                cursor: isReindexing ? "not-allowed" : "pointer",
-                boxShadow: "0 2px 6px rgba(37,99,235,0.3)"
-              }}
-            >
-              {isReindexing ? "🔄 Đang tái lập chỉ mục..." : "🔄 Tái Lập Chỉ Mục Toàn Bộ"}
-            </button>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: 20, marginBottom: 24 }}>
+          <div style={{ display: "grid", gap: 20, minWidth: 0 }}>
             {/* Cột 1: Tải lên tài liệu mới */}
             <div style={{ minWidth: 0 }}>
-            <AdminCard title="📤 Tải Lên & Vector Hóa Tài Liệu Mới">
+            <AdminCard title="Thêm tài liệu">
               <p style={{ color: "#64748b", fontSize: 13, marginTop: 0 }}>
                 Tải lên tài liệu hướng dẫn kỹ thuật, chính sách bảo hành hoặc tiêu chí build máy để mở rộng kho tri thức cho AI.
               </p>
@@ -1161,6 +1169,7 @@ export function AdminAiConfigPage({ initialTab }) {
               <form onSubmit={handleUploadDocument} style={{ display: "grid", gap: 16 }}>
                 <AdminField label="Chọn tệp tài liệu (.pdf, .md, .txt)">
                   <input
+                    ref={fileInput}
                     type="file"
                     accept=".pdf,.md,.txt"
                     onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
@@ -1187,19 +1196,11 @@ export function AdminAiConfigPage({ initialTab }) {
                     onChange={(e) => setUploadTargetService(e.target.value)}
                     style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 13, fontWeight: 600 }}
                   >
-                    <option value="all">🌐 Phục vụ cả 2 (Chatbot & Smart PC Builder)</option>
-                    <option value="chatbot">💬 Chỉ phục vụ Chatbot Tư Vấn Bán Hàng (Chính sách, bảo hành, xử lý sự cố)</option>
-                    <option value="pc_builder">🛠️ Chỉ phục vụ Smart PC Builder (Thông số kỹ thuật, tương thích, mẹo tối ưu)</option>
+                    <option value="all">Chatbot và PC Builder</option>
+                    <option value="chatbot">Chỉ Chatbot</option>
+                    <option value="pc_builder">Chỉ PC Builder</option>
                   </select>
                 </AdminField>
-
-                <div style={{ background: "#f8fafc", padding: 12, borderRadius: 8, border: "1px solid #e2e8f0", fontSize: 12, color: "#475569", lineHeight: 1.6 }}>
-                  <strong>Quy trình xử lý tự động (AIO2026 Pipeline):</strong>
-                  <div>1. <strong>Xác định & Trích xuất:</strong> Đọc nội dung thô theo định dạng PDF / Markdown / Text.</div>
-                  <div>2. <strong>Làm sạch & Chuẩn hóa:</strong> Unicode NFC, giữ nguyên ký hiệu kỹ thuật (W, GHz, MHz, Socket, PCIe).</div>
-                  <div>3. <strong>Smart Chunking:</strong> Cắt đoạn ngữ nghĩa theo Heading & đoạn văn (600 ký tự, overlap 120 ký tự).</div>
-                  <div>4. <strong>Lập chỉ mục Hybrid:</strong> Dense Vector vào ChromaDB & Sparse Inverted Index vào BM25Okapi.</div>
-                </div>
 
                 <button
                   type="submit"
@@ -1220,7 +1221,7 @@ export function AdminAiConfigPage({ initialTab }) {
                     boxShadow: "0 2px 6px rgba(5,150,105,0.3)"
                   }}
                 >
-                  {isUploading ? "⏳ Đang trích xuất & Vector hóa..." : "🚀 Tiến Hành Tải Lên & Vector Hóa"}
+                  {isUploading ? "⏳ Đang trích xuất & Vector hóa..." : "Tải lên và lập chỉ mục"}
                 </button>
               </form>
             </AdminCard>
@@ -1228,14 +1229,25 @@ export function AdminAiConfigPage({ initialTab }) {
 
             {/* Cột 2: Bảng danh sách tài liệu hiện có */}
             <div style={{ minWidth: 0 }}>
-            <AdminCard title={`📋 Danh Sách Tài Liệu Tri Thức Trong Hệ Thống (${documents.length})`}>
+            <AdminCard title="Danh sách tài liệu">
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
+                <input type="search" aria-label="Tìm tài liệu" placeholder="Tìm theo tên tài liệu" value={libraryQuery}
+                  style={{ minWidth: 0, flex: "1 1 200px", padding: 9, border: "1px solid #cbd5e1", borderRadius: 8 }}
+                  onChange={event => setLibraryQuery(event.target.value)} />
+                <select aria-label="Lọc theo phạm vi tài liệu" value={libraryScope} onChange={event => setLibraryScope(event.target.value)}>
+                  <option value="">Mọi phạm vi</option><option value="all">Dùng chung</option>
+                  <option value="pc_builder">Chỉ PC Builder</option><option value="chatbot">Chỉ Chatbot</option>
+                </select>
+              </div>
               {loadingDocs ? (
                 <div style={{ textAlign: "center", padding: 40, color: "#64748b" }}>
                   ⏳ Đang tải danh sách tài liệu RAG từ AI Service...
                 </div>
-              ) : documents.length === 0 ? (
+              ) : libraryError ? (
+                <div role="alert">{libraryError} <button type="button" onClick={loadDocuments}>Thử lại</button></div>
+              ) : filteredDocuments.length === 0 ? (
                 <div style={{ textAlign: "center", padding: 40, color: "#94a3b8" }}>
-                  Chưa có tài liệu mở rộng nào trong thư mục data/docs/. Bạn hãy tải lên tài liệu đầu tiên!
+                  {documents.length ? "Không có tài liệu khớp với bộ lọc." : "Thư viện trống. Tải lên tài liệu đầu tiên để bắt đầu."}
                 </div>
               ) : (
                 <div style={{ overflowX: "auto" }}>
@@ -1251,12 +1263,16 @@ export function AdminAiConfigPage({ initialTab }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {documents.map((doc, idx) => (
-                        <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                      {filteredDocuments.map(doc => (
+                        <tr key={doc.fileName} style={{ borderBottom: "1px solid #f1f5f9" }}>
                           <td style={{ padding: "12px", fontWeight: 600, color: "#0f172a" }}>
                             {doc.title || doc.fileName}
                             <div style={{ fontSize: 11, color: "#94a3b8", fontWeight: 400 }}>
                               {doc.fileName}
+                              <div>{indexingFile === doc.fileName || (isUploading && uploadFile?.name === doc.fileName) ? "Đang lập chỉ mục" :
+                                ({ready:"Sẵn sàng", processing:"Đang lập chỉ mục", error:"Lỗi lập chỉ mục", unverified:"Chưa xác minh chỉ mục"})[doc.indexStatus]}</div>
+                              {doc.indexError && <span style={{color:"#a33232"}}>{doc.indexError}</span>}
+                              {doc.activeVersion && doc.activeVersion !== doc.version && <div>Bản trước vẫn đang phục vụ.</div>}
                             </div>
                           </td>
                           <td style={{ padding: "12px 8px", textAlign: "center" }}>
@@ -1283,7 +1299,7 @@ export function AdminAiConfigPage({ initialTab }) {
                               borderRadius: 10,
                               fontSize: 11
                             }}>
-                              {doc.chunkCount} chunks
+                              {doc.chunkCount ?? "—"}
                             </span>
                           </td>
                           <td style={{ padding: "12px 8px", textAlign: "center" }}>
@@ -1302,6 +1318,8 @@ export function AdminAiConfigPage({ initialTab }) {
                             <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
                               <button
                                 type="button"
+                                onClick={() => retryDocument(doc.fileName)} disabled={!!indexingFile || isUploading || isReindexing}>Lập chỉ mục lại</button>
+                              <button type="button"
                                 onClick={() => handlePreviewChunks(doc.fileName)}
                                 title="Xem phân đoạn chunks"
                                 style={{
@@ -1791,7 +1809,7 @@ export function AdminAiConfigPage({ initialTab }) {
                   🔍 Chi Tiết Phân Đoạn Chunks (Smart Semantic Chunking)
                 </h3>
                 <div style={{ fontSize: 13, color: "#64748b", marginTop: 4 }}>
-                  Tài liệu: <strong>{previewChunksData.fileName}</strong> • Tổng cộng: <strong>{previewChunksData.totalChunks} chunks</strong> đã nạp vào ChromaDB & BM25
+                  Tài liệu: <strong>{previewChunksData.fileName}</strong> • Tổng cộng: <strong>{previewChunksData.totalChunks} phân đoạn</strong>
                 </div>
               </div>
               <button

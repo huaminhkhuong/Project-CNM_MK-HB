@@ -67,7 +67,7 @@ export function PerformanceScoreWidget({ performanceEstimate, onOpenXaiDrawer })
 
           {onOpenXaiDrawer && (
             <button style={styles.xaiBtn} onClick={onOpenXaiDrawer}>
-              🧠 Xem Giải Thích XAI
+              🧠 Xem cách kiểm tra
             </button>
           )}
         </div>

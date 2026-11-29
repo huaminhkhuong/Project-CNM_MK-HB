@@ -99,7 +99,7 @@ export function PcBuilderSidebar({
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
           <div style={{ fontSize: 20 }}>🤖</div>
           <div>
-            <h3 style={{ fontSize: 18, fontWeight: 900, margin: 0 }}>AI Advisor</h3>
+            <h3 style={{ fontSize: 18, fontWeight: 900, margin: 0 }}>Gợi ý linh kiện</h3>
             <div style={{ fontSize: 12, color: "#94a3b8" }}>Gợi ý cấu hình thông minh</div>
           </div>
         </div>
@@ -122,7 +122,7 @@ export function PcBuilderSidebar({
             disabled={aiLoading}
             style={{ height: 52, borderRadius: 14, background: "linear-gradient(135deg, #3b82f6, #8b5cf6)", color: "#fff", fontWeight: 900, cursor: "pointer" }}
           >
-            ✨ Lấy gợi ý AI
+            ✨ Xem gợi ý linh kiện
           </button>
         </div>
       </div>

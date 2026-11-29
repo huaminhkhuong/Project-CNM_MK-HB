@@ -51,6 +51,7 @@ router.get("/admin/documents", verifyToken, requireRole(ROLES.ADMIN), aiDocument
 router.post("/admin/documents/upload", verifyToken, requireRole(ROLES.ADMIN), upload.single("file"), aiDocumentController.uploadDocument);
 router.delete("/admin/documents/:filename", verifyToken, requireRole(ROLES.ADMIN), aiDocumentController.deleteDocument);
 router.get("/admin/documents/:filename/chunks", verifyToken, requireRole(ROLES.ADMIN), aiDocumentController.previewChunks);
+router.post("/admin/documents/:filename/reindex", verifyToken, requireRole(ROLES.ADMIN), aiDocumentController.reindexDocument);
 router.post("/admin/documents/reindex", verifyToken, requireRole(ROLES.ADMIN), aiDocumentController.reindex);
 router.get("/admin/documents/reindex-status", verifyToken, requireRole(ROLES.ADMIN), aiDocumentController.getReindexStatus);
 router.get("/admin/embedding-models", verifyToken, requireRole(ROLES.ADMIN), aiDocumentController.getEmbeddingModels);

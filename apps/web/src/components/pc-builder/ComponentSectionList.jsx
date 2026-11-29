@@ -1,6 +1,8 @@
-import React from "react";
+import React, { useState } from "react";
 import { resolveProductImage } from "../../utils/productImage";
-import { getProductStock } from "./pcBuilderUtils";
+import { getProductStock, getRamSticksPerUnit, findSpec } from "./pcBuilderUtils";
+
+import { SPEC_ALIASES } from "./pcBuilderConstants";
 
 const formatCurrency = (v) => Number(v || 0).toLocaleString("vi-VN");
 
@@ -276,75 +278,41 @@ export function ComponentSectionList({
 
             {/* HÀNG 4: BỘ CHỌN SỐ LƯỢNG RAM (1 THANH / 2 THANH DUAL-CHANNEL) */}
             {isDone && section.componentType === "ram" && onUpdateQuantity && (
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "1fr 1fr",
-                  gap: "6px",
-                  width: "100%",
-                  boxSizing: "border-box",
-                  marginTop: "3px",
-                  paddingTop: "6px",
-                  borderTop: "1px dashed #e2e8f0"
-                }}
-              >
-                <button
-                  type="button"
-                  style={{
-                    fontSize: "10.5px",
-                    fontWeight: selected?.quantity === 2 ? "500" : "700",
-                    backgroundColor: selected?.quantity === 2 ? "#f8fafc" : "#eff6ff",
-                    color: selected?.quantity === 2 ? "#64748b" : "#2563eb",
-                    border: `1px solid ${selected?.quantity === 2 ? "#e2e8f0" : "#3b82f6"}`,
-                    borderRadius: "6px",
-                    padding: "4px 4px",
-                    cursor: "pointer",
-                    textAlign: "center",
-                    whiteSpace: "nowrap",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "3px"
-                  }}
-                  title="1 thanh đơn lẻ (Single Channel)"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUpdateQuantity("ram", 1);
-                  }}
-                >
-                  1 Thanh
-                </button>
-                <button
-                  type="button"
-                  style={{
-                    fontSize: "10.5px",
-                    fontWeight: selected?.quantity === 2 ? "700" : "500",
-                    backgroundColor: selected?.quantity === 2 ? "#eff6ff" : "#f8fafc",
-                    color: selected?.quantity === 2 ? "#2563eb" : "#64748b",
-                    border: `1px solid ${selected?.quantity === 2 ? "#3b82f6" : "#e2e8f0"}`,
-                    borderRadius: "6px",
-                    padding: "4px 4px",
-                    cursor: "pointer",
-                    textAlign: "center",
-                    whiteSpace: "nowrap",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "3px"
-                  }}
-                  title="2 thanh kích hoạt Dual Channel (x2 băng thông bộ nhớ)"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUpdateQuantity("ram", 2);
-                  }}
-                >
-                  <span>⚡ 2 Thanh (Dual)</span>
-                </button>
-              </div>
+              <RamQuantity item={selected} board={getSelectedProduct(selectedItems.mainboard)} onChange={onUpdateQuantity} />
             )}
           </div>
         );
       })}
     </div>
   );
+}
+
+function RamQuantity({ item, board, onChange }) {
+  const [saving, setSaving] = useState(false);
+  const product = getSelectedProduct(item);
+  const quantity = Number(item.quantity || 1);
+  const sticks = getRamSticksPerUnit(product);
+  const unitPrice = getItemPrice(item) / quantity;
+  const slots = Number.parseInt(findSpec(board, SPEC_ALIASES.ramSlots), 10);
+  const stock = Number(item.variant?.stock ?? item.variant?.stock_quantity ?? NaN);
+  const cannotDouble = (Number.isFinite(stock) && stock < 2) || slots === 1;
+  async function update(event, count) {
+    event.stopPropagation();
+    setSaving(true);
+    try { await onChange("ram", count); }
+    finally { setSaving(false); }
+  }
+  return <div className="builder-ram-choice" aria-label="Số thanh RAM" aria-busy={saving}>
+    {sticks > 1 ? <small>{quantity} bộ × {sticks} thanh mỗi bộ</small> : <>
+      {[1, 2].map(count => <button type="button" key={count} aria-pressed={quantity === count}
+        disabled={saving || (count === 2 && cannotDouble && quantity !== 2)} onClick={event => {
+          event.stopPropagation();
+          if (quantity !== count) update(event, count);
+        }}>
+        {count} thanh<br />{formatCurrency(unitPrice * count)} ₫
+      </button>)}
+      <small>{saving ? "Đang cập nhật…" : cannotDouble ? (slots === 1 ? "Bo mạch chỉ có 1 khe RAM." : "Chưa đủ hàng để chọn 2 thanh.") :
+        quantity === 1 ? "Có thể chọn 2 thanh giống nhau nếu cần thêm bộ nhớ." : "Đã chọn 2 thanh giống nhau."}</small>
+    </>}
+  </div>;
 }

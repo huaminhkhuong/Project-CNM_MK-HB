@@ -282,7 +282,7 @@ export function AdminDashboardPage() {
     { label: "API", status: apiUp ? "Hoạt động" : "Gián đoạn", tone: apiUp ? "success" : "danger" },
     { label: "Cơ sở dữ liệu", status: dbUp ? "Hoạt động" : "Gián đoạn", tone: dbUp ? "success" : "danger" },
     { label: "Thanh toán", status: paymentMode === "sandbox" || paymentMode === "live" ? "Sẵn sàng" : "Cần kiểm tra", tone: "success" },
-    { label: "Dịch vụ AI", status: "Sẵn sàng", tone: "success" }
+
   ];
 
   const kpis = [

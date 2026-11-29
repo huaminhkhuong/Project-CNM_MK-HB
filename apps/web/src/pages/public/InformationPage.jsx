@@ -32,7 +32,7 @@ const infoContent = {
           <h2 style={{ color: 'var(--market-primary)', borderBottom: '2px solid #eee', paddingBottom: 10 }}>Cam kết chất lượng (3S)</h2>
           <ul>
             <li><strong>Select (Lọc)</strong>: Chỉ cung cấp linh kiện từ các hãng Tier-1 (Asus, Gigabyte, MSI, Corsair...).</li>
-            <li><strong>Smart (Thông minh)</strong>: Hệ thống AI tự động phát hiện lỗi cổ chai (Bottle-neck) trong cấu hình của bạn.</li>
+            <li><strong>Smart (Thông minh)</strong>: Hệ thống ước tính mức cân bằng giữa bộ xử lý và card đồ họa.</li>
             <li><strong>Service (Dịch vụ)</strong>: Hỗ trợ kỹ thuật trọn đời và giao hàng hỏa tốc trong 2 giờ.</li>
           </ul>
         </section>

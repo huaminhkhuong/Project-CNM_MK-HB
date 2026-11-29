@@ -56,7 +56,7 @@ export function MainHeader() {
         position: "sticky",
         top: 0,
         zIndex: 100,
-        height: 64,
+
         background: scrolled
           ? "rgba(8, 13, 26, 0.88)"
           : "rgba(8, 13, 26, 0.70)",
@@ -71,17 +71,7 @@ export function MainHeader() {
         transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
       }}
     >
-      <div
-        style={{
-          maxWidth: 1280,
-          margin: "0 auto",
-          display: "flex",
-          alignItems: "center",
-          height: "100%",
-          padding: "0 20px",
-          gap: 16,
-        }}
-      >
+      <div className="market-header__row">
         {/* ── Logo ── */}
         <Link
           to="/"
@@ -134,7 +124,7 @@ export function MainHeader() {
         </Link>
 
         {/* ── Navigation ── */}
-        <nav style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+        <nav className="market-header__links" aria-label="Điều hướng chính">
           {navLinks.map((link) => {
             const isActive = location.pathname.startsWith(link.href);
             return (
@@ -186,12 +176,12 @@ export function MainHeader() {
         </nav>
 
         {/* ── Spacer ── */}
-        <div style={{ flex: 1, minWidth: 8 }} />
+        <div className="market-header__spacer" />
 
         {/* ── Right Actions ── */}
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+        <div className="market-header__actions">
           {/* Search */}
-          <div style={{ width: 200, flexShrink: 0 }}>
+          <div className="market-header__search">
             <SearchBar />
           </div>
 

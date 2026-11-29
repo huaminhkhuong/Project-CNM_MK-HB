@@ -9,6 +9,22 @@ test.describe("Smart PC Builder — End-to-End User Journeys (P10-04)", () => {
     await page.waitForLoadState("networkidle");
   });
 
+  test("Guests must sign in before opening AI requirements from the page or a template", async ({ page }) => {
+    const wizard = page.locator("dialog.builder-wizard");
+    await page.getByRole("button", { name: /Đăng nhập để build PC mới với AI/ }).click();
+    const login = page.getByRole("dialog").filter({ has: page.locator("input[type=email]") });
+    await expect(login).toBeVisible();
+    await expect(wizard).toHaveCount(0);
+    await login.getByRole("button", { name: "✕" }).click();
+    await expect(login).toHaveCount(0);
+    await expect(wizard).toHaveCount(0);
+
+    await page.getByRole("button", { name: /Xem danh sách/ }).click();
+    await page.getByRole("button", { name: /Tư vấn theo mẫu này/ }).first().click();
+    await expect(login).toBeVisible();
+    await expect(wizard).toHaveCount(0);
+  });
+
   test("Journey 1: Requirement Wizard -> Gaming 25M -> AI Build -> XAI Drawer -> Purchase Review", async ({ page }) => {
     // 1. Verify Topbar Header & AI Build controls
     await expect(page.locator(".builder-topbar")).toBeVisible();

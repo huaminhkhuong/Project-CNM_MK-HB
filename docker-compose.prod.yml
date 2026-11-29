@@ -102,8 +102,11 @@ services:
     restart: always
     environment:
       - PORT=5001
+      - RAG_DOCUMENT_DIR=/app/rag-documents
+      - RAG_WORKSPACE_ROOT=/app
     volumes:
       - ./services/ai-service/data_store:/app/data_store
+      - ./services/ai-service/data/docs:/app/rag-documents
       - ./data:/app/data:ro
       - ./services/api/src/data:/app/services/api/src/data:ro
     networks:

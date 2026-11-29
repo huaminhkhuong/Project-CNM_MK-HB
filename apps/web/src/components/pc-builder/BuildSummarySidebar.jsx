@@ -162,22 +162,14 @@ export function BuildSummarySidebar({
           <span style={{ fontSize: 22 }}>🤖</span>
           <div style={{ textAlign: "left" }}>
             <div style={{ fontSize: 13, fontWeight: 700, color: "#1d4ed8", display: "flex", alignItems: "center", gap: 6 }}>
-              AI Advisor Tư Vấn PC
-              <span style={{
-                fontSize: 9,
-                fontWeight: 800,
-                padding: "2px 6px",
-                borderRadius: 10,
-                background: "#22c55e",
-                color: "#fff",
-              }}>LIVE</span>
+              Tư vấn cấu hình
             </div>
             <div style={{ fontSize: 11, color: "#64748b", marginTop: 1 }}>
-              Hỏi đáp ngữ cảnh • Cảnh báo tự động
+              Đánh giá bộ máy và hỏi đáp
             </div>
           </div>
         </div>
-        <span style={{ fontSize: 13, fontWeight: 700, color: "#1d4ed8" }}>Hỏi AI →</span>
+        <span style={{ fontSize: 13, fontWeight: 700, color: "#1d4ed8" }}>Đánh giá →</span>
       </button>
 
       {/* V2 Compatibility Gauge */}
@@ -304,7 +296,7 @@ export function BuildSummarySidebar({
         </div>
 
         <button type="button" className="btn-compat-detail" onClick={() => onOpenXaiDrawer(true)}>
-          🧠 Xem Giải Thích Chi Tiết XAI →
+          Xem chi tiết tương thích →
         </button>
       </div>
 
@@ -312,7 +304,7 @@ export function BuildSummarySidebar({
       <div className="ai-insight">
         <div className="ai-insight__header">
           <span className="ai-insight__icon">⚡</span>
-          <span className="ai-insight__title">AI Insight & Chuẩn Đo FPS</span>
+          <span className="ai-insight__title">Hiệu năng ước tính</span>
         </div>
         <div className="ai-insight__text">
           {aiInsightText}

@@ -102,6 +102,26 @@ describe("PC Builder - Share & Public Token Verification", () => {
     assert.equal(res.body.data.items.length >= 1, true);
   });
 
+  test("Apply the reviewed SKU atomically and preserve it across retries and a rejected quote", async () => {
+    const sku = await prisma.productSku.findFirstOrThrow({
+      where: { is_active: true, stock: { gt: 0 }, price: { gt: 0 }, Product: { is_active: true, category_id: 1 } }
+    });
+    const quote = { componentType: "cpu", productId: sku.product_id, productVariantId: sku.id,
+      expectedPrice: Number(sku.price), quantity: 1 };
+    const headers = { Authorization: "Bearer " + customerToken };
+    const base = "/api/pc-builder/" + createdBuildId;
+    const send = (items: any[]) => request(app).put(base + "/items").set(headers).send({ items });
+    const first = await send([quote]);
+    assert.equal(first.status, 200);
+    assert.equal(first.body.data.components.cpu.variant.id, sku.id);
+    const items = first.body.data.items;
+    assert.deepEqual((await send([quote])).body.data.items, items);
+    for (const invalid of [{ expectedPrice: Number(sku.price) + 1 }, { productVariantId: 2147483647 }]) {
+      assert.equal((await send([quote, { ...quote, componentType: "ram", ...invalid }])).status, 409);
+      assert.deepEqual((await request(app).get(base).set(headers)).body.data.items, items);
+    }
+  });
+
   test("3. POST /api/pc-builder/:buildId/publish: Công khai cấu hình và sinh share_token", async () => {
     const res = await request(app)
       .post(`/api/pc-builder/${createdBuildId}/publish`)

@@ -226,7 +226,7 @@ export function BuildTradeoffModal({
           }}
         >
           <div style={{ fontSize: "12px", color: "#64748b" }}>
-            Nếu phân vân, hãy chọn tự động để AI cân đối phương án hài hòa nhất.
+            Nếu phân vân, hãy chọn tự động để hệ thống cân đối phương án hài hòa nhất.
           </div>
 
           <div style={{ display: "flex", gap: "10px" }}>

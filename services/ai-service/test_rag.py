@@ -41,5 +41,27 @@ def test_rag_pipeline():
         print(f"📝 Kích thước Grounded Prompt tạo ra: {len(prompt)} ký tự.")
         print()
 
+def test_document_scope_in_both_retrievers():
+    from unittest.mock import Mock
+
+    def document(key, scope=None):
+        metadata = {"doc_type": "product"} if scope is None else {
+            "doc_type": "custom_document", "file_name": key, "target_service": scope
+        }
+        return {"id": key, "text": "socket " + key, "metadata": metadata}
+
+    docs = [document("catalog"), document("shared", "all"), document("gaming", "pc_builder"),
+            document("warranty", "chatbot")]
+    store = Mock()
+    store.search.return_value = docs
+    engine = HybridRAGEngine(store, docs)
+    for target, expected in [("pc_builder", "gaming"), ("chatbot", "warranty")]:
+        results = engine.search("socket", top_k=5, target_service=target)
+        assert {item["id"] for item in results} == {"catalog", "shared", expected}
+    store.search.return_value = []
+    assert [doc["id"] for doc in engine.search("warranty", target_service="chatbot")] == ["warranty"]
+    assert not engine.search("warranty", target_service="pc_builder")
+
+
 if __name__ == "__main__":
     test_rag_pipeline()
