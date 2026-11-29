@@ -23,6 +23,7 @@ import {
   getOrderStatusLabel
 } from "../../utils/orderStatus";
 import { resolveProductImage } from "../../utils/productImage";
+import { parseOrderExtras } from "../../utils/orderExtras";
 import { BANK_ACCOUNT_CONFIG, generateOrderTransferNote, generateSePayQrUrl, generateVietQrUrl } from "../../config/bank-account";
 import { getPublicStoreInfo } from "../../services/store-info.service";
 
@@ -199,6 +200,8 @@ function mapDbOrderToUi(dbOrder) {
             Math.round(Number(dbOrder.final_amount || dbOrder.finalAmount || dbOrder.total_amount || dbOrder.totalAmount || 0)) -
               Math.max(0, Math.round(Number(dbOrder.paidAmount ?? dbOrder.paid_amount ?? 0)))
           ),
+    overpaidAmount: Math.max(0, Math.round(Number(dbOrder.overpaidAmount ?? dbOrder.overpaid_amount ?? 0))),
+    refundDueAmount: Math.max(0, Math.round(Number(dbOrder.refundDueAmount ?? dbOrder.refund_due_amount ?? 0))),
     paymentNote: dbOrder.paymentNote || dbOrder.payment_note || null,
     shippingAddress: dbOrder.shipping_address || dbOrder.shippingAddress,
     createdAt: dbOrder.created_at || dbOrder.createdAt,
@@ -695,6 +698,7 @@ export function OrderDetailPage() {
     () => parseRecipientFromShippingAddress(order?.shippingAddress, order?.customer || user),
     [order, user]
   );
+  const orderExtras = useMemo(() => parseOrderExtras(order?.note), [order?.note]);
   const paymentStatusMeta = getPaymentStatusMeta(order?.paymentStatus, order?.paymentMethod);
   const normalizedPaymentStatus = String(order?.paymentStatus || "").toUpperCase();
   const normalizedOrderStatus = String(order?.status || "").toUpperCase();
@@ -2120,6 +2124,77 @@ export function OrderDetailPage() {
             </section>
           ) : null}
 
+          {/* 2b. Refund / Overpayment Status Card */}
+          {normalizedPaymentStatus === "REFUND_PENDING" ||
+          normalizedPaymentStatus === "REFUNDED" ||
+          (normalizedPaymentStatus === "PAID" && Number(order.overpaidAmount || 0) > 0) ? (
+            <section
+              className="od-card"
+              style={{
+                borderColor:
+                  normalizedPaymentStatus === "REFUNDED"
+                    ? "#99f6e4"
+                    : normalizedPaymentStatus === "REFUND_PENDING"
+                      ? "#fca5a5"
+                      : "#fcd34d",
+                background:
+                  normalizedPaymentStatus === "REFUNDED"
+                    ? "#f0fdfa"
+                    : normalizedPaymentStatus === "REFUND_PENDING"
+                      ? "#fef2f2"
+                      : "#fffbeb",
+                padding: "18px 22px",
+                display: "grid",
+                gap: 8
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  flexWrap: "wrap"
+                }}
+              >
+                <strong
+                  style={{
+                    fontSize: 15,
+                    color:
+                      normalizedPaymentStatus === "REFUNDED"
+                        ? "#0f766e"
+                        : normalizedPaymentStatus === "REFUND_PENDING"
+                          ? "#991b1b"
+                          : "#92400e"
+                  }}
+                >
+                  {normalizedPaymentStatus === "REFUNDED"
+                    ? "Đã hoàn tiền thành công"
+                    : normalizedPaymentStatus === "REFUND_PENDING"
+                      ? `Đang chờ hoàn tiền ${formatCurrency(order.refundDueAmount || paidAmount)} đ`
+                      : `Ghi nhận chuyển dư ${formatCurrency(order.overpaidAmount)} đ`}
+                </strong>
+                {order.transactionCode ? (
+                  <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 12, fontWeight: 700, color: "#475569" }}>
+                    Mã GD: {order.transactionCode}
+                  </span>
+                ) : null}
+              </div>
+              <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55, color: "#334155" }}>
+                {normalizedPaymentStatus === "REFUNDED"
+                  ? "Khoản thanh toán của đơn hàng này đã được PC Mall đối soát và hoàn trả về tài khoản ngân hàng của bạn."
+                  : normalizedPaymentStatus === "REFUND_PENDING"
+                    ? "Hệ thống nhận được chuyển khoản sau khi đơn đã hủy/hết hạn. Bộ phận kế toán PC Mall đã tiếp nhận vào hàng đợi hoàn tiền và sẽ hoàn trả sớm nhất."
+                    : `Đơn hàng đã được duyệt thanh toán đầy đủ. Phần tiền chuyển dư (${formatCurrency(order.overpaidAmount)} đ) đã được đưa vào hàng đợi đối soát hoàn trả cho bạn.`}
+              </p>
+              {order.paymentNote ? (
+                <div style={{ fontSize: 12.5, color: "#475569", background: "rgba(255,255,255,0.7)", padding: "8px 12px", borderRadius: 10, border: "1px solid rgba(15,23,42,0.08)" }}>
+                  <strong>Ghi chú đối soát:</strong> {order.paymentNote}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
           {/* 3. Live VietQR Payment Box (When Unpaid via VietQR) */}
           {showVietQrBox ? (
             <section className="od-vietqr-pay no-print">
@@ -2282,9 +2357,44 @@ export function OrderDetailPage() {
                 <span className="od-recipient-phone">{recipient.phone}</span>
               </div>
               <div className="od-address-text">{recipient.address}</div>
-              {order.note ? (
+              {orderExtras.isShowroomPickup || orderExtras.requiresPcAssembly ? (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+                  {orderExtras.isShowroomPickup ? (
+                    <span style={{ fontSize: 11.5, fontWeight: 800, color: "#047857", background: "#ecfdf5", border: "1px solid #a7f3d0", padding: "3px 9px", borderRadius: 999 }}>
+                      Nhận tại Showroom PC Mall
+                    </span>
+                  ) : null}
+                  {orderExtras.requiresPcAssembly ? (
+                    <span style={{ fontSize: 11.5, fontWeight: 800, color: "#1d4ed8", background: "#eff6ff", border: "1px solid #bfdbfe", padding: "3px 9px", borderRadius: 999 }}>
+                      Yêu cầu lắp ráp PC &amp; Test Stress miễn phí
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              {orderExtras.vatInvoice ? (
+                <div style={{ marginTop: 6, padding: "11px 13px", borderRadius: 12, background: "#f8fafc", border: "1px solid #cbd5e1", display: "grid", gap: 4, fontSize: 12.5 }}>
+                  <strong style={{ color: "#0f172a", fontSize: 12.5 }}>Thông tin xuất hóa đơn VAT điện tử</strong>
+                  <div style={{ color: "#334155" }}>
+                    <strong>Đơn vị:</strong> {orderExtras.vatInvoice.companyName}
+                  </div>
+                  <div style={{ color: "#334155" }}>
+                    <strong>MST:</strong> <span style={{ fontFamily: "ui-monospace, monospace" }}>{orderExtras.vatInvoice.taxId}</span>
+                  </div>
+                  {orderExtras.vatInvoice.email ? (
+                    <div style={{ color: "#334155" }}>
+                      <strong>Email HĐĐT:</strong> {orderExtras.vatInvoice.email}
+                    </div>
+                  ) : null}
+                  {orderExtras.vatInvoice.address ? (
+                    <div style={{ color: "#334155" }}>
+                      <strong>Địa chỉ:</strong> {orderExtras.vatInvoice.address}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {orderExtras.customerNote ? (
                 <div className="od-note-box">
-                  <strong>Ghi chú giao hàng:</strong> {order.note}
+                  <strong>Ghi chú giao hàng:</strong> {orderExtras.customerNote}
                 </div>
               ) : null}
             </div>

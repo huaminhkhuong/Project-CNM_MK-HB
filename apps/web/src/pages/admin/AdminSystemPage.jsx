@@ -37,6 +37,7 @@ const SELECT_OPTIONS = {
     { value: "live", label: "Sản xuất thực tế (live)" }
   ],
   shipping_mode: [
+    { value: "manual", label: "Giao hàng thủ công / Nội bộ (manual)" },
     { value: "mock", label: "Mô phỏng vận chuyển (mock)" },
     { value: "live", label: "Đối tác vận chuyển thật (live)" }
   ],

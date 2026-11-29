@@ -8,6 +8,7 @@ import { routeConfig } from "../../routes/routeConfig";
 import { addStoredCompareId, buildCompareUrl } from "../../utils/compare";
 import { resolveProductImage } from "../../utils/productImage";
 import { ProductReviewsSection } from "../../components/ProductReviewsSection";
+import { InstallmentCalculatorCard } from "../../components/marketplace/InstallmentCalculatorCard";
 import { usePageSeo } from "../../hooks/usePageSeo";
 
 const DIRECT_CHECKOUT_DRAFT_KEY = "checkout_direct_draft_v1";
@@ -697,6 +698,9 @@ export function ProductDetailPage() {
               ⚖️ So sánh
             </button>
           </div>
+
+          {/* 0% Credit Card Installment Estimator (auto-visible for products >= 3,000,000đ) */}
+          <InstallmentCalculatorCard amount={heroPrice} compact />
 
           {/* AI Advisor Box */}
           <div className="ai-support-box">

@@ -130,11 +130,27 @@ function formatDateTime(dateStr) {
   return new Date(dateStr).toLocaleString("vi-VN");
 }
 
+const PAYMENT_METHOD_FILTER_OPTIONS = [
+  { value: "BANK_TRANSFER", label: "Chuyển khoản VietQR (SePay)" },
+  { value: "ALL", label: "Tất cả phương thức" },
+  { value: "VNPAY", label: "Cổng thanh toán VNPay" },
+  { value: "COD", label: "Thanh toán khi nhận hàng (COD)" }
+];
+
+function getMethodBadgeLabel(method) {
+  const m = String(method || "").toUpperCase();
+  if (m === "BANK_TRANSFER") return "VietQR";
+  if (m === "VNPAY") return "VNPay";
+  if (m === "MOMO") return "MoMo";
+  return m || "COD";
+}
+
 export function AdminPaymentApprovalPage() {
   const [orders, setOrders] = useState([]);
   const [summary, setSummary] = useState(EMPTY_SUMMARY);
   const [pagination, setPagination] = useState({ page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1 });
   const [page, setPage] = useState(1);
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState("BANK_TRANSFER");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [searchKeyword, setSearchKeyword] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -167,7 +183,7 @@ export function AdminPaymentApprovalPage() {
       const payload = await getAdminPaymentOrders({
         page,
         limit: PAGE_SIZE,
-        paymentMethod: "BANK_TRANSFER",
+        paymentMethod: paymentMethodFilter,
         reconciliation: statusFilter,
         ...(debouncedSearch ? { search: debouncedSearch } : {})
       });
@@ -184,11 +200,11 @@ export function AdminPaymentApprovalPage() {
         setSummary({ ...EMPTY_SUMMARY, ...payload.summary });
       }
     } catch (error) {
-      setErrorMessage(getAdminErrorMessage(error, "Không thể tải danh sách giao dịch chuyển khoản."));
+      setErrorMessage(getAdminErrorMessage(error, "Không thể tải danh sách giao dịch thanh toán."));
     } finally {
       setLoading(false);
     }
-  }, [page, statusFilter, debouncedSearch]);
+  }, [page, paymentMethodFilter, statusFilter, debouncedSearch]);
 
   useEffect(() => {
     loadPendingPayments();
@@ -325,13 +341,15 @@ export function AdminPaymentApprovalPage() {
           <div className="ai-studio-kpi-grid">
             <div className="ai-studio-kpi" style={{ "--kpi-accent": "#38bdf8" }}>
               <div className="ai-studio-kpi-head">
-                <span className="ai-studio-kpi-label">Tổng đơn chuyển khoản</span>
+                <span className="ai-studio-kpi-label">Tổng giao dịch</span>
                 <span className="ai-studio-kpi-icon">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><rect x="2" y="5" width="20" height="14" rx="2" /><line x1="2" y1="10" x2="22" y2="10" /></svg>
                 </span>
               </div>
               <div className="ai-studio-kpi-value">{formatAdminNumber(summary.total)}</div>
-              <div className="ai-studio-kpi-hint">Phương thức BANK_TRANSFER</div>
+              <div className="ai-studio-kpi-hint">
+                {PAYMENT_METHOD_FILTER_OPTIONS.find((opt) => opt.value === paymentMethodFilter)?.label || paymentMethodFilter}
+              </div>
             </div>
 
             <div className="ai-studio-kpi" style={{ "--kpi-accent": "#fbbf24" }}>
@@ -401,17 +419,35 @@ export function AdminPaymentApprovalPage() {
           </div>
 
           <div className="cat-toolbar">
-            <div className="cat-search-wrap">
-              <svg className="cat-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <input
-                className="cat-input cat-input--search"
-                value={searchKeyword}
-                onChange={(e) => setSearchKeyword(e.target.value)}
-                placeholder="Tìm theo mã đơn (#877), khách hàng hoặc mã GD (FT...)..."
-              />
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", width: "100%" }}>
+              <div className="cat-search-wrap" style={{ flex: "1 1 280px" }}>
+                <svg className="cat-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3">
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+                <input
+                  className="cat-input cat-input--search"
+                  value={searchKeyword}
+                  onChange={(e) => setSearchKeyword(e.target.value)}
+                  placeholder="Tìm theo mã đơn (#877), khách hàng hoặc mã GD (FT...)..."
+                />
+              </div>
+              <select
+                className="cat-input"
+                aria-label="Lọc theo phương thức thanh toán"
+                value={paymentMethodFilter}
+                onChange={(e) => {
+                  setPaymentMethodFilter(e.target.value);
+                  setPage(1);
+                }}
+                style={{ width: "auto", minWidth: 220, fontWeight: 700 }}
+              >
+                {PAYMENT_METHOD_FILTER_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -506,18 +542,31 @@ export function AdminPaymentApprovalPage() {
                       return (
                         <tr key={order.id}>
                           <td>
-                            <span style={{
-                              fontFamily: "ui-monospace, monospace",
-                              fontSize: 13,
-                              fontWeight: 800,
-                              color: "#0f172a",
-                              background: "#f1f5f9",
-                              padding: "4px 9px",
-                              borderRadius: 7,
-                              border: "1px solid #e2e8f0"
-                            }}>
-                              #{order.id}
-                            </span>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <span style={{
+                                fontFamily: "ui-monospace, monospace",
+                                fontSize: 13,
+                                fontWeight: 800,
+                                color: "#0f172a",
+                                background: "#f1f5f9",
+                                padding: "4px 9px",
+                                borderRadius: 7,
+                                border: "1px solid #e2e8f0"
+                              }}>
+                                #{order.id}
+                              </span>
+                              <span style={{
+                                fontSize: 10.5,
+                                fontWeight: 800,
+                                color: "#475569",
+                                background: "#f8fafc",
+                                padding: "2px 7px",
+                                borderRadius: 999,
+                                border: "1px solid #e2e8f0"
+                              }}>
+                                {getMethodBadgeLabel(order.payment_method || order.paymentMethod)}
+                              </span>
+                            </div>
                             {order.transactionCode ? (
                               <div style={{ fontSize: 11, color: "#64748b", fontFamily: "ui-monospace, monospace", marginTop: 4 }}>
                                 {order.transactionCode}
