@@ -142,7 +142,7 @@ async function getEligibleOrderItems(userId) {
   }));
 }
 
-async function getMyWarranties(userId, params = {}) {
+async function getMyWarranties(userId, params: { keyword?: string } = {}) {
   const schema = await getSchema();
   const keyword = String(params.keyword || "").trim();
   const clauses = [`w.${schema.warranties.userId} = ?`];
@@ -182,7 +182,7 @@ async function getMyWarranties(userId, params = {}) {
   return rows.map(mapWarrantyRow);
 }
 
-async function activateWarranty(userId, payload = {}) {
+async function activateWarranty(userId, payload: { orderItemId?: unknown; order_item_id?: unknown; note?: string } = {}) {
   const schema = await getSchema();
   const orderItemId = toPositiveInteger(payload.orderItemId || payload.order_item_id, "orderItemId");
   const note = String(payload.note || "").trim() || null;

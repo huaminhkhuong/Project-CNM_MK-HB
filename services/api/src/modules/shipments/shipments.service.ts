@@ -298,7 +298,7 @@ async function createShipment(actorUser: any, payload: any = {}) {
 
   const fields = [schema.shipments.orderId];
   const values = ["?"];
-  const params = [orderId];
+  const params: Array<number | string> = [orderId];
 
   if (schema.shipments.status) {
     fields.push(schema.shipments.status);

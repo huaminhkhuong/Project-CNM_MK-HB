@@ -30,6 +30,59 @@ export function memoryGb(value: unknown) {
   return Number(match[1]) * (/^t/i.test(match[2]) ? 1000 : 1);
 }
 
+const componentPatterns = {
+  ram: /\b(?:ram|ddr[45]|bo nho trong)\b/g,
+  storage: /\b(?:ssd|hdd|o cung|luu tru|o dia)\b/g,
+  vram: /\b(?:vram|bo nho do hoa|gpu|card do hoa)\b/g
+};
+
+function statedCapacities(value: string, label: string, component: keyof typeof componentPatterns): number[] {
+  const mentions = Object.entries(componentPatterns).flatMap(([kind, pattern]) =>
+    Array.from(value.matchAll(pattern), match => ({ kind, start: match.index!, end: match.index! + match[0].length })));
+  const labelKinds = Object.entries(componentPatterns)
+    .filter(([, pattern]) => new RegExp(pattern.source).test(label)).map(([kind]) => kind);
+  return Array.from(value.matchAll(/\b\d{1,4}\s*(?:gb|tb|g)\b/g)).flatMap(match => {
+    const start = match.index!;
+    const end = start + match[0].length;
+    const before = value.slice(0, start).split(/[,;.!?]|\b(?:nhung|ma|chi can|thay vao do)\b/).pop() || "";
+    const polarity = before.replace(/\bkhong\s+(?:duoi|it hon|thap hon)\b/g, "toi thieu");
+    if (/\b(?:khong|chua|chang)\b[^,;.!?]*$/.test(polarity)) return [];
+    const ranked = mentions.filter(mention => {
+      const between = mention.end <= start ? value.slice(mention.end, start) :
+        mention.start >= end ? value.slice(end, mention.start) : "";
+      return !/[,;.!?]|\b(?:va|voi|hoac|nhung|chi can)\b/.test(between);
+    }).map(mention => ({
+      ...mention,
+      distance: mention.end <= start ? start - mention.end : mention.start >= end ? mention.start - end : 0
+    })).sort((a, b) => a.distance - b.distance);
+    const nearest = ranked[0];
+    const tied = nearest && ranked.some(other => other.kind !== nearest.kind && other.distance === nearest.distance);
+    const kind = nearest && nearest.distance <= 25 && !tied ? nearest.kind :
+      !mentions.length && labelKinds.length === 1 ? labelKinds[0] : undefined;
+    return kind === component ? [memoryGb(match[0])] : [];
+  });
+}
+
+function statedDisplayCount(value: string): number {
+  const counts: Record<string, number> = { mot: 1, hai: 2, ba: 3, bon: 4 };
+  const matches = Array.from(value.matchAll(/\b(\d{1,2}|mot|hai|ba|bon)\s+(?:cai\s+)?man hinh\b/g));
+  const valid = matches.filter(match => {
+    const preceding = value.slice(0, match.index).split(/[,;.!?]|\b(?:nhung|ma|chi can)\b/).pop() || "";
+    return !/\b(?:khong|chua|chang)\b/.test(preceding);
+  }).map(match => counts[match[1]] || Number(match[1])).filter(count => count <= 16);
+  return valid.length ? Math.max(...valid) : 0;
+}
+
+function statedHdmiCount(value: string): number {
+  const counts: Record<string, number> = { mot: 1, hai: 2, ba: 3, bon: 4 };
+  const matches = Array.from(value.matchAll(/\b(\d{1,2}|mot|hai|ba|bon)\s+(?:cong\s+)?hdmi\b/g));
+  const valid = matches.filter(match => {
+    const preceding = value.slice(0, match.index).split(/[,;.!?]|\b(?:nhung|ma|chi can)\b/).pop() || "";
+    return !/\b(?:khong|chua|chang)\b/.test(preceding);
+  }).map(match => counts[match[1]] || Number(match[1])).filter(count => count <= 16);
+  return valid.length ? Math.max(...valid) : 0;
+}
+
 export const buildPlanInstruction = `Phân tích nguyên văn nhu cầu và các đáp án của khách để chọn linh kiện PC để bàn trong ngân sách.
 Xác định công việc chính theo ngữ nghĩa, chú ý các ý phủ định, không tự thêm phần mềm hay tiêu chí.
 Trả đúng một đối tượng JSON. Các giá trị sau mô tả kiểu trường, hãy chọn một giá trị mỗi trường:
@@ -69,21 +122,29 @@ export function readBuildRequirements(payload: any, budget: number, modelPlan: u
     key === "monitor_count" || a?.topic === "monitor_count")?.[1] as { value?: string } | undefined;
   const displayQuote = fold(plan.displayQuote).trim();
   const quoted = displayQuote.length >= 3 && statements.some(s => s.value.includes(displayQuote));
-  const minHdmi = quoted && /hdmi/.test(displayQuote) ? plan.minHdmi || 0 : 0;
-  const minDisplays = Math.max(minHdmi, quoted ? plan.minDisplays || 0 : 0,
+  const minHdmi = Math.max(0, ...statements.map(s => statedHdmiCount(s.value)));
+  const explicitDisplays = Math.max(0, ...statements.map(s => statedDisplayCount(s.value)));
+  const quotedDisplays = quoted && statedDisplayCount(displayQuote) === plan.minDisplays &&
+    statements.some(s => s.value.includes(displayQuote) && statedDisplayCount(s.value) >= (plan.minDisplays || 0))
+    ? plan.minDisplays || 0 : 0;
+  const minDisplays = Math.max(minHdmi, explicitDisplays, quotedDisplays,
     monitorAnswer?.value === "many" ? 3 : monitorAnswer?.value === "two" ? 2 : 0);
-  const confirmed = (fromModel: number, fromForm: unknown, component: RegExp) => {
-    const stated = statements.some(({ label, value }) => component.test(label + " " + value) &&
-      Array.from(value.matchAll(/\b\d{1,4}\s*(?:gb|tb|g)\b/g)).some(match => memoryGb(match[0]) === fromModel));
-    return Math.max(stated ? fromModel : 0, memoryGb(fromForm));
+  const confirmed = (fromModel: number, fromForm: unknown, component: keyof typeof componentPatterns) => {
+    const stated = statements.flatMap(({ label, value }) => statedCapacities(value, label, component));
+    const explicit = statements.flatMap(({ label, value }) =>
+      /\b(?:can|toi thieu|it nhat|bat buoc|yeu cau)\b/.test(label + " " + value)
+        ? statedCapacities(value, label, component) : []);
+    const verified = stated.includes(fromModel) && fromModel > 0 ? fromModel :
+      stated.length === 1 && (fromModel > 0 || explicit.includes(stated[0])) ? stated[0] : 0;
+    return Math.max(verified, memoryGb(fromForm));
   };
   const keepRamSlot = plan.keepRamSlot || payload.futureNeed === "upgrade_ram" ||
     answers.some(a => a?.topic === "ram_expansion" && a.value === "reserve");
   const requirements: BuildRequirements = { budget, keepRamSlot, minDisplays, minHdmi, workload: plan.workload, resolution: plan.resolution,
     graphics: plan.graphics, preferredRam: plan.preferredRam, preferredStorage: plan.preferredStorage, priority: plan.priority,
-    minRam: confirmed(plan.minRam, payload.minRam, /\b(ram|ddr[45]|bo nho trong)\b/),
-    minStorage: confirmed(plan.minStorage, payload.minStorage, /\b(ssd|o cung|luu tru|o dia)\b/),
-    minVram: confirmed(plan.minVram, payload.minVram, /\b(vram|bo nho do hoa|gpu|card do hoa)\b/),
+    minRam: confirmed(plan.minRam, payload.minRam, "ram"),
+    minStorage: confirmed(plan.minStorage, payload.minStorage, "storage"),
+    minVram: confirmed(plan.minVram, payload.minVram, "vram"),
     ramType: plan.ramType && text.includes(plan.ramType.toLowerCase()) ? plan.ramType : undefined,
     gpuBrand: plan.gpuBrand && text.includes(plan.gpuBrand) ? plan.gpuBrand : undefined
   };

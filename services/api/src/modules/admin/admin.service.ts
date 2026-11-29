@@ -22,7 +22,7 @@ function slugify(input) {
     .replace(/-+/g, "-");
 }
 
-function normalizeListParams(params = {}, defaultLimit = 20, maxLimit = 200) {
+function normalizeListParams(params: Record<string, unknown> = {}, defaultLimit = 20, maxLimit = 200) {
   const page = toPositiveNumber(params.page, 1);
   const limit = Math.min(toPositiveNumber(params.limit, defaultLimit), maxLimit);
 
@@ -229,7 +229,7 @@ async function getProductDetail(productId) {
   };
 }
 
-async function getProducts(params = {}) {
+async function getProducts(params: Record<string, unknown> = {}) {
   const filters = normalizeListParams(params, 20, 200);
   const safeLimit = Math.max(1, Math.min(Number(filters.limit) || 20, 200));
   const safeOffset = Math.max(0, Number(filters.offset) || 0);
@@ -576,7 +576,7 @@ function formatUser(row) {
   };
 }
 
-async function getUsers(params = {}) {
+async function getUsers(params: Record<string, unknown> = {}) {
   const roleIdentifierColumn = await getRoleIdentifierColumn();
   const filters = normalizeListParams(params, 20, 200);
   const safeLimit = Math.max(1, Math.min(Number(filters.limit) || 20, 200));

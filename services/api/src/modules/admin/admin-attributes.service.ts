@@ -75,8 +75,8 @@ async function getAttributes() {
   );
 }
 
-async function getAttributeValues(params = {}) {
-  const where = {};
+async function getAttributeValues(params: { attributeId?: unknown; attribute_id?: unknown } = {}) {
+  const where: { attribute_id?: number } = {};
   if (params.attributeId) {
     where.attribute_id = toPositiveInteger(params.attributeId, "attributeId");
   }

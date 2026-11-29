@@ -124,6 +124,7 @@ class QuestionRequest(BaseModel):
     budget: Optional[int] = 20000000
     step: Optional[int] = 1
     previous_answers: Optional[Dict[str, Any]] = None
+    previous_domain: Optional[str] = None
     personalized: bool = False
 
 class BuildRecommendRequest(BaseModel):
@@ -483,6 +484,7 @@ def post_builder_questions(req: QuestionRequest):
         purpose=req.purpose,
         budget=req.budget,
         previous_answers=req.previous_answers,
+        previous_domain=req.previous_domain,
         step=req.step or 1,
         personalized=req.personalized,
         retrieve_context=builder_survey_context

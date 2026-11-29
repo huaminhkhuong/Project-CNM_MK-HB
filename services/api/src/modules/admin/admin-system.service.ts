@@ -294,7 +294,7 @@ async function getSystemOverview() {
  */
 async function getPublicStoreInfo() {
   const settings = await getSettings().catch(() => getDefaultSettings());
-  const map = {};
+  const map: Record<string, string> = {};
   for (const s of settings) {
     map[s.key] = s.value;
   }

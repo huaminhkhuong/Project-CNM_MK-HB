@@ -11,7 +11,7 @@ function invalidateProductSchemaCache() {
   productSchemaCacheTimestamp = 0;
 }
 
-function normalizeListParams(params = {}) {
+function normalizeListParams(params: Record<string, unknown> = {}) {
   return {
     categoryId: params.category_id ? Number(params.category_id) : null,
     brandId: params.brand_id ? Number(params.brand_id) : null,
@@ -316,7 +316,7 @@ function createSpecAccumulator() {
   return new Map();
 }
 
-function addSpecValue(accumulator, rawKey, rawValue, options = {}) {
+function addSpecValue(accumulator, rawKey, rawValue, options: { label?: string; override?: boolean } = {}) {
   const value = String(rawValue || "").trim();
   if (!rawKey || !value) {
     return;
@@ -484,7 +484,7 @@ const DEFAULT_MOCK_CATALOG_ITEMS = [
   { product_id: 804, category_id: 8, category_name: "Cooling", product_name: "Corsair H100i RGB ELITE 240mm Liquid Cooler", price: 2990000, warranty_months: 24, stock_quantity: 9, image_url: "/assets/products/cooling-real/aio-240.png" }
 ];
 
-async function getProducts(params = {}) {
+async function getProducts(params: Record<string, unknown> = {}) {
   const filters = normalizeListParams(params);
 
   try {
@@ -730,7 +730,7 @@ async function getProducts(params = {}) {
   };
 }
 
-async function getFilterOptions(params = {}) {
+async function getFilterOptions(params: Record<string, unknown> = {}) {
   const config = await getProductSchema();
   const rawCatId = params.category_id || params.categoryId;
   const categoryId = rawCatId && Number(rawCatId) > 0 ? Number(rawCatId) : null;
@@ -1023,17 +1023,16 @@ async function getProductDetail(idOrSlug) {
 
   const mergedSpecs = buildMergedSpecsFromItem({ ...result, variants });
   const specEntries = Array.from(mergedSpecs.values());
-  result.compareSpecs = specEntries.reduce((accumulator, spec) => {
+  const compareSpecs = specEntries.reduce<Record<string, string>>((accumulator, spec) => {
     accumulator[spec.key] = spec.value;
     return accumulator;
   }, {});
-  result.technicalSpecs = { ...result.compareSpecs };
-  result.attributes = specEntries.map((spec) => ({
+  const attributes = specEntries.map((spec) => ({
     key: spec.key,
     value: spec.value
   }));
 
-  return result;
+  return { ...result, compareSpecs, technicalSpecs: { ...compareSpecs }, attributes };
 }
 
 async function compareProducts(rawIds) {

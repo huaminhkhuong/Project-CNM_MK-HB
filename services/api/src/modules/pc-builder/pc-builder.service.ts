@@ -14,7 +14,7 @@ import { BuildRequirements, buildPlanInstruction, fold, readBuildRequirements } 
 import { unifiedLlmService } from "../ai/unified-llm.service";
 import { ragClientService } from "../ai/rag-client.service";
 import { modelSheet, gpuPowerConnection, cpuBiosCheck } from "./hardware-evidence";
-import { CatalogPart, ProposalParts, hasIntegratedGraphics, maximumProposalTotal, partCost, ramGeneration, requirementIssues, searchCatalog } from "./catalog-proposal";
+import { CatalogPart, ProposalParts, favorsAirflow, hasIntegratedGraphics, includedCaseFans, maximumProposalTotal, partCost, ramGeneration, requirementIssues, searchCatalog, storageGb } from "./catalog-proposal";
 
 export interface BuildItem {
   id: number;
@@ -2638,7 +2638,8 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
     }
     const bios = cpuBiosCheck(cpu.productName, specsOf(mainboard));
     if (componentMap.cpu && componentMap.mainboard) checks.push({ key: "cpu_bios", ok: bios.status === "pass", detail: bios.detail,
-      meta: { ruleId: "BIOS", severity: bios.status === "unknown" ? "WARNING" : "BLOCKER" } });
+      meta: { ruleId: "BIOS", severity: bios.status === "unknown" ? "WARNING" : "BLOCKER",
+        ruleName: bios.minimum ? `Kho cần đối chiếu BIOS từ ${bios.minimum}` : "Danh mục thiếu dữ liệu BIOS cho cặp CPU và bo mạch" } });
     if (!componentMap.gpu && coreComplete &&
         !hasIntegratedGraphics({ name: cpu.productName, specs: specsOf(cpu) })) {
       checks.push({ key: "gpu_required", ok: false, detail: "CPU đã chọn cần card đồ họa rời để xuất hình." });
@@ -2678,8 +2679,9 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
         systemInstruction: buildPlanInstruction, prompt: JSON.stringify({ ...customerInput,
           taiLieuThamKhao: knowledge.map((d: any) => ({ id: d.id, text: d.text.slice(0, 900) })),
           ...(attempt ? { yeuCauSua: corrections } : {}) }), temperature: 0.1, jsonMode: true,
-        maxTokens: 2400, skipGuardrail: true, signal: AbortSignal.timeout(18000)
+        maxTokens: 2400, skipGuardrail: true, signal: AbortSignal.timeout(26000)
       });
+      if (attempt === 0 && /error-fallback/.test(response.provider)) continue;
       if (!response.text || /fallback|guardrail|offline/.test(response.provider))
         throw createError("AI chưa phân tích được nhu cầu. Bạn có thể thử lại với các đáp án đã chọn.", 503);
       try {
@@ -2734,20 +2736,23 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
     const select = (lowestCost: boolean, from = searchableInventory, searchBudget = budget) => {
       let best: Option | null = null;
       const limits = { ...requirements, budget: lowestCost ? Number.MAX_SAFE_INTEGER : searchBudget };
-      const options = searchCatalog(from, limits, weights, rules, lowestCost);
       const preferPrice = lowestCost || searchBudget > budget;
-      if (preferPrice) options.sort((a, b) => a.total - b.total || b.score - a.score);
-      for (const state of options) {
-        const discrete = Boolean(state.parts.gpu);
-        if (!preferPrice && state.score < (byGraphics.get(discrete)?.score ?? -Infinity)) continue;
-        if (requirementIssues(state.parts, limits).length) continue;
-        const report = reportFor(state.parts);
-        if (!report.compatible) continue;
-        if (preferPrice) return { ...state, report };
-        const score = state.score - report.summary.warningCount * .10 - report.summary.advisoryCount * .015;
-        const option = { ...state, score, report };
-        if (!byGraphics.has(discrete) || score > byGraphics.get(discrete)!.score) byGraphics.set(discrete, option);
-        if (!best || score > best.score) best = option;
+      for (const broaden of [false, true]) {
+        const options = searchCatalog(from, limits, weights, rules, lowestCost, broaden);
+        if (preferPrice) options.sort((a, b) => a.total - b.total || b.score - a.score);
+        for (const state of options) {
+          const discrete = Boolean(state.parts.gpu);
+          if (!preferPrice && state.score < (byGraphics.get(discrete)?.score ?? -Infinity)) continue;
+          if (requirementIssues(state.parts, limits).length) continue;
+          const report = reportFor(state.parts);
+          if (!report.compatible) continue;
+          if (preferPrice) return { ...state, report };
+          const score = state.score - report.summary.warningCount * .10 - report.summary.advisoryCount * .015;
+          const option = { ...state, score, report };
+          if (!byGraphics.has(discrete) || score > byGraphics.get(discrete)!.score) byGraphics.set(discrete, option);
+          if (!best || score > best.score) best = option;
+        }
+        if (best) break;
       }
       return best;
     };
@@ -2762,7 +2767,7 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       const money = (value: number) => value.toLocaleString("vi-VN") + " ₫";
       const shortfall = closest ? closest.total - budget : 0;
       const message = shortfall > 0
-        ? "Chưa tìm thấy cấu hình đáp ứng yêu cầu trong ngân sách " + money(budget) + ". Phương án phù hợp có giá thấp nhất tìm được là " + money(closest!.total) +
+        ? "Chưa tìm thấy cấu hình đáp ứng yêu cầu trong ngân sách " + money(budget) + ". Một phương án phù hợp tìm được có giá " + money(closest!.total) +
           ", vượt " + money(shortfall) + " (trên 10%). Bạn có thể chỉnh ngân sách hoặc nhu cầu để tìm lại."
         : "Chưa tìm được bộ linh kiện có đủ thông số để xác nhận tương thích và đáp ứng yêu cầu trong kho hiện tại. Bạn có thể chỉnh nhu cầu và thử lại.";
       return { status: "no_match" as const, message, requirements, closestTotal: closest?.total ?? null };
@@ -2835,7 +2840,7 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
     }
     const { requirements, parts, total, report, ramOptions } = proposal;
     let advice = proposal.reason;
-    let sources = [];
+    const sources = proposal.knowledge;
     try {
       const use = String(payload.usageDescription || payload.rawPrompt || payload.customPrompt || requirements.workload);
       const context = {
@@ -2859,7 +2864,6 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       });
       if (result.text?.trim() && !/fallback|guardrail|offline/.test(result.provider || "")) {
         advice = result.text.trim();
-        sources = proposal.knowledge;
         onChunk(advice);
       }
     } catch (error: any) {
@@ -2998,7 +3002,100 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
   }
 
   /**
-   * Đánh giá chi tiết cấu hình hiện tại của người dùng bằng AI (Streaming)
+   * Kiểm tra từng sản phẩm thay thế cùng toàn bộ cấu hình đang xem.
+   */
+  private verifiedAuditAlternatives(
+    componentType: string, items: Array<{ componentType: string; variantId: number; quantity: number }>,
+    inventory: Map<number, CatalogPart>, rows: any[], rules: any[], budget: number, useCase: string
+  ) {
+    const current = items.find(item => item.componentType === componentType);
+    if (!current || items.some(item => !inventory.has(item.variantId))) return [];
+    const currentPart = inventory.get(current.variantId)!;
+    const gpu = inventory.get(items.find(item => item.componentType === "gpu")?.variantId ?? 0);
+    const cpu = inventory.get(items.find(item => item.componentType === "cpu")?.variantId ?? 0);
+    const currentLayout = readRamLayout(currentPart);
+    const board = inventory.get(items.find(item => item.componentType === "mainboard")?.variantId ?? 0);
+    const ramSlots = Number.parseInt(board?.specs.ram_slots || "", 10);
+    const nvme = (part: CatalogPart) => /\bnvme\b/i.test(part.specs.storage_type || part.name) || /\bNVMe\b/i.test(part.name);
+    const extraM2 = items.filter(item => item.componentType === "storage_2" && /\bm\.2\b|\bnvme\b/i.test(inventory.get(item.variantId)?.name || "")).length;
+    const boardBios = cpu ? cpuBiosCheck(cpu.name, currentPart.specs) : undefined;
+    const psuRating = (part: CatalogPart) => (part.name + " " + (part.specs.efficiency_rating || ""))
+      .match(/\b80\s*(?:plus|\+)\s*(?:white|bronze|silver|gold|platinum|titanium)?/i)?.[0].trim();
+    const total = items.reduce((sum, item) => sum + inventory.get(item.variantId)!.price * item.quantity, 0);
+    const bySku = new Map<number, any[]>();
+    for (const row of rows) {
+      if (!bySku.has(row.skuId)) bySku.set(row.skuId, []);
+      bySku.get(row.skuId)!.push(row);
+    }
+    const report = (selection: typeof items) => this.evaluateCompatibility(selection,
+      selection.flatMap(item => bySku.get(item.variantId) || []), rules);
+    const previousIssues = new Set(report(items).checks.filter(check => !check.ok && check.applicable !== false).map(check => check.key));
+    const candidates = [...inventory.values()].filter(part => part.categoryName === currentPart.categoryName &&
+      part.productId !== currentPart.productId && part.price > 0 && part.stock > 0).flatMap(part => {
+      const layout = readRamLayout(part);
+      const quantity = componentType === "ram" && layout.sticks > 0 ? Math.ceil(currentLayout.sticks * current.quantity / layout.sticks) : current.quantity;
+      if (part.stock < quantity) return [];
+      if (componentType === "ram" && (!currentLayout.capacity || !layout.capacity || ramGeneration(part) !== ramGeneration(currentPart) ||
+        layout.capacity * quantity !== currentLayout.capacity * current.quantity || !(layout.sticks * quantity <= ramSlots) ||
+        part.price * quantity >= currentPart.price * current.quantity || /so[ -]?dimm|\brdimm\b|\becc\b/i.test(part.name))) return [];
+      if (componentType === "case" && (!favorsAirflow(useCase, gpu) || (includedCaseFans(part) ?? 0) < 3 ||
+        (includedCaseFans(part) ?? 0) <= (includedCaseFans(currentPart) ?? 0) ||
+        !(Number.parseFloat(part.specs.case_gpu_clearance) >= Number.parseFloat(gpu!.specs.gpu_length)))) return [];
+      let comparison = "";
+      let condition = "";
+      if (componentType === "mainboard") {
+        if (!cpu || boardBios?.status === "pass" || this.getMainboardSocket(part) !== this.getCpuSocket(cpu) ||
+          this.getMainboardRamType(part) !== this.getMainboardRamType(currentPart)) return [];
+        const bios = cpuBiosCheck(cpu.name, part.specs);
+        if (bios.status === "fail" || (bios.status === "unknown" && (!bios.minimum || boardBios?.minimum))) return [];
+        comparison = bios.status === "pass" ? bios.detail : `Có mức BIOS tối thiểu ${bios.minimum} theo bảng hãng.`;
+        if (bios.status !== "pass") condition = "Kho cần xác nhận phiên bản BIOS trên bo trước khi lắp.";
+      }
+      if (componentType === "storage") {
+        const size = part.name.match(/\b(2230|2242|2260|2280|22110)\b/)?.[1];
+        if (nvme(currentPart) || !nvme(part) || !size || !board?.specs.nvme_m2_sizes?.split(/\D+/).includes(size) ||
+          !(Number(board.specs.nvme_m2_slots) > extraM2) || storageGb(part) < storageGb(currentPart) || !storageGb(currentPart)) return [];
+        comparison = `SSD NVMe M.2 ${size}, dung lượng ${storageGb(part)} GB thay cho ${storageGb(currentPart)} GB.`;
+      }
+      if (componentType === "psu") {
+        const rating = psuRating(part);
+        const wattage = Number.parseFloat(part.specs.psu_wattage || "");
+        const currentWattage = this.getPsuWattage(currentPart);
+        if (!rating || !part.specs.spec_source || !(wattage >= currentWattage) || (psuRating(currentPart) && wattage === currentWattage) ||
+          (gpu && gpuPowerConnection(gpu.specs, part.specs).status !== "pass")) return [];
+        comparison = `${wattage} W thay cho ${currentWattage} W. Danh mục ghi mức hiệu suất ${rating}.`;
+      }
+      if (componentType === "ram") comparison = `${layout.sticks * quantity} thanh, tổng ${layout.capacity * quantity} GB.`;
+      if (componentType === "case") comparison = `${includedCaseFans(part)} quạt đi kèm. Khoảng trống lắp GPU ${part.specs.case_gpu_clearance}.`;
+      const replacementPrice = part.price * quantity;
+      const priceDifference = replacementPrice - currentPart.price * current.quantity;
+      const newTotal = total + priceDifference;
+      return [{ ...part, quantity, replacementPrice, priceDifference, newTotal, comparison, condition,
+        overBudget: budget > 0 ? Math.max(0, newTotal - budget) : 0 }];
+    }).sort((a, b) => a.overBudget - b.overBudget || a.newTotal - b.newTotal);
+
+    const verified: typeof candidates = [];
+    const seen = new Set<string>();
+    for (const part of candidates) {
+      const key = fold(part.name).replace(/\s+/g, " ").trim();
+      if (seen.has(key)) continue;
+      const replacement = items.map(item => item === current ? { ...item, variantId: part.skuId, quantity: part.quantity } : item);
+      const alternative = report(replacement);
+      if (!alternative.compatible) continue;
+      const checks = alternative.checks;
+      if (checks.some(check => !check.ok && check.applicable !== false &&
+        !(part.condition && check.key === "cpu_bios") &&
+        (!previousIssues.has(check.key) || (componentType === "ram" && ["ram", "ram_slots"].includes(check.key)) ||
+          (componentType === "case" && ["gpu_clearance", "case_form_factor", "cooler_height"].includes(check.key))))) continue;
+      seen.add(key);
+      verified.push(part);
+      if (verified.length === 3) break;
+    }
+    return verified;
+  }
+
+  /**
+   * Đánh giá chi tiết cấu hình hiện tại của người dùng bằng AI.
    */
   async streamAiAuditBuild(
     payload: any = {},
@@ -3029,146 +3126,105 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       return;
     }
 
-    const totalBuildPrice = activeItems.reduce((acc, i) => acc + Number(i.price || 0), 0);
-    const itemsDescription = activeItems.map(item => {
-      const type = (item.componentType || item.type || "Linh kiện").toUpperCase();
-      const name = item.productName || item.name || "Chưa rõ tên";
-      const price = Number(item.price || 0).toLocaleString("vi-VN") + "đ";
-      const specsStr = Object.entries(item.specs || {})
-        .map(([k, v]) => `${k}: ${v}`)
-        .slice(0, 4)
-        .join(", ");
-      return `- [${type}] ${name} | Giá: ${price} ${specsStr ? `(${specsStr})` : ""}`;
-    }).join("\n");
-
-    const systemInstruction = `Bạn là Chuyên gia Tư vấn & Tối ưu Cấu hình Máy tính tận tâm tại PC Mall.
-Đối tượng đọc: KHÁCH HÀNG PHỔ THÔNG (NON-TECH), KHÔNG CÓ NHIỀU KIẾN THỨC VỀ PHẦN CỨNG.
-Nhiệm vụ của bạn: Kiểm tra, thẩm định cấu hình do khách hàng lựa chọn và tư vấn một cách THÂN THIỆN, DỄ HIỂU, KHÍCH LỆ.
-QUY TẮC BẮT BUỘC VỀ NGÔN TỪ:
-- TUYỆT ĐỐI KHÔNG dùng từ ngữ dọa nạt, tiêu cực như "nguy hiểm", "nghẽn cổ chai nặng nề", "cháy nổ", "bóp nghẹt".
-- CẤM dùng các thuật ngữ khó hiểu như VRM, Phase nguồn, TDP, 12VHPWR.
-- Hãy đánh giá 5 trải nghiệm thực tế:
-  1. Độ cân đối giữa CPU và Card đồ họa (Có phối hợp nhịp nhàng, tối đa hóa FPS trong game không).
-  2. Nguồn điện có đủ êm ái, an toàn và dư tải để bền bỉ dài lâu không.
-  3. Tản nhiệt và vỏ case có thông thoáng, mát mẻ khi sử dụng liên tục không.
-  4. Bộ nhớ RAM: Khuyên dùng 2 thanh (Dual Channel) để tăng thêm 15-20% độ mượt mà khi chơi game và mở nhiều ứng dụng.
-  5. Khả năng mở rộng, nâng cấp trong tương lai nếu khách cần.
-- Nếu cần đổi linh kiện, hãy đưa ra lời khuyên ân cần, giải thích lý do vì sao đổi sẽ giúp máy chạy êm hơn, mượt hơn.`;
-
-    const promptText = `HỒ SƠ CẤU HÌNH CẦN THẨM ĐỊNH:
-- Số lượng linh kiện đã chọn: ${activeItems.length} / 8 linh kiện
-- Tổng chi phí hiện tại: ${totalBuildPrice.toLocaleString("vi-VN")} VNĐ
-${targetBudget > 0 ? `- Ngân sách dự kiến: ${targetBudget.toLocaleString("vi-VN")} VNĐ` : ""}
-- Mục đích sử dụng: ${useCase.toUpperCase()}
-- Độ phân giải màn hình: ${resolution.toUpperCase()}
-
-DANH SÁCH LINH KIỆN HIỆN TẠI TRONG KHÔNG GIAN LẮP RÁP:
-${itemsDescription}
-
-YÊU CẦU GIÁM ĐỊNH:
-1. Hãy phân tích chi tiết từng điểm mạnh, điểm yếu và các nguy cơ kỹ thuật (nếu có) bằng Markdown tiếng Việt chuyên nghiệp, sắc sảo.
-2. NẾU CÓ LINH KIỆN XẤU / NGHẼN / KHÔNG TỐI ƯU, bạn BẮT BUỘC phải chỉ rõ lý do và xuất tiêu chí thay thế để hệ thống lọc hàng trong kho.
-3. BẮT BUỘC Ở CUỐI PHẢN HỒI, xuất một khối JSON có cấu trúc sau:
-\`\`\`json
-{
-  "auditScore": <Điểm số từ 0 đến 100>,
-  "status": "<EXCELLENT | GOOD | NEEDS_OPTIMIZATION | CRITICAL_ISSUE>",
-  "summary": "<Tóm tắt nhận định trong 1-2 câu>",
-  "bottleneckPercent": <Tỷ lệ nghẽn cổ chai ước tính>,
-  "issues": [
-    {
-      "componentType": "<cpu | gpu | mainboard | ram | storage | psu | case | cooling>",
-      "severity": "<high | medium | low>",
-      "currentName": "<Tên linh kiện hiện tại bị đánh giá>",
-      "problem": "<Mô tả chi tiết lỗi, nghẽn hoặc nguy cơ>",
-      "targetCriteria": {
-        "category": "<cpu | gpu | mainboard | ram | storage | psu | case | cooling>",
-        "socket": "<LGA1700 | AM4 | AM5 nếu liên quan>",
-        "minCores": <số nhân tối thiểu nếu là CPU>,
-        "minThreads": <số luồng tối thiểu nếu là CPU>,
-        "minWattage": <công suất tối thiểu nếu là PSU>,
-        "priceMin": <giá tối thiểu VNĐ>,
-        "priceMax": <giá tối đa VNĐ>,
-        "keywords": ["từ khóa 1", "từ khóa 2"],
-        "advice": "<Lời khuyên cụ thể nên đổi sang linh kiện nào>"
-      }
-    }
-  ]
-}
-\`\`\`
-Nếu cấu hình hoàn hảo không có lỗi gì cần thay, "issues" có thể là mảng rỗng [].
-Bắt đầu bài thẩm định kỹ thuật:`;
-
-    let accumulatedReport = "";
-    try {
-      const { unifiedLlmService } = require("../ai/unified-llm.service");
-      const llmResult = await unifiedLlmService.generateStreamText({
-        prompt: promptText,
-        systemInstruction,
-        temperature: 0.6,
-        maxTokens: 2500,
-        skipGuardrail: true
-      }, (chunk: string) => {
-        accumulatedReport += chunk;
-        onChunk(chunk);
-      });
-
-      if (llmResult.isOfflineFallback || (!accumulatedReport.trim() && !llmResult.text?.trim())) {
-        sendEvent({ type: "error", error: "Mô hình đánh giá đang không phản hồi. Vui lòng thử lại." });
-        return;
-      }
-
-      if (!accumulatedReport && llmResult.text) {
-        accumulatedReport = llmResult.text;
-        onChunk(accumulatedReport);
-      }
-    } catch {
-      sendEvent({ type: "error", error: "Mô hình đánh giá đang không phản hồi. Vui lòng thử lại." });
-      return;
-    }
-
-    let auditScore: number | null = null;
-    let status = "GOOD";
-    let summary = "Cấu hình tương thích cơ bản và sẵn sàng hoạt động.";
-    let bottleneckPercent: number | null = null;
-    let issues: any[] = [];
-
-    try {
-      const jsonMatch = accumulatedReport.match(/```json\s*([\s\S]*?)\s*```/);
-      if (jsonMatch && jsonMatch[1]) {
-        const parsed = JSON.parse(jsonMatch[1]);
-        if (typeof parsed.auditScore === "number" && parsed.auditScore >= 0 && parsed.auditScore <= 100) auditScore = parsed.auditScore;
-        if (parsed.status) status = String(parsed.status);
-        if (parsed.summary) summary = String(parsed.summary);
-        if (parsed.bottleneckPercent !== undefined) bottleneckPercent = Number(parsed.bottleneckPercent);
-        if (Array.isArray(parsed.issues)) issues = parsed.issues;
-      }
-    } catch (_parseErr) {
-      console.warn("Không parse được JSON audit issues:", _parseErr);
-    }
-
-    // Với mỗi issue được AI phát hiện, truy vấn kho hàng thật để tìm sản phẩm thay thế
-    for (const issue of issues) {
-      if (issue.targetCriteria) {
-        try {
-          const suggestedProducts = await this.findReplacementProducts(issue.targetCriteria, activeItems);
-          issue.suggestedProducts = suggestedProducts;
-        } catch (_prodErr) {
-          issue.suggestedProducts = [];
-        }
-      }
-    }
-
-    sendEvent({
-      type: "done",
-      source: "llm",
-      report: accumulatedReport,
-      auditScore,
-      status,
-      summary,
-      bottleneckPercent,
-      issues
+    const selection = activeItems.map(item => ({
+      componentType: String(item.componentType || item.type || "").toLowerCase(),
+      variantId: Number(item.variantId || item.skuId || 0),
+      quantity: Math.max(1, Number(item.quantity) || 1)
+    }));
+    const hasSkus = selection.every(item => item.variantId > 0);
+    const [rows, rules] = hasSkus ? await Promise.all([
+      this.fetchCompatibilityRows(), this.fetchCompatibilityRules()
+    ]) : [[], []];
+    const inventory = this.buildCatalogParts(rows);
+    const descriptions = activeItems.map((item, index) => {
+      const selected = selection[index];
+      const stored = inventory.get(selected.variantId);
+      const name = stored?.name || item.productName || item.name || "Chưa rõ tên";
+      const quantity = selected.quantity;
+      const unitPrice = stored?.price ?? Number(item.unitPrice ?? Number(item.price || 0) / quantity);
+      const layout = selected.componentType === "ram" ? readRamLayout({ name, price: unitPrice, stock: quantity, specs: stored?.specs || item.specs }) : null;
+      return { componentType: selected.componentType, name, quantity, unitPrice, totalPrice: unitPrice * quantity,
+        ram: layout?.capacity ? { sticks: layout.sticks * quantity, capacityGb: layout.capacity * quantity } : undefined,
+        includedFans: stored && selected.componentType === "case" ? includedCaseFans(stored) : undefined,
+        specs: stored ? Object.fromEntries(Object.entries(stored.specs).filter(([key]) => !key.startsWith("spec_status"))) : item.specs };
     });
+    const alternatives = new Map<string, ReturnType<PcBuilderService["verifiedAuditAlternatives"]>>();
+    for (const type of ["ram", "case", "mainboard", "storage", "psu"]) {
+      const verified = this.verifiedAuditAlternatives(type, selection, inventory, rows, rules, targetBudget, useCase);
+      if (verified.length) alternatives.set(type, verified);
+    }
+    const auditSchema = z.object({
+      auditScore: z.number().min(0).max(100),
+      status: z.enum(["EXCELLENT", "GOOD", "NEEDS_OPTIMIZATION", "CRITICAL_ISSUE"]),
+      report: z.string().trim().min(20),
+      summary: z.string().trim().min(12),
+      bottleneckPercent: z.number().min(0).max(100).nullish(),
+      issues: z.array(z.object({
+        componentType: z.enum(["cpu", "gpu", "mainboard", "ram", "storage", "psu", "case", "cooling"]),
+        severity: z.enum(["high", "medium", "low"]),
+        problem: z.string().trim().min(5),
+        advice: z.string().trim().min(5)
+      })).max(8)
+    });
+    const systemInstruction = [
+      "Đánh giá cấu hình máy tính bằng tiếng Việt có dấu, cho người mua phổ thông. Chỉ dùng dữ liệu cung cấp.",
+      "Trả một đối tượng JSON gồm auditScore (0–100), status (EXCELLENT, GOOD, NEEDS_OPTIMIZATION hoặc CRITICAL_ISSUE),",
+      "report (Markdown, tối đa 140 từ về điểm mạnh và điểm cần lưu ý), summary (kết luận 1–2 câu), bottleneckPercent (null nếu chưa có phép đo),",
+      "và issues (tối đa 3 mục, mỗi mục có componentType, severity high/medium/low, problem và advice).",
+      "Dùng số thanh và tổng dung lượng ram đã tính, kể cả hai SKU cùng loại. Dùng tổng giá và giá từng SKU có trong dữ liệu.",
+      "Chỉ đề nghị đổi sang một linh kiện cụ thể nếu có phương án cùng loại trong goiYDaKiemTra. Không suy ra độ bền từ nhãn hiệu suất nguồn. Không lấy giá thị trường ước tính, cam kết nhiệt độ, FPS hoặc phần trăm tăng hiệu năng.",
+      "Khi thiếu thông số, diễn đạt là cần kiểm tra. Hạn chế lặp lại nhận xét trong kết luận. Không viết tiêu đề phần tổng kết trong report."
+    ].join(" ");
+    const prompt = JSON.stringify({
+      nhuCau: useCase, doPhanGiai: resolution, nganSach: targetBudget,
+      tongTien: descriptions.reduce((sum, item) => sum + item.totalPrice, 0), linhKien: descriptions,
+      goiYDaKiemTra: [...alternatives.entries()].map(([loai, options]) => ({ loai, options: options.map(part => ({
+        name: part.name, quantity: part.quantity, price: part.price, newTotal: part.newTotal,
+        comparison: part.comparison, condition: part.condition
+      })) }))
+    });
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const result = await unifiedLlmService.generateText({
+          prompt, systemInstruction, temperature: 0.2, maxTokens: 1600, jsonMode: true, skipGuardrail: true,
+          signal: AbortSignal.timeout(24000)
+        });
+        if (result.provider === "offline") break;
+        if (!result.text || /fallback|offline|guardrail/.test(result.provider)) continue;
+        const parsed = auditSchema.safeParse(JSON.parse(result.text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")));
+        if (!parsed.success) continue;
+        const audit = parsed.data;
+        const auditedIssues = [...audit.issues];
+        const reasons = {
+          mainboard: "Có bo mạch khác với dữ liệu hỗ trợ CPU đã đối chiếu với hãng.",
+          storage: "Bo mạch có khe NVMe phù hợp với các phương án thay thế bên dưới.",
+          psu: "Có nguồn thay thế với thông số công suất và hiệu suất đã ghi nhận."
+        } as const;
+        for (const componentType of ["mainboard", "storage", "psu"] as const) {
+          if (alternatives.has(componentType) && !auditedIssues.some(issue => issue.componentType === componentType)) {
+            auditedIssues.push({ componentType, severity: "low", problem: reasons[componentType],
+              advice: "So sánh thông số và tổng giá trước khi áp dụng." });
+          }
+        }
+        const issues = auditedIssues.flatMap(issue => {
+          const current = descriptions.find(item => item.componentType === issue.componentType);
+          if (!current || (["ram", "case"].includes(issue.componentType) && !alternatives.has(issue.componentType))) return [];
+          const problem = issue.componentType === "ram" && current.ram
+            ? `Bộ RAM đang dùng gồm ${current.ram.sticks} thanh, tổng ${current.ram.capacityGb} GB. Có phương án cùng dung lượng với giá thấp hơn.`
+            : issue.problem;
+          return [{ ...issue, problem, currentName: current.name, targetCriteria: { advice: issue.advice },
+            suggestedProducts: (alternatives.get(issue.componentType) || []).map(part => ({ ...part, auditVerified: true })) }];
+        });
+        onChunk(audit.report);
+        sendEvent({ ...audit, type: "done", source: "llm", issues });
+        return;
+      } catch {
+        // Retry the complete structured report once after a transient provider or formatting error.
+      }
+    }
+    sendEvent({ type: "error", error: "Mô hình chưa hoàn tất báo cáo đánh giá. Vui lòng thẩm định lại." });
+
   }
 
   /**

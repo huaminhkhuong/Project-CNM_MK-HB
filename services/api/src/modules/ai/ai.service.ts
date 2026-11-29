@@ -1,3 +1,9 @@
+import type { CatalogPart } from "../pc-builder/catalog-proposal";
+
+type AdvisorInput = {
+  message?: string; question?: string; userId?: number | string; context?: string;
+};
+
 const { query } = require("../../config/database");
 const { prisma: aiPrisma } = require("../../config/prisma");
 const { AiContextService } = require("./ai-context.service");
@@ -362,7 +368,7 @@ async function getBuildSnapshot(userId, buildId) {
 }
 
 function formatAttributesForPrompt(attributes) {
-  const entries = Object.values(attributes || {});
+  const entries = Object.values<{ key: string; value: string }>(attributes || {});
 
   if (entries.length === 0) {
     return "khong co du lieu specs";
@@ -373,7 +379,7 @@ function formatAttributesForPrompt(attributes) {
     .join(", ");
 }
 
-function buildAdviceInput(buildSnapshot, payload = {}) {
+function buildAdviceInput(buildSnapshot, payload: AdvisorInput = {}) {
   const customMessage = String(payload.message || "").trim();
   const normalizedContext = normalizeContext(payload.context);
   const itemLines = buildSnapshot.items.length === 0
@@ -414,7 +420,7 @@ function buildAdviceInput(buildSnapshot, payload = {}) {
   return inputParts.join("\n\n");
 }
 
-async function createResponsesRequest(instructions, userInput, options = {}) {
+async function createResponsesRequest(instructions, userInput, options: { temperature?: number; maxTokens?: number } = {}) {
   const { unifiedLlmService } = require("./unified-llm.service");
   const res = await unifiedLlmService.generateText({
     prompt: userInput,
@@ -476,7 +482,7 @@ function normalizeAdvicePayload(payload) {
   };
 }
 
-async function askTechnicalAdvisor(payload = {}) {
+async function askTechnicalAdvisor(payload: AdvisorInput = {}) {
   const message = String(payload.message || "").trim();
 
   if (!message) {
@@ -495,7 +501,7 @@ async function askTechnicalAdvisor(payload = {}) {
         reply: data.output_text || "",
         usage: data.usage || null
       };
-    } catch (apiError) {
+    } catch (apiError: any) {
       // Fall through to mock if quota exceeded or any API issue
       console.warn("[AI] OpenAI API error, falling back to mock:", apiError.message || apiError);
     }
@@ -580,13 +586,13 @@ async function askTechnicalAdvisor(payload = {}) {
   };
 }
 
-function generateLocalBuildAdvice(buildSnapshot, payload = {}) {
+function generateLocalBuildAdvice(buildSnapshot, payload: AdvisorInput = {}) {
   const items = buildSnapshot.items || [];
   const missing = buildSnapshot.missingComponents || [];
   const issues = [];
   const suggestions = [];
 
-  const byType = {};
+  const byType: Record<string, (typeof buildSnapshot.items)[number]> = {};
   items.forEach((it) => {
     byType[it.componentType] = it;
   });
@@ -639,7 +645,7 @@ function generateLocalBuildAdvice(buildSnapshot, payload = {}) {
   };
 }
 
-async function askBuildAdvisor(userId, buildId, payload = {}) {
+async function askBuildAdvisorLegacy(userId, buildId, payload: AdvisorInput = {}) {
   const buildSnapshot = await getBuildSnapshot(userId, buildId);
   let parsedAdvice;
   let model = env.llmModel || "pc-mall-expert-advisor";
@@ -668,7 +674,7 @@ async function askBuildAdvisor(userId, buildId, payload = {}) {
         quantity: item.quantity,
         product: item.product,
         variant: item.variant,
-        attributes: Object.values(item.attributes || {}).map((attribute) => ({
+        attributes: Object.values<{ key: string; value: string }>(item.attributes || {}).map((attribute) => ({
           key: attribute.key,
           value: attribute.value
         }))
@@ -895,7 +901,7 @@ const AI_CHAT_SYSTEM_PROMPT_CLEAN = [
   "Format dễ đọc: đoạn ngắn, bullet points, markdown đậm cho ý chính. Kết thúc bằng một câu hỏi mở để tiếp tục cuộc trò chuyện."
 ].join(" ");
 
-async function askTechnicalAdvisorNatural(payload = {}) {
+async function askTechnicalAdvisorNatural(payload: AdvisorInput = {}) {
   const message = String(payload.message || "").trim();
 
   if (!message) {
@@ -917,7 +923,7 @@ async function askTechnicalAdvisorNatural(payload = {}) {
         provider: data.provider || null
       };
     }
-  } catch (apiError) {
+  } catch (apiError: any) {
     console.warn("[AI] External AI unavailable, using local advisor:", apiError.message || apiError);
   }
 
@@ -928,13 +934,6 @@ async function askTechnicalAdvisorNatural(payload = {}) {
     isMock: true
   };
 }
-
-module.exports = {
-  AI_SYSTEM_PROMPT,
-  AI_BUILD_ADVICE_SYSTEM_PROMPT,
-  askTechnicalAdvisor: askTechnicalAdvisorNatural,
-  askBuildAdvisor
-};
 
 const PC_MALL_SALES_SYSTEM_PROMPT = [
   "Bạn là AI tư vấn bán hàng của PC Mall, chuyên linh kiện PC, laptop và build cấu hình.",
@@ -1605,7 +1604,7 @@ function getSynthesizedBuildByBudget(_budget = 15000000, _useCase = "gaming") {
   return [];
 }
 
-async function askDatabaseGroundedAdvisor(payload = {}) {
+async function askDatabaseGroundedAdvisor(payload: AdvisorInput = {}) {
   const message = String(payload.message || "").trim();
   if (!message) throw createError("message is required", 400);
 
@@ -1772,7 +1771,7 @@ async function askDatabaseGroundedAdvisor(payload = {}) {
       laptopOnly: intent === "laptop_advice",
       categoryKey: requested.categoryKey
     });
-  } catch (err) {
+  } catch (err: any) {
     console.warn("[AI Service] Catalog fetch notice:", err.message);
   }
 
@@ -1827,7 +1826,7 @@ Yêu cầu trả lời:
       if (llmRes && llmRes.output_text) {
         llmReply = llmRes.output_text;
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn("[AI Service] LLM generation error in tech_recommendation:", err.message);
     }
 
@@ -1903,7 +1902,7 @@ Yêu cầu trả lời:
         response.products = buildProductCardPayload(topMatched.slice(0, 2));
         return response;
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn("[AI Service] LLM general_knowledge error, fallback to local:", err.message);
     }
 
@@ -1941,7 +1940,7 @@ Yêu cầu trả lời:
           candidateBuild = suggestRes.candidates.bestValue;
         }
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn("[AI Service] pcBuilderService.suggestBuild error, fallback to legacy picker:", err.message);
     }
 
@@ -1951,7 +1950,7 @@ Yêu cầu trả lời:
     let score = 100;
 
     if (candidateBuild && candidateBuild.components && Object.keys(candidateBuild.components).length >= 5) {
-      components = Object.entries(candidateBuild.components).map(([type, item]) => ({
+      components = Object.entries<Partial<CatalogPart> & { slug?: string; explanation?: string }>(candidateBuild.components).map(([type, item]) => ({
         id: item.productId || item.variantId,
         productId: item.productId || item.variantId,
         variantId: item.variantId,
@@ -2012,7 +2011,7 @@ Không cần in lại danh sách gạch đầu dòng tất cả linh kiện vì 
       if (llmRes && llmRes.output_text) {
         buildIntro = llmRes.output_text;
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn("[AI Service] LLM build intro error:", err.message);
     }
 
@@ -2056,7 +2055,7 @@ Yêu cầu trả lời:
       if (llmRes && llmRes.output_text) {
         llmReply = llmRes.output_text;
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn("[AI Service] LLM laptop_advice error:", err.message);
     }
 
@@ -2165,7 +2164,7 @@ Yêu cầu trả lời:
       if (llmRes && llmRes.output_text) {
         llmReply = llmRes.output_text;
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn("[AI Service] LLM comparison error:", err.message);
     }
 
@@ -2223,7 +2222,7 @@ Yêu cầu trả lời:
       if (llmRes && llmRes.output_text) {
         llmReply = llmRes.output_text;
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn("[AI Service] LLM product_advice error:", err.message);
     }
 
@@ -2251,7 +2250,7 @@ Hãy trả lời một cách chuyên nghiệp, chính xác và nhiệt tình b�
       response.reply = llmRes.output_text;
       return response;
     }
-  } catch (err) {
+  } catch (err: any) {
     console.warn("[AI Service] Fallback LLM error:", err.message);
   }
 
@@ -2305,7 +2304,7 @@ async function saveUserAiChat(userId, userMessage, assistantResponse) {
         message: assistantPayload
       }
     });
-  } catch (dbErr) {
+  } catch (dbErr: any) {
     console.warn("[AI] Failed to save chat to DB:", dbErr.message || dbErr);
   }
 }
@@ -2342,7 +2341,7 @@ async function getUserAiChatHistory(userId) {
         createdAt: msg.created_at
       };
     });
-  } catch (err) {
+  } catch (err: any) {
     console.warn("[AI] Failed to fetch chat history:", err.message || err);
     return [];
   }
@@ -2362,13 +2361,13 @@ async function clearUserAiChatHistory(userId) {
       await aiPrisma.aiChat.deleteMany({ where: { id: { in: chatIds } } });
     }
     return true;
-  } catch (err) {
+  } catch (err: any) {
     console.warn("[AI] Failed to clear chat history:", err.message || err);
     return false;
   }
 }
 
-async function askBuildAdvisor(userId, buildId, payload = {}) {
+async function askBuildAdvisor(userId, buildId, payload: AdvisorInput = {}) {
   const { pcBuilderService } = require("../pc-builder/pc-builder.service");
   const { aiOrchestratorService } = require("./ai-orchestrator.service");
 
@@ -2395,9 +2394,9 @@ async function askBuildAdvisor(userId, buildId, payload = {}) {
   };
 }
 
-module.exports = {
+export {
   PC_MALL_SALES_SYSTEM_PROMPT,
-  askTechnicalAdvisor: askDatabaseGroundedAdvisor,
+  askDatabaseGroundedAdvisor as askTechnicalAdvisor,
   askBuildAdvisor,
   saveUserAiChat,
   getUserAiChatHistory,

@@ -3,10 +3,82 @@ import { test } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app";
 import { ragClientService } from "../src/modules/ai/rag-client.service";
-import { unifiedLlmService } from "../src/modules/ai/unified-llm.service";
+import { UnifiedLlmService, unifiedLlmService } from "../src/modules/ai/unified-llm.service";
 import { pcBuilderService } from "../src/modules/pc-builder/pc-builder.service";
 
 const app = createApp();
+
+test("audit offers an in-stock compatible upgrade with its price difference and new build total", async t => {
+  const products = [
+    { skuId: 1, productName: "CPU AMD Ryzen 7 5700G", categoryName: "CPU", price: 3_000_000, stock: 5, specs: {} },
+    { skuId: 2, productName: "Mainboard Gigabyte A520M-K V2", categoryName: "MAINBOARD", price: 1_400_000, stock: 5,
+      specs: { nvme_m2_sizes: "2280", nvme_m2_slots: "1" } },
+    { skuId: 3, productName: "SSD SATA 512GB", categoryName: "SSD", price: 1_990_000, stock: 5, specs: {} },
+    { skuId: 4, productName: "SSD NVMe M.2 2280 1TB", categoryName: "SSD", price: 2_300_000, stock: 5, specs: {} },
+    { skuId: 5, productName: "SSD NVMe M.2 2230 512GB", categoryName: "SSD", price: 1_200_000, stock: 5, specs: {} }
+  ];
+  const service = pcBuilderService as unknown as {
+    fetchCompatibilityRows: () => Promise<unknown[]>;
+    fetchCompatibilityRules: () => Promise<unknown[]>;
+    evaluateCompatibility: () => { checks: unknown[]; compatible: boolean };
+  };
+  t.mock.method(service, "fetchCompatibilityRows", async () => products.flatMap(({ specs, ...product }) => {
+    const row = { ...product, productId: product.skuId };
+    const values = Object.entries(specs);
+    return values.length ? values.map(([attributeName, attributeValue]) => ({ ...row, attributeName, attributeValue })) : [row];
+  }));
+  t.mock.method(service, "fetchCompatibilityRules", async () => []);
+  t.mock.method(service, "evaluateCompatibility", () => ({ checks: [], compatible: true }));
+  t.mock.method(unifiedLlmService, "generateText", async () => ({
+    provider: "qa-model",
+    text: JSON.stringify({
+      auditScore: 80, status: "GOOD", report: "Cấu hình phù hợp công việc văn phòng.", summary: "Có thể nâng cấp dung lượng ổ lưu trữ.", issues: []
+    })
+  }));
+  const events: any[] = [];
+  await pcBuilderService.streamAiAuditBuild({
+    targetBudget: 6_600_000,
+    buildItems: [{ componentType: "cpu", variantId: 1 }, { componentType: "mainboard", variantId: 2 },
+      { componentType: "storage", variantId: 3 }]
+  }, () => {}, event => events.push(event));
+  const offers = events[0].issues.find(issue => issue.componentType === "storage").suggestedProducts;
+  assert.deepEqual(offers.map(offer => [offer.variantId, offer.replacementPrice, offer.priceDifference, offer.newTotal, offer.overBudget]),
+    [[4, 2_300_000, 310_000, 6_700_000, 100_000]]);
+});
+
+test("audit retries incomplete JSON and includes the conclusion and actual RAM quantity", async t => {
+  const result = {
+    auditScore: 85, status: "GOOD", report: "Bộ nhớ đáp ứng công việc dựng video.",
+    summary: "Cấu hình có 32 GB RAM từ hai thanh 16 GB.", issues: []
+  };
+  let attempts = 0;
+  const writer = t.mock.method(unifiedLlmService, "generateText", async () => ({
+    provider: "qa-model", text: ++attempts === 1 ? '{"report":"Bị cắt' : JSON.stringify(result)
+  }));
+  const events: Array<{ type: string; summary?: string }> = [];
+  const chunks: string[] = [];
+  await pcBuilderService.streamAiAuditBuild({
+    buildItems: [{ componentType: "ram", productName: "RAM DDR4 (1x16GB)", price: 5_416_000, quantity: 2 }]
+  }, chunk => chunks.push(chunk), event => events.push(event));
+  assert.equal(writer.mock.callCount(), 2);
+  const item = JSON.parse(writer.mock.calls[0].arguments[0].prompt).linhKien[0];
+  assert.deepEqual(item.ram, { sticks: 2, capacityGb: 32 });
+  assert.equal(item.unitPrice, 2_708_000);
+  assert.deepEqual(chunks, [result.report]);
+  assert.equal(events[0].type, "done");
+  assert.equal(events[0].summary, result.summary);
+});
+
+test("Gemini uses the configured proposal model and requests structured JSON", () => {
+  const llm = new UnifiedLlmService({ provider: "gemini", model: "gemini-3.5-flash-lite" });
+  assert.equal(llm.getGeminiCandidateModels()[0], "gemini-3.5-flash-lite");
+  assert.ok(!llm.getGeminiCandidateModels().includes("gemini-2.0-flash"));
+  const body = JSON.parse(llm.buildGeminiRequestBody({
+    prompt: "Mô tả nhu cầu", systemInstruction: "Trả JSON", temp: 0, maxTokens: 2400,
+    model: "gemini-3.5-flash-lite", jsonMode: true
+  }));
+  assert.equal(body.generationConfig.responseMimeType, "application/json");
+});
 
 for (const method of ["get", "post"] as const) {
   test(`guest cannot start the AI survey via ${method.toUpperCase()}`, async t => {

@@ -6,7 +6,7 @@ function addWarrantyPeriod(date = new Date(), months = 12) {
   return expiresAt;
 }
 
-function generateWarrantyCode(orderItemId, serialNumber) {
+function generateWarrantyCode(orderItemId: number, serialNumber?: string) {
   if (serialNumber) {
     return `BH-${serialNumber}`;
   }

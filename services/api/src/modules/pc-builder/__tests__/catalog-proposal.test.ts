@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readBuildRequirements } from "../build-requirements";
-import { gpuPowerConnection, modelSheet } from "../hardware-evidence";
+import { cpuBiosCheck, gpuPowerConnection, modelSheet } from "../hardware-evidence";
 import { CatalogPart, gpuMemoryGb, hasIntegratedGraphics, partCost, ramGeneration, requirementIssues, searchCatalog } from "../catalog-proposal";
 
 function part(id: number, categoryName: string, name: string, price: number, specs = {}): CatalogPart {
@@ -11,6 +11,18 @@ function part(id: number, categoryName: string, name: string, price: number, spe
 const editingPlan = { workload: "editing", resolution: "4k", graphics: "discrete", minRam: 32, minVram: 0,
   minStorage: 1000, preferredRam: 32, preferredStorage: 1000, ramType: "DDR5", keepRamSlot: true,
   priority: "balanced", reason: "Ưu tiên RAM cho tác vụ dựng phim." };
+
+test("separates the vendor BIOS minimum from the version recorded for inventory", () => {
+  const board = modelSheet("Mainboard ASROCK B550M PRO4")!.fields;
+  const cpu = "CPU AMD Ryzen 7 5700G";
+  const unrecorded = cpuBiosCheck(cpu, board);
+  assert.equal(unrecorded.status, "unknown");
+  assert.equal(unrecorded.minimum, "P1.80");
+  assert.equal(cpuBiosCheck(cpu, { ...board, bios_version: "P1.70" }).status, "fail");
+  assert.equal(cpuBiosCheck(cpu, { ...board, bios_version: "P1.80" }).status, "pass");
+  assert.equal(cpuBiosCheck("CPU AMD Ryzen 5 4600G", board).status, "pass");
+  assert.equal(cpuBiosCheck("CPU AMD Ryzen 7 5700G", {}).minimum, undefined);
+});
 
 test("explicit resolution, memory and storage survive sparse survey answers", () => {
   const { requirements } = readBuildRequirements({ useCase: "editing", resolution: "1080p",
@@ -72,6 +84,86 @@ test("survey answers constrain explicit sizes while inferred targets remain soft
   assert.equal(requirements.graphics, "integrated");
   assert.equal(requirements.ramType, undefined);
   assert.ok(requirements.keepRamSlot);
+});
+
+test("the SSD capacity cannot validate a model-proposed RAM minimum", () => {
+  const { requirements } = readBuildRequirements({
+    usageDescription: "Tôi cần 32 GB RAM và SSD 1 TB"
+  }, 20000000, { ...editingPlan, workload: "office", graphics: "integrated", minRam: 1000, minStorage: 1000 });
+  assert.equal(requirements.minRam, 32);
+  assert.equal(requirements.minStorage, 1000);
+});
+
+test("a negated RAM amount cannot become a hard minimum", () => {
+  const { requirements } = readBuildRequirements({
+    usageDescription: "Tôi không cần 32 GB RAM, chỉ cần 16 GB RAM"
+  }, 20000000, { ...editingPlan, workload: "office", graphics: "integrated", minRam: 32, minStorage: 0 });
+  assert.equal(requirements.minRam, 16);
+});
+
+test("an affordable case with three included fans is preferred for editing with a high-power GPU", () => {
+  const inventory = [
+    part(1, "CPU", "Ryzen 5 5600X", 2_000_000, { socket: "AM4" }),
+    part(2, "MAINBOARD", "Board", 2_000_000, { socket: "AM4", ram_type: "DDR4", ram_slots: "4" }),
+    part(3, "RAM", "DDR4 2x16GB", 2_000_000),
+    part(4, "GPU", "RTX 3070 Ti 8GB", 8_000_000, { tdp: "310W" }),
+    part(5, "SSD", "SSD 1TB", 1_000_000), part(6, "PSU", "850W PSU", 1_000_000),
+    part(7, "CASE", "Case có 0 fan", 400_000), part(8, "CASE", "Case có 3 fan", 800_000),
+    part(9, "COOLING", "Cooler", 400_000)
+  ];
+  const rules = { cpuSocket: (p: CatalogPart) => p.specs.socket, boardSocket: (p: CatalogPart) => p.specs.socket,
+    boardRam: (p: CatalogPart) => p.specs.ram_type, fitsBoard: () => true,
+    fitsCase: () => true, fitsCooler: () => true, fitsPower: () => true };
+  const { requirements } = readBuildRequirements({ usageDescription: "Dựng video 4K" }, 20_000_000,
+    { ...editingPlan, ramType: null, keepRamSlot: false });
+  assert.equal(searchCatalog(inventory, requirements, { case: .06 }, rules)[0]?.parts.case.skuId, 8);
+  assert.equal(searchCatalog(inventory, { ...requirements, budget: 17_000_000 }, { case: .06 }, rules)[0]?.parts.case.skuId, 7);
+});
+
+test("an explicit minimum is kept if the model omits it", () => {
+  const { requirements } = readBuildRequirements({ usageDescription: "Cần tối thiểu 32 GB RAM và SSD 1 TB" }, 20000000,
+    { ...editingPlan, workload: "office", graphics: "integrated", minRam: 0, minStorage: 0 });
+  assert.equal(requirements.minRam, 32);
+  assert.equal(requirements.minStorage, 1000);
+});
+
+test("a stated display count remains a constraint when the model omits it", () => {
+  const { requirements } = readBuildRequirements({ usageDescription: "Làm BA với hai màn hình" }, 20000000,
+    { ...editingPlan, workload: "office", graphics: "integrated", minDisplays: 0, displayQuote: "" });
+  assert.equal(requirements.minDisplays, 2);
+});
+
+test("a negated display count is not a requirement", () => {
+  const { requirements } = readBuildRequirements({ usageDescription: "Không cần hai màn hình, chỉ cần một màn hình" }, 20000000,
+    { ...editingPlan, workload: "office", graphics: "integrated", minDisplays: 2, displayQuote: "hai màn hình" });
+  assert.equal(requirements.minDisplays, 1);
+});
+
+test("HDMI connector counts use the customer's positive statement", () => {
+  const model = { ...editingPlan, workload: "office", graphics: "integrated", minHdmi: 2, displayQuote: "2 cổng HDMI" };
+  const omitted = readBuildRequirements({ usageDescription: "Cần 2 cổng HDMI cho quầy thu ngân" }, 20000000,
+    { ...model, minHdmi: 0, displayQuote: "" }).requirements;
+  assert.equal(omitted.minHdmi, 2);
+  const negated = readBuildRequirements({ usageDescription: "Không cần 2 cổng HDMI, chỉ cần 1 cổng HDMI" }, 20000000,
+    model).requirements;
+  assert.equal(negated.minHdmi, 1);
+});
+
+test("search keeps a CPU when earlier CPU candidates cannot fit any board", () => {
+  const cpus = Array.from({ length: 11 }, (_, i) => part(i + 1, "CPU", "Intel Core i5-12400", 100 + i, { socket: "1700" }));
+  const inventory = [...cpus, part(100, "MAINBOARD", "Board DDR4", 70, { socket: "1700", ram_type: "DDR4", ram_slots: "2" }),
+    part(101, "RAM", "DDR4 1x16GB", 40), part(102, "SSD", "SSD 512GB", 40),
+    part(103, "PSU", "PSU", 60), part(104, "CASE", "Case", 20), part(105, "COOLING", "Cooler", 20)];
+  const rules = { cpuSocket: (item: CatalogPart) => item.specs.socket, boardSocket: (item: CatalogPart) => item.specs.socket,
+    boardRam: (item: CatalogPart) => item.specs.ram_type, fitsBoard: (cpu: CatalogPart) => cpu.skuId === 11,
+    fitsCase: () => true, fitsCooler: () => true, fitsPower: () => true };
+  const { requirements } = readBuildRequirements({ usageDescription: "Máy văn phòng" }, 1000,
+    { ...editingPlan, workload: "office", graphics: "integrated", keepRamSlot: false, ramType: null,
+      minRam: 0, minStorage: 0, preferredRam: 16, preferredStorage: 512 });
+  const control = searchCatalog(inventory.filter(p => p.categoryName !== "CPU" || p.skuId === 11), requirements, {}, rules);
+  assert.ok(control.length, "Control inventory must contain a valid complete build");
+  assert.ok(searchCatalog(inventory, requirements, {}, rules).some(option => option.parts.cpu.skuId === 11));
+  assert.ok(searchCatalog(inventory, requirements, {}, rules, true).some(option => option.parts.cpu.skuId === 11));
 });
 
 test("either explores both complete graphics paths and uses the active output device for two displays", () => {

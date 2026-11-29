@@ -1,3 +1,20 @@
+type LlmConfig = {
+  provider?: string; providerKeys?: Record<string, string>; apiKey?: string; model?: string;
+  fallbackProvider?: string; fallbackModel?: string; autoFailover?: boolean; endpoint?: string;
+  temperature?: number; maxTokens?: number; timeoutMs?: number; streamIdleTimeoutMs?: number;
+};
+
+type LlmOptions = {
+  prompt?: string; systemInstruction?: string; temperature?: number; maxTokens?: number;
+  timeoutMs?: number; signal?: AbortSignal; skipGuardrail?: boolean; jsonMode?: boolean;
+};
+
+type GeminiResponse = {
+  error?: { message?: string };
+  candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
+  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
+};
+
 /**
  * 🌐 UNIFIED LLM SERVICE (ADAPTER & STRATEGY PATTERN)
  * ==============================================================================
@@ -12,8 +29,13 @@
 const { env } = require("../../config/env");
 const { validateChatMessageDomain } = require("./ai-guardrail.service");
 
-class UnifiedLlmService {
-  constructor(config = {}) {
+export class UnifiedLlmService {
+  config: LlmConfig;
+  private explicitOffline: boolean;
+  private providerCircuits: Map<string, { failures: number; openUntil: number }>;
+  private modelCooldownUntil: Map<string, number>;
+  private resolvedGeminiModel: string | null;
+  constructor(config: LlmConfig = {}) {
     const providerKeys = {
       gemini: config.providerKeys?.gemini || env.geminiApiKey || (env.llmProvider === "gemini" ? env.llmApiKey : "") || "",
       groq: config.providerKeys?.groq || env.groqApiKey || (env.llmProvider === "groq" ? env.llmApiKey : "") || "",
@@ -136,7 +158,7 @@ class UnifiedLlmService {
   /**
    * Cập nhật cấu hình khi cần thiết (runtime reconfiguration)
    */
-  configure(newConfig = {}) {
+  configure(newConfig: LlmConfig = {}) {
     const mergedKeys = {
       ...(this.config.providerKeys || {}),
       ...(newConfig.providerKeys || {})
@@ -188,7 +210,7 @@ class UnifiedLlmService {
   /**
    * Kiểm tra kết nối trực tiếp & đo độ trễ tới 1 nhà cung cấp LLM cụ thể (dùng cho Admin UI)
    */
-  async testConnection({ provider, model, apiKey } = {}) {
+  async testConnection({ provider, model, apiKey }: Pick<LlmConfig, 'provider' | 'model' | 'apiKey'> = {}) {
     const targetProvider = String(provider || this.config.provider || "gemini").toLowerCase().trim();
     const targetModel = String(model || (targetProvider === this.config.provider ? this.config.model : this.getDefaultModelForProvider(targetProvider))).trim();
     const rawKey = apiKey && !String(apiKey).includes("••")
@@ -252,7 +274,7 @@ class UnifiedLlmService {
         latencyMs: Date.now() - t0,
         replyPreview: String(result?.text || "OK").slice(0, 140)
       };
-    } catch (err) {
+    } catch (err: any) {
       return {
         ok: false,
         provider: targetProvider,
@@ -275,7 +297,7 @@ class UnifiedLlmService {
    * @param {AbortSignal} [options.signal]
    * @returns {Promise<{ text: string, model: string, provider: string, usage: any, isGrounded: boolean }>}
    */
-  async generateText(options = {}) {
+  async generateText(options: LlmOptions = {}) {
     const prompt = String(options.prompt || "").trim();
     if (!prompt) {
       throw new Error("Prompt is required for LLM generation");
@@ -351,16 +373,18 @@ class UnifiedLlmService {
     let lastError = null;
     const perProviderTimeoutMs = Math.min(18000, Number(options.timeoutMs || this.config.timeoutMs || 18000));
     for (const target of chain) {
-      const providerCtrl = this.createTimeoutController(perProviderTimeoutMs, options.signal);
+      const providerCtrl = this.createTimeoutController(perProviderTimeoutMs, signal);
       try {
         if (target.provider === "gemini") {
           const res = await this.callGeminiAdapter({
             apiKey: target.apiKey,
+            model: target.model,
             prompt,
             systemInstruction,
             temp,
             maxTokens,
-            signal: providerCtrl.signal
+            signal: providerCtrl.signal,
+            jsonMode: options.jsonMode
           });
           if (res?.text) {
             this.recordProviderSuccess(target.provider);
@@ -375,18 +399,19 @@ class UnifiedLlmService {
             systemInstruction,
             temp,
             maxTokens,
-            signal: providerCtrl.signal
+            signal: providerCtrl.signal,
+            jsonMode: options.jsonMode
           });
           if (res?.text) {
             this.recordProviderSuccess(target.provider);
             return res;
           }
         }
-      } catch (err) {
+      } catch (err: any) {
         lastError = err;
         this.recordProviderFailure(target.provider);
         console.warn(`[Unified LLM] Lỗi gọi ${target.provider} (${target.model}):`, err.message || err);
-        if (options.signal && options.signal.aborted) break;
+        if (signal.aborted) break;
       } finally {
         providerCtrl.clear();
       }
@@ -414,7 +439,7 @@ class UnifiedLlmService {
    * @param {function(string): void} [onChunk] Callback nhận từng mẩu text nhỏ
    * @returns {Promise<{ text: string, model: string, provider: string, isGrounded: boolean }>}
    */
-  async generateStreamText(options = {}, onChunk = null) {
+  async generateStreamText(options: LlmOptions = {}, onChunk = null) {
     const prompt = String(options.prompt || "").trim();
     if (!prompt) {
       throw new Error("Prompt is required for LLM stream generation");
@@ -506,7 +531,7 @@ class UnifiedLlmService {
         });
         this.recordProviderSuccess(target.provider);
         return res;
-      } catch (err) {
+      } catch (err: any) {
         lastError = err;
         this.recordProviderFailure(target.provider);
         console.warn(`[Unified LLM Stream] Lỗi gọi ${target.provider} stream (${target.model}):`, err.message || err);
@@ -527,30 +552,29 @@ class UnifiedLlmService {
   }
 
   // ── HELPER: DANH SÁCH MODEL GEMINI ƯU TIÊN & CIRCUIT BREAKER ───────────────
-  getGeminiCandidateModels() {
+  getGeminiCandidateModels(requestedModel?: string) {
     if (!this.modelCooldownUntil) {
       this.modelCooldownUntil = new Map();
     }
-    const configured = String(this.config.model || "").trim();
     const deprecated = new Set([
       "gemini-1.5-flash",
       "gemini-1.5-pro",
+      "gemini-2.0-flash",
       "gemini-2.0-flash-lite",
-      "gemini-2.5-flash-lite",
-      "gemini-3.5-flash-lite",
-      "gemini-3.5-flash",
-      "gemini-3.1-flash-lite"
     ]);
-    // Ưu tiên các model Google Gemini hợp lệ đang hoạt động thực tế trên API
+    const configured = [
+      requestedModel,
+      this.config.provider === "gemini" ? this.config.model : undefined,
+      this.config.fallbackProvider === "gemini" ? this.config.fallbackModel : undefined,
+      process.env.LLM_PROVIDER === "gemini" ? process.env.LLM_MODEL : undefined,
+      process.env.LLM_FALLBACK_MODEL?.startsWith("gemini-") ? process.env.LLM_FALLBACK_MODEL : undefined
+    ];
     const fastCandidates = [
       this.resolvedGeminiModel,
+      ...configured,
       "gemini-2.5-flash",
-      "gemini-2.0-flash",
       "gemini-3-flash-preview"
-    ];
-    if (configured && !deprecated.has(configured) && !fastCandidates.includes(configured)) {
-      fastCandidates.splice(1, 0, configured);
-    }
+    ].map(model => model?.trim()).filter(model => model && !deprecated.has(model));
     const rawCandidates = Array.from(new Set(fastCandidates.filter(Boolean)));
 
     const now = Date.now();
@@ -565,15 +589,13 @@ class UnifiedLlmService {
     this.modelCooldownUntil.set(model, Date.now() + durationMs);
   }
 
-  buildGeminiRequestBody({ prompt, systemInstruction, temp, maxTokens, model }) {
+  buildGeminiRequestBody({ prompt, systemInstruction, temp, maxTokens, model, jsonMode = false }) {
     const generationConfig = {
       temperature: temp,
-      maxOutputTokens: Math.max(Number(maxTokens || 2048), 8192)
+      maxOutputTokens: Math.max(Number(maxTokens || 2048), 8192),
+      ...(jsonMode ? { responseMimeType: "application/json" } : {}),
+      ...(/^gemini-3-flash/i.test(String(model || "")) ? { thinkingConfig: { thinkingBudget: 0 } } : {})
     };
-    // Tắt suy nghĩ ẩn dài trên gemini-3-flash-preview để stream nhanh (<7s) và không timeout
-    if (/^gemini-3-flash/i.test(String(model || ""))) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    }
     return JSON.stringify({
       system_instruction: {
         parts: [{ text: systemInstruction }]
@@ -690,7 +712,7 @@ class UnifiedLlmService {
         }
 
         return { ok: true, status: 200, text, finishReason };
-      } catch (attemptErr) {
+      } catch (attemptErr: any) {
         if (signal && signal.aborted) {
           throw attemptErr;
         }
@@ -881,11 +903,11 @@ class UnifiedLlmService {
   }
 
   // ── ADAPTER 1: GOOGLE GEMINI ────────────────────────────────────────────────
-  async callGeminiAdapter({ apiKey: overrideApiKey, prompt, systemInstruction, temp, maxTokens, signal }) {
+  async callGeminiAdapter({ apiKey: overrideApiKey, model, prompt, systemInstruction, temp, maxTokens, signal, jsonMode = false }) {
     const apiKey = overrideApiKey || this.resolveApiKeyForProvider("gemini");
-    const candidateModels = this.getGeminiCandidateModels();
+    const candidateModels = this.getGeminiCandidateModels(model);
     let res = null;
-    let data = {};
+    let data: GeminiResponse = {};
     let activeModel = candidateModels[0];
     let lastErrMsg = "Gemini API failed";
 
@@ -898,7 +920,8 @@ class UnifiedLlmService {
           systemInstruction,
           temp,
           maxTokens,
-          model: candidate
+          model: candidate,
+          jsonMode
         });
         res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${candidate}:generateContent?key=${apiKey}`, {
           method: "POST",
@@ -915,7 +938,7 @@ class UnifiedLlmService {
         if (![404, 429, 500, 502, 503, 504].includes(res.status)) {
           break;
         }
-      } catch (attemptErr) {
+      } catch (attemptErr: any) {
         if (signal && signal.aborted) throw attemptErr;
         lastErrMsg = attemptErr?.message || `Gemini API (${candidate}) timed out`;
         res = null;
@@ -951,7 +974,7 @@ class UnifiedLlmService {
   }
 
   // ── ADAPTER 2: OPENAI-COMPATIBLE (GROQ / DEEPSEEK / OPENAI / OLLAMA) ──────
-  async callOpenAiCompatibleAdapter({ provider, model: overrideModel, apiKey: overrideApiKey, prompt, systemInstruction, temp, maxTokens, signal }) {
+  async callOpenAiCompatibleAdapter({ provider, model: overrideModel, apiKey: overrideApiKey, prompt, systemInstruction, temp, maxTokens, signal, jsonMode = false }) {
     let endpoint = provider === this.config.provider ? this.config.endpoint : "";
 
     if (!endpoint) {
@@ -988,6 +1011,7 @@ class UnifiedLlmService {
           { role: "user", content: prompt }
         ],
         temperature: temp,
+        ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
         max_tokens: maxTokens
       })
     });
@@ -1017,9 +1041,4 @@ class UnifiedLlmService {
 }
 
 // Singleton instance
-const unifiedLlmService = new UnifiedLlmService();
-
-module.exports = {
-  UnifiedLlmService,
-  unifiedLlmService
-};
+export const unifiedLlmService = new UnifiedLlmService();

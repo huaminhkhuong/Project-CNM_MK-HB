@@ -30,8 +30,8 @@ router.delete("/history", verifyToken, controller.clearHistory);
 router.post("/builds/:buildId/advice", aiRateLimiter, verifyToken, controller.getBuildAdvice);
 
 // Public / User PC Builder Dynamic Questions
-router.get("/builder/questions", aiRateLimiter, aiDocumentController.getBuilderQuestions);
-router.post("/builder/questions", aiRateLimiter, aiDocumentController.getBuilderQuestions);
+router.get("/builder/questions", verifyToken, aiRateLimiter, aiDocumentController.getBuilderQuestions);
+router.post("/builder/questions", verifyToken, aiRateLimiter, aiDocumentController.getBuilderQuestions);
 
 // Admin AI Management: Rules, Filters & Prompt Customization
 router.get("/admin/rules", verifyToken, requireRole(ROLES.ADMIN), ruleController.getRules);

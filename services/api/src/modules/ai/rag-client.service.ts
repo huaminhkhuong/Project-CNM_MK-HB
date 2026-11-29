@@ -172,7 +172,7 @@ class RagClientService {
 
   // ==================== DYNAMIC PC BUILDER QUESTIONS ====================
 
-  async getBuilderQuestions(purpose = "gaming", step = 1, budget = 20000000, previous_answers = null, personalized = false) {
+  async getBuilderQuestions(purpose = "gaming", step = 1, budget = 20000000, previous_answers = null, personalized = false, previousDomain?: string) {
     try {
       const response = await fetch(`${this.baseUrl}/v1/rag/pc-builder/questions`, {
         method: "POST",
@@ -182,9 +182,10 @@ class RagClientService {
           step,
           budget: Number(budget) || 20000000,
           previous_answers: previous_answers || {},
-          personalized
+          personalized,
+          previous_domain: previousDomain
         }),
-        signal: AbortSignal.timeout(55000)
+        signal: AbortSignal.timeout(65000)
       });
 
       if (!response.ok) throw new Error("Dịch vụ câu hỏi trả về HTTP " + response.status);

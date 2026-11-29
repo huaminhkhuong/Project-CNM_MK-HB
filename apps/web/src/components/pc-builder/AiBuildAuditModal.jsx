@@ -131,6 +131,8 @@ export function AiBuildAuditModal({
   const [streamedReport, setStreamedReport] = useState("");
   const [auditResult, setAuditResult] = useState(null);
   const [auditError, setAuditError] = useState(null);
+  const [applyingAlternative, setApplyingAlternative] = useState(null);
+  const [replacementError, setReplacementError] = useState(null);
 
   // Chat state
   const [chatMessages, setChatMessages] = useState([]);
@@ -183,7 +185,9 @@ export function AiBuildAuditModal({
 
     const formattedBuildItems = buildItems.map((item) => ({
       componentType: item.componentType || item.type,
+      variantId: item.variantId,
       productName: getProductName(item),
+      unitPrice: (item.unitPrice ?? getProductPrice(item)),
       price: (item.unitPrice ?? getProductPrice(item)) * (item.quantity || 1),
       quantity: item.quantity || 1,
       specs: item.specs || item.product?.specs || {}
@@ -609,7 +613,11 @@ export function AiBuildAuditModal({
                 </div>
 
                 <div>
-                  <FormattedAuditReport text={streamedReport || (isAuditing ? "Đang chờ mô hình phân tích…" : "")} />
+                  <FormattedAuditReport text={auditResult?.report || streamedReport || (isAuditing ? "Đang chờ mô hình phân tích…" : "")} />
+                  {auditResult?.summary && <section>
+                    <h4>Tổng kết đánh giá kỹ thuật</h4>
+                    <p>{auditResult.summary}</p>
+                  </section>}
                 </div>
               </div>
               <details className="builder-audit-items">
@@ -711,14 +719,17 @@ export function AiBuildAuditModal({
                           {issue.suggestedProducts && issue.suggestedProducts.length > 0 ? (
                             <div>
                               <div style={{ fontSize: "12px", fontWeight: 700, color: "#334155", marginBottom: "8px" }}>
-                                📦 Linh kiện trong kho hàng khớp tiêu chuẩn trên (Nhấp để đổi ngay):
+                                Phương án thay thế trong kho
                               </div>
+                              {replacementError?.slot === issue.componentType && <p role="alert" style={{ color: "#b91c1c" }}>{replacementError.message}</p>}
                               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "10px" }}>
                                 {issue.suggestedProducts.map((prod) => {
                                   const pPrice = getProductPrice(prod);
                                   const pName = getProductName(prod);
                                   const pId = getProductId(prod);
                                   const imgSrc = resolveProductImage(prod);
+                                  const difference = prod.priceDifference ?? (pPrice * (prod.quantity || 1) - unitPrice * currentQuantity);
+                                  const alternativeTotal = prod.newTotal ?? totalPrice + difference;
 
                                   return (
                                     <div
@@ -764,19 +775,32 @@ export function AiBuildAuditModal({
                                             {pName}
                                           </div>
                                           <div style={{ fontSize: "13px", fontWeight: 700, color: "#2563eb", marginTop: "2px" }}>
-                                            {formatCurrency(pPrice)}đ
+                                            {formatCurrency(pPrice * (prod.quantity || 1))} ₫
+                                            {prod.quantity > 1 && <small> · {prod.quantity} × {formatCurrency(pPrice)} ₫</small>}
+                                          </div>
+                                          <div style={{ fontSize: "12px", color: "#475569", marginTop: "4px" }}>
+                                            {difference === 0 ? "Giữ nguyên giá" :
+                                              `${difference > 0 ? "Thêm" : "Tiết kiệm"} ${formatCurrency(Math.abs(difference))} ₫`}
+                                            {" · Tổng bộ "}{formatCurrency(alternativeTotal)} ₫
                                           </div>
                                         </div>
                                       </div>
+                                      {prod.comparison && <small>{prod.comparison}</small>}
+                                      {prod.condition && <small style={{ color: "#92400e" }}>{prod.condition}</small>}
 
                                       <button
-                                        onClick={() => {
-                                          if (onApplyReplacement) {
-                                            onApplyReplacement(issue.componentType, prod, {
-                                              variant_id: prod.variantId,
-                                              price: pPrice,
-                                              stock: prod.stock
+                                        disabled={applyingAlternative !== null || !onApplyReplacement}
+                                        onClick={async () => {
+                                          setApplyingAlternative(prod.variantId);
+                                          setReplacementError(null);
+                                          try {
+                                            const applied = await onApplyReplacement(issue.componentType, prod, {
+                                              variant_id: prod.variantId, price: pPrice, stock: prod.stock
                                             });
+                                            if (!applied) setReplacementError({ slot: issue.componentType,
+                                              message: "Chưa thể áp dụng phương án. Hãy thẩm định lại để kiểm tra giá, tồn kho và tương thích." });
+                                          } finally {
+                                            setApplyingAlternative(null);
                                           }
                                         }}
                                         style={{
@@ -795,8 +819,9 @@ export function AiBuildAuditModal({
                                           gap: "6px"
                                         }}
                                       >
-                                        <span>🔄</span>
-                                        <span>Đổi Sang Linh Kiện Này</span>
+                                        <span>{applyingAlternative === prod.variantId ? "Đang áp dụng…" : prod.overBudget > 0
+                                          ? `Áp dụng · Vượt ${formatCurrency(prod.overBudget)} ₫`
+                                          : "Áp dụng phương án này"}</span>
                                       </button>
                                     </div>
                                   );
@@ -805,7 +830,7 @@ export function AiBuildAuditModal({
                             </div>
                           ) : (
                             <div style={{ fontSize: "12px", color: "#64748b", fontStyle: "italic" }}>
-                              (Hiện không có linh kiện sẵn hàng khớp 100% tiêu chí trên, bạn có thể tham khảo mục khác trong cửa hàng).
+                              Chưa có phương án thay thế đã xác minh cho cấu hình này.
                             </div>
                           )}
                         </div>

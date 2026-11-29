@@ -119,7 +119,8 @@ function RequirementWizard({ suggestionForm, onClose, onSubmitProfile }) {
     setBusy(true);
     try {
       const response = await getAiBuilderQuestions(purpose, nextRound, budget,
-        nextRound === 2 ? surveyContext(questions[0], answers[0]) : null, !presetId);
+        nextRound === 2 ? surveyContext(questions[0], answers[0]) : null, !presetId,
+        nextRound === 2 ? domain : undefined);
       if (!mounted.current) return;
       const data = response?.data || response;
       if (data?.is_valid === false) throw new Error(data.error || "Vui lòng mô tả lại nhu cầu sử dụng PC.");

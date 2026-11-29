@@ -206,6 +206,24 @@
       ],
       "anchors": ["ưu tiên", "phản hồi", "tác vụ"]
     },
+    "retail_report_exports": {
+      "label": "Tại quầy, bạn xuất báo cáo bán hàng thường xuyên đến mức nào?",
+      "options": [
+        {"value":"none","label":"Chỉ xem số liệu trên phần mềm"},
+        {"value":"occasional","label":"Thỉnh thoảng tải báo cáo về"},
+        {"value":"frequent","label":"Thường xuyên xuất nhiều báo cáo để tổng hợp"}
+      ],
+      "anchors": ["xuất", "báo cáo", "tải"]
+    },
+    "retail_secondary_display": {
+      "label": "Ngoài màn hình tính tiền, bạn dùng màn hình còn lại để làm gì?",
+      "options": [
+        {"value":"text","label":"Hiển thị bảng giá hoặc thông tin đơn hàng"},
+        {"value":"video","label":"Phát video hoặc hiển thị camera"},
+        {"value":"apps","label":"Làm việc với một ứng dụng riêng"}
+      ],
+      "anchors": ["màn hình", "bảng giá", "camera", "video"]
+    },
     "retail_software": {
       "label": "Bạn dùng phần mềm nào để tính tiền hoặc quản lý quán?",
       "options": [

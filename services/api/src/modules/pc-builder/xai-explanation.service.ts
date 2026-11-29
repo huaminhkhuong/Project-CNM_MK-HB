@@ -186,7 +186,7 @@ class XaiExplanationService {
 
     if (key === "cpu_bios") {
       return { ruleId: meta.ruleId, severity: meta.severity, short: ok ? "BIOS hỗ trợ CPU" :
-        meta.severity === "WARNING" ? "Cần xác nhận BIOS trên bo mạch" : "Cần cập nhật BIOS để dùng CPU",
+        meta.severity === "WARNING" ? check.meta?.ruleName || "Cần xác nhận BIOS trên bo mạch" : "Cần cập nhật BIOS để dùng CPU",
         long: detail, level: ok ? "success" : meta.severity === "WARNING" ? "warning" : "error" };
     }
     if (key.startsWith("rule_")) {

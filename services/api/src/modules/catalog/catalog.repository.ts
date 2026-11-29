@@ -276,6 +276,7 @@ export async function getProductById(id: string | number) {
 export function createProduct(data: {
   category_id?: number;
   name: string;
+  slug?: string;
   description?: string;
   price?: number;
   is_active?: boolean;

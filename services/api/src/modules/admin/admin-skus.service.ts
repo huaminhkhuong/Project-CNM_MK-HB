@@ -155,7 +155,7 @@ async function getSkuDetail(skuId) {
   return formatSku(sku, await getSkuAttributeMappings(parsedSkuId));
 }
 
-async function getSkus(params = {}) {
+async function getSkus(params: { keyword?: string; productId?: number | string } = {}) {
   const whereClauses = [];
   const queryParams = [];
   const keyword = String(params.keyword || "").trim();
@@ -333,7 +333,7 @@ async function updateSku(skuId, payload) {
     throw createError("SKU not found", 404);
   }
 
-  const data = {};
+  const data: Record<string, string | number | boolean | null> = {};
 
   if (Object.prototype.hasOwnProperty.call(payload, "productId")) {
     const productId = toPositiveInteger(payload.productId, "productId");

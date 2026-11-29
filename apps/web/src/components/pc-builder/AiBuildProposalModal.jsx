@@ -182,7 +182,7 @@ function FormattedAiAdvice({ text, isStreaming = false }) {
 }
 
 export default function AiBuildProposalModal({ isOpen, proposalData, ...props }) {
-  return isOpen && proposalData ? <Proposal proposal={proposalData} {...props} /> : null;
+  return isOpen && proposalData ? <Proposal key={proposalData.requestId} proposal={proposalData} {...props} /> : null;
 }
 
 function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditRequirements, onRetry, isApplying }) {
@@ -273,7 +273,7 @@ function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditR
   const ready = !busy && rows.length > 0;
   const overage = candidate.requirements ? Math.max(0, total - budget) : 0;
   const limit = candidate.maximumProposalTotal ?? budget;
-  const blocked = compatibilityReport?.compatible === false || issues.some(check => check.severity === "BLOCKER") ||
+  const blocked = proposal.quoteExpired || compatibilityReport?.compatible === false || issues.some(check => check.severity === "BLOCKER") ||
     (candidate.requirements && (compatibilityReport?.compatible !== true || total > limit));
   const purpose = PURPOSES[proposal.useCase] || proposal.requestText || proposal.useCase || "Nhu cầu của bạn";
   return (

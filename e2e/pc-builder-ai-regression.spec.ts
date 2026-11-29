@@ -42,8 +42,57 @@ const offer = {
   ],
 };
 
-async function openWizard(page: Page, interrupt: boolean) {
-  const surveyRequests: { step: number; purpose: string; previous_answers: Record<string, unknown> | null }[] = [];
+for (const stalePrice of [false, true]) test(stalePrice
+  ? "an audit alternative reports a stale quote and preserves the build"
+  : "an audit alternative shows the price difference and applies the quoted SKU", async ({ page }) => {
+  const next = part(23, "SSD NVMe M.2 2280 1TB", 3_300_000);
+  const original = selectedComponents.storage;
+  const components = Object.fromEntries(Object.entries(selectedComponents).map(([type, product]) =>
+    [type, { product, quantity: 1, variant: { id: product.skuId, price: product.price } }]));
+  const current = { id: 42, components, totalPrice: baseTotal };
+  const auditedStorage: number[] = [];
+  await page.addInitScript(session => localStorage.setItem("cnm_auth", JSON.stringify(session)), { accessToken: "qa-session", user });
+  await page.route("**/api/**", async route => {
+    const request = route.request();
+    const url = new URL(request.url()).pathname;
+    if (url.endsWith("/ai-audit-stream")) {
+      const storageSku = request.postDataJSON().buildItems.find(item => item.componentType === "storage").variantId;
+      auditedStorage.push(storageSku);
+      const event = { type: "done", source: "llm", auditScore: 85, status: "GOOD", report: "Máy đáp ứng nhu cầu.",
+        summary: "Có thể thay ổ hiện tại bằng NVMe.", issues: storageSku === next.skuId ? [] : [{ componentType: "storage", severity: "low",
+          currentName: original.name, problem: "Có khe lưu trữ NVMe.", suggestedProducts: [{ ...next, variantId: next.skuId,
+            auditVerified: true, quantity: 1, newTotal: baseTotal + 300_000, priceDifference: 300_000, overBudget: 100_000,
+            comparison: "NVMe M.2 2280, dung lượng 1 TB." }] }] };
+      return route.fulfill({ contentType: "text/event-stream", body: "data: " + JSON.stringify(event) + "\n\n" });
+    }
+    if (url.endsWith("/items") && request.method() === "PUT") {
+      if (stalePrice) return route.fulfill({ status: 409, json: { success: false, message: "Giá, tồn kho hoặc SKU đã thay đổi." } });
+      return route.fulfill({ json: { success: true, data: { ...current, totalPrice: baseTotal + 300_000,
+        components: { ...components, storage: { product: next, quantity: 1, variant: { id: next.skuId, price: next.price } } } } } });
+    }
+    return route.fulfill({ json: { success: true, data: url.endsWith("/pc-builder/current") ? current : url.endsWith("/auth/me") ? user : [] } });
+  });
+  await page.goto("/pc-builder");
+  await expect(page.locator(".builder-workspace-total")).toContainText("19.800.000");
+  await page.getByRole("button", { name: "Đánh giá cấu hình hiện tại", exact: true }).click();
+  await expect(page.getByText("Thêm 300.000 ₫ · Tổng bộ 20.100.000 ₫", { exact: true })).toBeVisible();
+  const request = page.waitForRequest(req => req.method() === "PUT" && req.url().endsWith("/items"));
+  await page.getByRole("button", { name: "Áp dụng · Vượt 100.000 ₫", exact: true }).click();
+  expect((await request).postDataJSON().items).toContainEqual({
+    componentType: "storage", productId: next.productId, productVariantId: next.skuId, quantity: 1, expectedPrice: next.price
+  });
+  if (stalePrice) {
+    await expect(page.getByRole("alert").filter({ hasText: "Chưa thể áp dụng phương án" })).toBeVisible();
+    await expect(page.locator(".builder-workspace-total")).toContainText("19.800.000");
+  } else {
+    await expect(page.locator(".builder-workspace-total")).toContainText("20.100.000");
+    await expect.poll(() => auditedStorage).toContain(next.skuId);
+    await expect(page.getByRole("button", { name: "Áp dụng · Vượt 100.000 ₫", exact: true })).toHaveCount(0);
+  }
+});
+
+async function openWizard(page: Page, interrupt: boolean, rejectApply = false) {
+  const surveyRequests: { step: number; purpose: string; previous_answers: Record<string, unknown> | null; previous_domain?: string }[] = [];
   const proposalRequests: { usageDescription: string; surveyAnswers: Record<string, unknown> }[] = [];
   const writes: { acceptedTotal?: number; items: { componentType: string; productVariantId: number; quantity: number; expectedPrice: number }[] }[] = [];
   await page.addInitScript(session => localStorage.setItem("cnm_auth", JSON.stringify(session)),
@@ -62,13 +111,18 @@ async function openWizard(page: Page, interrupt: boolean) {
     }
     if (path.endsWith("/pc-builder/ai-suggest-stream")) {
       proposalRequests.push(req.postDataJSON());
-      const event = interrupt && proposalRequests.length === 1 ? { type: "error", error: "Chưa tạo được đề xuất." } : offer;
+      const refreshed = rejectApply && proposalRequests.length > 1;
+      const event = interrupt && proposalRequests.length === 1 ? { type: "error", error: "Chưa tạo được đề xuất." } :
+        refreshed ? { ...offer, selectedComponents: { ...selectedComponents, cpu: { ...selectedComponents.cpu, price: 5_200_000 } },
+          totalPrice: baseTotal + 200_000, ramOptions: offer.ramOptions.map(option => ({ ...option, totalPrice: option.totalPrice + 200_000 })) } : offer;
       return route.fulfill({ contentType: "text/event-stream", body: "data: " + JSON.stringify(event) + "\n\n" });
     }
     if (path.endsWith("/items") && req.method() === "PUT") {
       const body: typeof writes[number] = req.postDataJSON();
       writes.push(body);
-      const catalog = [...Object.values(selectedComponents), ram8];
+      if (rejectApply && writes.length === 1) return route.fulfill({ status: 409, json: { success: false, message: "Giá, tồn kho hoặc SKU đã thay đổi. Hãy lấy đề xuất mới." } });
+      const catalog = [...Object.values(selectedComponents), ram8].map(product =>
+        rejectApply && product.skuId === selectedComponents.cpu.skuId ? { ...product, price: 5_200_000 } : product);
       const components = Object.fromEntries(body.items.map(item => {
         const product = catalog.find(p => p.skuId === item.productVariantId);
         if (!product) throw new Error("Unexpected proposal SKU " + item.productVariantId);
@@ -92,6 +146,52 @@ async function openWizard(page: Page, interrupt: boolean) {
   await wizard.getByRole("button", { name: "Tiếp tục làm rõ nhu cầu" }).click();
   return { surveyRequests, proposalRequests, writes };
 }
+
+test("editing a round-one answer reloads round two with the changed context", async ({ page }) => {
+  const { surveyRequests, proposalRequests } = await openWizard(page, false);
+  for (const question of rounds[0]) {
+    const wizard = page.locator("dialog.builder-wizard");
+    await wizard.getByRole("radio", { name: question.options[0].label, exact: true }).check();
+    await wizard.getByRole("button", { name: "Tiếp tục", exact: true }).click();
+  }
+  const wizard = page.locator("dialog.builder-wizard");
+  await expect(wizard.getByRole("heading", { name: "Vòng 2 · Câu 1 / 3" })).toBeVisible();
+  await wizard.getByRole("button", { name: "Quay lại", exact: true }).click();
+  await expect(wizard.getByRole("heading", { name: "Vòng 1 · Câu 4 / 4" })).toBeVisible();
+  await wizard.getByRole("radio", { name: rounds[0][3].options[1].label, exact: true }).check();
+  await wizard.getByRole("button", { name: "Tiếp tục", exact: true }).click();
+  await expect(wizard.getByRole("heading", { name: "Vòng 2 · Câu 1 / 3" })).toBeVisible();
+  expect(surveyRequests.map(r => r.step)).toEqual([1, 2, 2]);
+  expect(surveyRequests.map(r => r.previous_domain)).toEqual([undefined, "retail", "retail"]);
+  expect(surveyRequests[2].previous_answers?.reports).toMatchObject({ value: "b", answer: "Tại nhà" });
+  expect(proposalRequests).toHaveLength(0);
+});
+
+test("a stale price blocks applying and regenerates using the same answers", async ({ page }) => {
+  const { writes, proposalRequests } = await openWizard(page, false, true);
+  for (const round of rounds) {
+    for (const [index, question] of round.entries()) {
+      const wizard = page.locator("dialog.builder-wizard");
+      await wizard.getByRole("radio", { name: question.options[0].label, exact: true }).check();
+      const last = round === rounds[1] && index === round.length - 1;
+      await wizard.getByRole("button", { name: last ? "Tạo cấu hình đề xuất" : "Tiếp tục", exact: true }).click();
+    }
+  }
+  const modal = page.getByRole("dialog", { name: "Cấu hình đề xuất cho bạn" });
+  await modal.getByRole("button", { name: "Áp dụng cấu hình", exact: true }).click();
+  await expect(modal.getByRole("alert")).toHaveText("Giá, tồn kho hoặc SKU đã thay đổi. Hãy lấy đề xuất mới.");
+  await expect(modal).toBeVisible();
+  await expect(modal.getByRole("button", { name: "Áp dụng cấu hình", exact: true })).toBeDisabled();
+  await modal.getByRole("button", { name: "Thử tạo lại đề xuất", exact: true }).click();
+  await expect(modal.getByRole("region", { name: "Tóm tắt đề xuất" }).locator("strong")).toHaveText("20.000.000 ₫");
+  expect(proposalRequests).toHaveLength(2);
+  expect(proposalRequests[1]).toEqual(proposalRequests[0]);
+  expect(writes).toHaveLength(1);
+  await modal.getByRole("button", { name: "Áp dụng cấu hình", exact: true }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1].items.find(i => i.componentType === "cpu")?.expectedPrice).toBe(5_200_000);
+  await expect(page.locator(".builder-workspace-total")).toContainText("20.000.000");
+});
 
 for (const dual of [false, true]) {
   test(dual ? "2×8 GB crosses the budget and applies only the displayed total"

@@ -575,6 +575,7 @@ export function PcBuilderPage() {
   const [userBuildsHistory, setUserBuildsHistory] = useState([]);
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
   const autoBuildAbortControllerRef = useRef(null);
+  const proposalRequestIdRef = useRef(0);
   const sessionSaveTimerRef = useRef(null);
 
   /* ── AI BUILD AUTH GUARD MODAL STATE ──────────────────────── */
@@ -1224,12 +1225,14 @@ export function PcBuilderPage() {
         // ── 🚀 CHỨC NĂNG 1: AI STREAMING TUYỂN CHỌN TỪ POOL 32 LINH KIỆN ──
         // Tuyệt đối không hiển thị trước cấu hình hệ thống rule-based để tránh xung đột với AI
         setProposalModalData({
+          requestId: ++proposalRequestIdRef.current,
           useCase: purpose,
           subPurpose: overrideOptions?.subPurpose || "",
           requestText: overrideOptions?.customPrompt || overrideOptions?.promptText || "",
           targetBudget,
           resolution,
           engineType: "ai",
+          requestProfile: overrideOptions,
           aiAdvice: "",
           provider: "PC Mall AI Engine",
           isStreaming: true,
@@ -1862,7 +1865,12 @@ export function PcBuilderPage() {
     } catch (err) {
       const message = err.response?.data?.message || err.message || "Không thể áp dụng cấu hình.";
       actions.setError(message);
-      setProposalModalData(prev => prev && ({ ...prev, applyError: message }));
+      setProposalModalData(prev => prev && ({
+        ...prev,
+        applyError: message,
+        quoteExpired: err.response?.status === 409 && Boolean(prev.requestProfile),
+        retryProfile: err.response?.status === 409 ? prev.requestProfile : prev.retryProfile
+      }));
       return false;
     } finally {
       setProcessingComponent("");
@@ -2704,9 +2712,21 @@ export function PcBuilderPage() {
           resolution: suggestionForm.resolution
         }}
         onApplyReplacement={async (compType, product, variant) => {
+          if (product.auditVerified) {
+            const components = Object.fromEntries(Object.entries(selectedItems).map(([type, item]) => [
+              type, type === compType ? { product, quantity: product.quantity } : item
+            ]));
+            const applied = await handleApplyCandidateBuild({ components });
+            if (applied) {
+              setLocalMessage(`Đã thay linh kiện ${compType}. Tổng tiền đã cập nhật.`);
+            }
+            return applied;
+          }
           if (variant.variant_id && await handleSelectProduct(compType, { ...product, sku_id: variant.variant_id })) {
             setLocalMessage(`✅ Đã thay thế ${compType.toUpperCase()} bằng ${getProductName(product)}!`);
+            return true;
           }
+          return false;
         }}
       />
 

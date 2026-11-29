@@ -38,7 +38,8 @@ class BuilderQuestionsTest(unittest.TestCase):
 
     def test_classifies_exact_input_before_selecting_questions(self):
         purpose = "  Tôi làm kế toán trên Excel,\nkhông chơi game.  "
-        self.post.side_effect = [self.model({"domain":"office","known":["work_type"]}),
+        self.post.side_effect = [self.model({"domain":"office","known":["work_type"],
+                                           "known_evidence":{"work_type":"làm kế toán trên Excel"}}),
                                  self.plan("work_scale","multitask_habit","storage_capacity","task_priority")]
         result = survey.generate_dynamic_questions(purpose, personalized=True)
         self.assertEqual(result["domain"], "office")
@@ -95,17 +96,72 @@ class BuilderQuestionsTest(unittest.TestCase):
         self.assertEqual(self.sent(-1)["so_cau_can_bo_sung"],3)
 
     def test_partial_round_after_retry_is_not_padded(self):
-        self.post.side_effect = [self.model({"domain":"office","known":[]}), self.plan("work_scale"), self.plan("work_scale")]
-        self.assertFalse(survey.generate_dynamic_questions("Dùng Excel")["is_valid"])
+        self.post.side_effect = [self.model({"domain":"office","known":[]}), self.plan("work_scale"),
+                                 self.plan("work_scale"), self.plan("work_scale")]
+        result = survey.generate_dynamic_questions("Dùng Excel")
+        self.assertFalse(result["is_valid"])
+        self.assertIn("chưa tạo đủ câu hỏi cho vòng 1", result["error"])
+        self.assertIn("Mô tả nhu cầu và ngân sách", result["error"])
 
     def test_bad_classification_retries_before_showing_anything(self):
-        self.post.side_effect = [self.model({"domain":[]}),self.model({"domain":"invented","known":[]})]
-        self.assertEqual(survey.generate_dynamic_questions("Làm BA")["source"],"unavailable")
+        self.post.side_effect = [
+            self.model({"domain": []}), self.model({"domain": "invented"}), self.model({})
+        ]
+        result = survey.generate_dynamic_questions("Làm BA")
+        self.assertEqual(result["source"], "unavailable")
+        self.assertIn("chưa phân tích được nhu cầu", result["error"])
+
+    def test_editing_round_accepts_valid_classification_without_known_topics(self):
+        self.post.side_effect = [
+            self.model({"domain": "editing"}),
+            self.plan("software_focus", "project_size", "media_resolution", "editing_effects"),
+        ]
+        result = survey.generate_dynamic_questions("sử dụng edit video chuyên nghiệp", budget=35000000, personalized=True)
+        self.assertTrue(result["is_valid"])
+        self.assertEqual(result["source"], "llm")
+        self.assertEqual(len(result["questions"]), 4)
+
+    def test_editing_round_two_uses_classification_from_round_one(self):
+        previous = {"project_size": {"value": "large", "answer": "Dự án lớn"}}
+        self.post.side_effect = [self.plan("media_resolution", "editing_effects", "storage_capacity")]
+        result = survey.generate_dynamic_questions("sử dụng edit video chuyên nghiệp", budget=35000000,
+                                                   step=2, previous_answers=previous, previous_domain="editing")
+        self.assertEqual(result["source"], "llm")
+        self.assertEqual(len(result["questions"]), 3)
+        self.assertEqual(self.sent(0)["tra_loi_truoc"], previous)
+        self.post.assert_called_once()
 
     def test_invalid_input_is_reviewed_by_model(self):
         self.post.side_effect = [self.model({"domain":"invalid","known":[]})]
         self.assertFalse(survey.generate_dynamic_questions("viết thơ tình")["is_valid"])
         self.assertEqual(self.post.call_count,1)
+
+    def test_round_two_recovers_from_transient_model_failures(self):
+        self.post.side_effect = [
+            self.model({"domain": "retail", "known": []}),
+            survey.requests.Timeout("primary timed out"),
+            survey.requests.ConnectionError("fallback disconnected"),
+            self.plan("peak_load", "storage_growth", "ram_expansion"),
+        ]
+        previous = {"retail_camera": {"topic": "retail_camera", "value": "continuous", "answer": "Có, cả ngày"}}
+        result = survey.generate_dynamic_questions("Quản lý quán cà phê", previous_answers=previous, step=2)
+        self.assertEqual(result["source"], "llm")
+        self.assertEqual(len(result["questions"]), 3)
+        self.assertEqual(self.sent(-1)["tra_loi_truoc"], previous)
+
+    def test_retail_round_two_can_ask_about_the_second_display_after_a_sparse_response(self):
+        previous = {"monitor_count": {"value": "two", "answer": "Hai màn hình"}}
+        self.post.side_effect = [
+            self.model({"domain": "retail", "known": list(survey.SURVEY["questions"])}),
+            self.plan("retail_report_exports"),
+            self.plan("retail_report_exports"),
+            self.plan("retail_secondary_display", "peak_load"),
+        ]
+        result = survey.generate_dynamic_questions("Quản lý quán cà phê", previous_answers=previous, step=2)
+        self.assertEqual(result["source"], "llm")
+        self.assertEqual({q["id"] for q in result["questions"]},
+                         {"retail_report_exports", "retail_secondary_display", "peak_load"})
+        self.assertEqual(self.sent(-1)["so_cau_can_bo_sung"], 2)
 
     def test_empty_input_cannot_start_survey(self):
         self.assertFalse(survey.generate_dynamic_questions(" ")["is_valid"])

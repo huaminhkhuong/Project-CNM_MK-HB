@@ -1,3 +1,10 @@
+type AiSystemConfigInput = {
+  provider?: string; model?: string; apiKey?: string; fallbackProvider?: string;
+  fallbackModel?: string; fallbackApiKey?: string; autoFailover?: boolean;
+  providerKeys?: Record<string, string>; temperature?: number; maxTokens?: number;
+  maxCatalogProducts?: number; retrievalMode?: string;
+};
+
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
@@ -360,7 +367,9 @@ const DEFAULT_RULES = [
   }
 ];
 
-class AiRuleService {
+export class AiRuleService {
+  private store: any;
+  private _hitFlushTimer: ReturnType<typeof setTimeout> | null = null;
   constructor() {
     this.store = null;
     this.loadStore();
@@ -422,7 +431,9 @@ class AiRuleService {
         if (providerKeys.groq) process.env.GROQ_API_KEY = providerKeys.groq;
         if (providerKeys.openai) process.env.OPENAI_API_KEY = providerKeys.openai;
 
-        const syncPayload = {
+        const syncPayload: Omit<AiSystemConfigInput, "provider" | "providerKeys"> & {
+          provider: string; providerKeys: Record<string, string>;
+        } = {
           provider: sysCfg.provider || "gemini",
           model: resolvedModel,
           fallbackProvider: sysCfg.fallbackProvider !== undefined ? sysCfg.fallbackProvider : "groq",
@@ -437,7 +448,7 @@ class AiRuleService {
         }
         unifiedLlmService.configure(syncPayload);
       } catch (_syncErr) {}
-    } catch (err) {
+    } catch (err: any) {
       console.warn("[AiRuleService] Failed to load store from disk, using defaults:", err.message);
       this.store = {
         rules: DEFAULT_RULES,
@@ -468,12 +479,12 @@ class AiRuleService {
         providerKeys: encryptedProviderKeys
       };
       fs.writeFileSync(STORE_PATH, JSON.stringify(diskPayload, null, 2), "utf-8");
-    } catch (err) {
+    } catch (err: any) {
       console.error("[AiRuleService] Failed to save store to disk:", err);
     }
   }
 
-  getAllRules(query = {}) {
+  getAllRules(query: { scope?: string; action?: string; search?: string } = {}) {
     let list = [...(this.store.rules || [])];
     if (query.scope && query.scope !== "ALL") {
       list = list.filter((r) => r.scope === query.scope || r.scope === "GLOBAL");
@@ -632,7 +643,7 @@ class AiRuleService {
   /**
    * Cập nhật cấu hình hệ thống AI từ trang Quản trị Admin (hỗ trợ lưu riêng key từng Provider + Auto-Failover).
    */
-  updateSystemConfig(newConfig = {}) {
+  updateSystemConfig(newConfig: AiSystemConfigInput = {}) {
     if (!this.store.systemConfig) {
       this.store.systemConfig = { ...DEFAULT_SYSTEM_CONFIG };
     }
@@ -756,7 +767,7 @@ class AiRuleService {
    * @param {object} extraData Dữ liệu phụ trợ (ví dụ: budget, buildItems)
    * @returns {{ handled: boolean, action: string, reply?: string, reason?: string, promptInjections?: string[], matchedRule?: object }}
    */
-  evaluateInput(scope, rawText = "", extraData = {}) {
+  evaluateInput(scope, rawText = "", extraData: { budget?: number; targetBudget?: number } = {}) {
     const text = String(rawText || "").trim();
     const normalizedText = normalizeVietnamese(text);
     const cleanedText = cleanSearchText(text);
@@ -880,9 +891,4 @@ class AiRuleService {
   }
 }
 
-const aiRuleService = new AiRuleService();
-
-module.exports = {
-  aiRuleService,
-  AiRuleService
-};
+export const aiRuleService = new AiRuleService();

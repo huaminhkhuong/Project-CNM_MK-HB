@@ -2,6 +2,17 @@
 // similar name cannot inherit a different product's electrical specifications.
 type ModelSheet = { names: string[]; url: string; fields: Record<string, string> };
 export const builderModelSheets: ModelSheet[] = [
+  { names: ["Mainboard Gigabyte A520M-K V2", "Mainboard Gigabyte A520M K V2"],
+    url: "https://www.gigabyte.com/Motherboard/A520M-K-V2-rev-10/sp",
+    fields: { socket: "AM4", ram_type: "DDR4", ram_slots: "2", form_factor: "mATX",
+      m2_slots: "1", nvme_m2_slots: "1", nvme_m2_sizes: "2280" } },
+  { names: ["Card màn hình NVIDIA RTX A5000"],
+    url: "https://www.nvidia.com/en-us/products/workstations/rtx-a5000/",
+    fields: { vram: "24GB", tdp: "230W", gpu_length: "267mm", power_connectors: "1x 8-pin",
+      max_displays: "4", hdmi_outputs: "0", video_outputs: "4 x DisplayPort 1.4a" } },
+  { names: ["Mainboard ASUS PRIME H610M-F WIFI D4"],
+    url: "https://dlcdnets.asus.com/pub/ASUS/mb/LGA1700/PRIME_H610M-F_WIFI_D4/E25670_PRIME_H610M-F_WIFI_D4_EM_WEB.pdf",
+    fields: { socket: "LGA1700", ram_type: "DDR4", ram_slots: "2", form_factor: "mATX", hdmi_outputs: "2" } },
   { names: ["Card màn hình MSI RTX 3050 VENTUS 2X XS 8G OC"],
     url: "https://www.msi.com/Graphics-Card/GeForce-RTX-3050-VENTUS-2X-XS-8G-OC/Specification",
     fields: { power_connectors: "1x 6-pin", gpu_length: "205mm", recommended_psu: "500", max_displays: "3", hdmi_outputs: "1", tdp: "115W" } },
@@ -30,9 +41,18 @@ export const builderModelSheets: ModelSheet[] = [
     url: "https://www.msi.com/Graphics-Card/GeForce-RTX-3060-VENTUS-2X-12G-OC/Specification",
     fields: { power_connectors: "1x 8-pin", gpu_length: "235mm", recommended_psu: "550", tdp: "170W", max_displays: "4", hdmi_outputs: "1" } },
   { names: ["Mainboard ASROCK B550M PRO4", "Mainboard ASROCK B550M PRO4 (AMD B550, Socket AM4, m-ATX, 4 khe RAM DDR4)"],
-    url: "https://download.asrock.com/Manual/B550M%20Pro4.pdf",
-    fields: { max_displays: "3", hdmi_outputs: "1", ram_slots: "4", ram_type: "DDR4", form_factor: "mATX",
-      "bios_min:ryzen 7 5700g": "P1.80", bios_source: "https://www.asrock.com/support/cpu.us.asp?s=AM4&u=664" } },
+    url: "https://www.asrock.com/mb/AMD/B550M%20Pro4/index.asp",
+    fields: { socket: "AM4", max_displays: "3", hdmi_outputs: "1", ram_slots: "4", ram_type: "DDR4", form_factor: "mATX",
+      m2_slots: "2", nvme_m2_slots: "2", nvme_m2_sizes: "2280",
+      "bios_min:ryzen 7 5700g": "P1.80", "bios_min:ryzen 5 5600g": "P1.80",
+      "bios_min:ryzen 5 5600x": "P1.20", "bios_min:ryzen 5 5500": "P2.30",
+      "bios_min:ryzen 7 5700x": "P2.30", "bios_min:ryzen 5 5600gt": "P3.20",
+      "bios_min:ryzen 5 5500gt": "P3.20", "bios_min:ryzen 5 4600g": "All",
+      bios_source: "https://www.asrock.com/support/cpu.asp?s=AM4" } },
+  { names: ["Mainboard ASROCK B760M-HDV/M.2 D4"],
+    url: "https://www.asrock.com/mb/Intel/B760M-HDVM.2%20D4/",
+    fields: { socket: "LGA1700", video_outputs: "HDMI, DisplayPort, D-Sub", hdmi_outputs: "1",
+      ram_slots: "2", ram_type: "DDR4", form_factor: "mATX" } },
   { names: ["Nguồn máy tính MSI MAG A550BNL 550W", "Nguồn máy tính MSI MAG A550BNL 550W ( 80 Plus Bronze/Màu Đen)"],
     url: "https://www.msi.com/Power-Supply/MAG-A550BNL/Specification",
     fields: { pcie_6plus2: "2", pcie_16pin: "0" } },
@@ -59,7 +79,8 @@ export function modelSheet(name: string) {
 export function cpuBiosCheck(cpuName: string, board: Record<string, string>) {
   const model = cpuName.toLowerCase().match(/\b(?:ryzen\s+[3579]\s+\d{4}[a-z0-9]*|core\s+i[3579]-\d{4,5}[a-z]*)\b/)?.[0];
   const minimum = board["bios_min:" + model];
-  if (!minimum) return { status: "unknown", detail: "Chưa có bảng đối chiếu phiên bản BIOS cho đúng cặp CPU và bo này. Kiểm tra danh sách hỗ trợ CPU trước khi lắp." };
+  if (!minimum) return { status: "unknown", detail: "Danh mục chưa có yêu cầu BIOS đã đối chiếu với hãng cho cặp CPU và bo mạch này." };
+  if (/^all$/i.test(minimum)) return { status: "pass", detail: `${model!.toUpperCase()} được hãng hỗ trợ với mọi phiên bản BIOS của mẫu bo này.` };
   // Compare only the manufacturer's stable Pmajor.minor format.
   const version = (s: string) => {
     const match = /^P?(\d+)\.(\d{2})$/i.exec(s?.trim());
@@ -68,8 +89,9 @@ export function cpuBiosCheck(cpuName: string, board: Record<string, string>) {
   const installed = version(board.bios_version);
   const required = version(minimum);
   const status = installed === undefined || required === undefined ? "unknown" : installed >= required ? "pass" : "fail";
-  return { status, detail: `${model.toUpperCase()} yêu cầu BIOS từ ${minimum}. ` +
-    (installed === undefined ? "Cần xác nhận phiên bản trên bo trước khi lắp." : `BIOS của bo: ${board.bios_version}.`) };
+  return { status, minimum, detail: `${model!.toUpperCase()} yêu cầu BIOS từ ${minimum} theo bảng hỗ trợ của hãng. ` +
+    (installed === undefined ? "Kho chưa có phiên bản BIOS của bo mạch thực tế. Kỹ thuật viên cần đối chiếu trước khi lắp." :
+      `Phiên bản BIOS ghi nhận trong kho: ${board.bios_version}.`) };
 }
 
 export function gpuPowerConnection(gpu: Record<string, string>, psu: Record<string, string>) {
