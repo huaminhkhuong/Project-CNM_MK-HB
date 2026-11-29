@@ -124,7 +124,9 @@ export function AiBuildAuditModal({
   isOpen,
   onClose,
   currentBuild,
-  onApplyReplacement
+  onApplyReplacement,
+  onRefreshBuild,
+  requiresAuditQuote
 }) {
   const [activeTab, setActiveTab] = useState("audit"); // "audit" | "chat"
   const [isAuditing, setIsAuditing] = useState(false);
@@ -133,6 +135,9 @@ export function AiBuildAuditModal({
   const [auditError, setAuditError] = useState(null);
   const [applyingAlternative, setApplyingAlternative] = useState(null);
   const [replacementError, setReplacementError] = useState(null);
+  const [refreshingQuote, setRefreshingQuote] = useState(false);
+  const [refreshCount, setRefreshCount] = useState(0);
+  const [reportKey, setReportKey] = useState(null);
 
   // Chat state
   const [chatMessages, setChatMessages] = useState([]);
@@ -156,13 +161,20 @@ export function AiBuildAuditModal({
   const useCase = currentBuild?.useCase || currentBuild?.purpose || "gaming";
   const resolution = currentBuild?.resolution || "1080p";
 
-  const buildKey = JSON.stringify(buildItems.map(item => [item.componentType, item.variantId, item.quantity, item.unitPrice]));
+  const buildKey = JSON.stringify([currentBuild?.id, targetBudget, useCase, resolution,
+    buildItems.map(item => [item.componentType, item.variantId, item.quantity, item.unitPrice])]);
 
   // Trigger Audit when modal opens or the selected configuration changes.
   useEffect(() => {
     if (isOpen && buildItems.length > 0) runAudit();
+    else if (isOpen) {
+      setAuditResult(null);
+      setStreamedReport("");
+      setIsAuditing(false);
+      setAuditError("Cấu hình hiện chưa có linh kiện để đánh giá.");
+    }
     return () => abortControllerRef.current?.abort();
-  }, [isOpen, buildKey]);
+  }, [isOpen, buildKey, refreshCount]);
 
   // Auto-scroll chat
   useEffect(() => {
@@ -182,6 +194,7 @@ export function AiBuildAuditModal({
     setStreamedReport("");
     setAuditResult(null);
     setAuditError(null);
+    setReplacementError(null);
 
     const formattedBuildItems = buildItems.map((item) => ({
       componentType: item.componentType || item.type,
@@ -196,6 +209,7 @@ export function AiBuildAuditModal({
     await streamAiResponse(
       "/pc-builder/ai-audit-stream",
       {
+        buildId: requiresAuditQuote ? Number(currentBuild?.id) : undefined,
         buildItems: formattedBuildItems,
         targetBudget,
         useCase,
@@ -209,6 +223,7 @@ export function AiBuildAuditModal({
         onDone: (result) => {
           setIsAuditing(false);
           setAuditResult(result);
+          setReportKey(buildKey);
         },
         onError: (err) => {
           setIsAuditing(false);
@@ -216,6 +231,34 @@ export function AiBuildAuditModal({
         }
       }
     );
+  };
+
+  const refreshReplacementQuote = async () => {
+    setRefreshingQuote(true);
+    try {
+      if (onRefreshBuild && !await onRefreshBuild()) throw new Error("Không thể tải lại cấu hình. Hãy thử cập nhật báo giá lần nữa.");
+      setRefreshCount(count => count + 1);
+    } catch (err) {
+      setReplacementError(error => error && { ...error, message: err.message });
+    } finally {
+      setRefreshingQuote(false);
+    }
+  };
+
+  const applyAuditAlternative = async (slot, product, price) => {
+    setApplyingAlternative(product.variantId);
+    setReplacementError(null);
+    try {
+      if (product.auditQuote?.expiresAt <= Date.now()) throw new Error("Báo giá đã hết hiệu lực. Hãy cập nhật báo giá.");
+      if (!await onApplyReplacement(slot, product, { variant_id: product.variantId, price, stock: product.stock })) {
+        throw new Error("Chưa thể áp dụng phương án. Hãy cập nhật báo giá.");
+      }
+    } catch (error) {
+      setReplacementError({ slot, variantId: product.variantId,
+        message: error.response?.data?.message || error.message || "Chưa thể áp dụng phương án. Hãy cập nhật báo giá." });
+    } finally {
+      setApplyingAlternative(null);
+    }
   };
 
   const handleSendMessage = async (customText = null) => {
@@ -523,8 +566,8 @@ export function AiBuildAuditModal({
             </span>}
 
             <button
-              onClick={runAudit}
-              disabled={isAuditing}
+              onClick={replacementError ? refreshReplacementQuote : runAudit}
+              disabled={isAuditing || refreshingQuote || applyingAlternative !== null || buildItems.length === 0}
               style={{
                 padding: "6px 12px",
                 backgroundColor: "#ffffff",
@@ -715,13 +758,21 @@ export function AiBuildAuditModal({
                             </div>
                           )}
 
+                          {issue.keepCurrentBoard && (
+                            <details style={{ padding: "10px 12px", marginBottom: "12px", borderRadius: "8px", backgroundColor: "#f0f9ff", color: "#0f3e5c", fontSize: "13px" }}>
+                              <summary style={{ cursor: "pointer", fontWeight: 700 }}>Giữ bo hiện tại và xác nhận BIOS</summary>
+                              <p>{issue.keepCurrentBoard.detail}</p>
+                              <p>{issue.keepCurrentBoard.guidance}</p>
+                              <strong>Chênh lệch giá linh kiện 0 ₫</strong>
+                            </details>
+                          )}
+
                           {/* DANH SÁCH LINH KIỆN THẬT ĐƯỢC TỰ ĐỘNG LỌC TỪ KHO HÀNG */}
                           {issue.suggestedProducts && issue.suggestedProducts.length > 0 ? (
                             <div>
                               <div style={{ fontSize: "12px", fontWeight: 700, color: "#334155", marginBottom: "8px" }}>
                                 Phương án thay thế trong kho
                               </div>
-                              {replacementError?.slot === issue.componentType && <p role="alert" style={{ color: "#b91c1c" }}>{replacementError.message}</p>}
                               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "10px" }}>
                                 {issue.suggestedProducts.map((prod) => {
                                   const pPrice = getProductPrice(prod);
@@ -730,6 +781,8 @@ export function AiBuildAuditModal({
                                   const imgSrc = resolveProductImage(prod);
                                   const difference = prod.priceDifference ?? (pPrice * (prod.quantity || 1) - unitPrice * currentQuantity);
                                   const alternativeTotal = prod.newTotal ?? totalPrice + difference;
+                                  const failedQuote = replacementError?.slot === issue.componentType && replacementError.variantId === prod.variantId;
+                                  const needsRefresh = failedQuote || (requiresAuditQuote && !prod.auditQuote);
 
                                   return (
                                     <div
@@ -787,22 +840,12 @@ export function AiBuildAuditModal({
                                       </div>
                                       {prod.comparison && <small>{prod.comparison}</small>}
                                       {prod.condition && <small style={{ color: "#92400e" }}>{prod.condition}</small>}
+                                      {failedQuote && <small role="alert" style={{ color: "#b91c1c" }}>{replacementError.message}</small>}
 
                                       <button
-                                        disabled={applyingAlternative !== null || !onApplyReplacement}
-                                        onClick={async () => {
-                                          setApplyingAlternative(prod.variantId);
-                                          setReplacementError(null);
-                                          try {
-                                            const applied = await onApplyReplacement(issue.componentType, prod, {
-                                              variant_id: prod.variantId, price: pPrice, stock: prod.stock
-                                            });
-                                            if (!applied) setReplacementError({ slot: issue.componentType,
-                                              message: "Chưa thể áp dụng phương án. Hãy thẩm định lại để kiểm tra giá, tồn kho và tương thích." });
-                                          } finally {
-                                            setApplyingAlternative(null);
-                                          }
-                                        }}
+                                        disabled={applyingAlternative !== null || refreshingQuote || reportKey !== buildKey ||
+                                          (!needsRefresh && (replacementError !== null || !onApplyReplacement))}
+                                        onClick={() => needsRefresh ? refreshReplacementQuote() : applyAuditAlternative(issue.componentType, prod, pPrice)}
                                         style={{
                                           width: "100%",
                                           padding: "6px 10px",
@@ -819,7 +862,8 @@ export function AiBuildAuditModal({
                                           gap: "6px"
                                         }}
                                       >
-                                        <span>{applyingAlternative === prod.variantId ? "Đang áp dụng…" : prod.overBudget > 0
+                                        <span>{needsRefresh ? (refreshingQuote ? "Đang cập nhật…" : "Cập nhật báo giá") :
+                                          applyingAlternative === prod.variantId ? "Đang áp dụng…" : prod.overBudget > 0
                                           ? `Áp dụng · Vượt ${formatCurrency(prod.overBudget)} ₫`
                                           : "Áp dụng phương án này"}</span>
                                       </button>

@@ -50,6 +50,26 @@ export interface Build {
   components: Record<string, BuildItem>;
 }
 
+const auditQuoteSchema = z.object({
+  token: z.string().regex(/^[0-9a-f]{64}$/),
+  total: z.number().positive(),
+  budget: z.number().nonnegative().max(250_000_000),
+  expiresAt: z.number().int().positive()
+});
+
+type AuditQuote = z.infer<typeof auditQuoteSchema>;
+type AuditSelection = { componentType: string; variantId: number; quantity: number };
+
+function signAuditQuote(buildId: number, current: AuditSelection[], proposed: (AuditSelection & { price: number })[],
+  quote: Omit<AuditQuote, "token">) {
+  const bySlot = (a: AuditSelection, b: AuditSelection) => a.componentType.localeCompare(b.componentType);
+  const original = [...current].sort(bySlot).map(item => [item.componentType, item.variantId, item.quantity]);
+  const replacement = [...proposed].sort(bySlot).map(item => [item.componentType, item.variantId, item.quantity, item.price]);
+  return crypto.createHmac("sha256", env.jwtAccessSecret)
+    .update(JSON.stringify(["pc-builder-audit-quote", buildId, original, replacement, quote.total, quote.budget, quote.expiresAt]))
+    .digest("hex");
+}
+
 /**
  * Service to manage PC Builder business logic.
  * Handles build creation, item management, multi-candidate recommendations, and compatibility checks.
@@ -283,7 +303,8 @@ class PcBuilderService {
 
   async applyProposal(userId: number, requestedId: string, payload: unknown): Promise<Build> {
     const schema = z.object({
-      acceptedTotal: z.number().int().positive().optional(),
+      acceptedTotal: z.number().positive().optional(),
+      auditQuote: auditQuoteSchema.optional(),
       name: z.string().trim().max(150).optional(),
       requirements: z.object({
         budget: z.number().positive().max(250000000),
@@ -304,7 +325,7 @@ class PcBuilderService {
     });
     const parsed = schema.safeParse(payload);
     if (!parsed.success) throw createError("Đề xuất thiếu mã sản phẩm, SKU, giá hoặc số lượng hợp lệ.", 400);
-    const { items, name, requirements } = parsed.data;
+    const { items, name, requirements, auditQuote, acceptedTotal } = parsed.data;
     if (new Set(items.map(i => i.componentType)).size !== items.length) throw createError("Trùng vị trí linh kiện.", 400);
     const connection = await getDbPool().getConnection();
     try {
@@ -324,6 +345,20 @@ class PcBuilderService {
       const [builds] = await connection.execute<RowDataPacket[]>(
         "SELECT id, user_id AS userId, name, created_at AS createdAt FROM pc_builds WHERE id = ? AND user_id = ? FOR UPDATE", [id, userId]);
       if (!builds.length) throw createError("Không tìm thấy cấu hình.", 404);
+      const [existing] = await connection.execute<RowDataPacket[]>(
+        "SELECT component_type, sku_id, quantity FROM pc_build_items WHERE build_id = ? FOR UPDATE", [id]);
+      if (auditQuote) {
+        const original = existing.map(row => ({ componentType: row.component_type, variantId: Number(row.sku_id), quantity: Number(row.quantity) }));
+        const proposed = items.map(item => ({ componentType: item.componentType, variantId: item.productVariantId,
+          quantity: item.quantity, price: item.expectedPrice }));
+        const signature = signAuditQuote(id, original, proposed, auditQuote);
+        const total = proposed.reduce((sum, item) => sum + Math.round(item.price * 100) * item.quantity, 0) / 100;
+        if (auditQuote.expiresAt <= Date.now() || total !== auditQuote.total ||
+          !crypto.timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(auditQuote.token, "hex")))
+          throw createError("Báo giá đã hết hiệu lực hoặc cấu hình đã thay đổi. Hãy cập nhật báo giá.", 409);
+        if (auditQuote.budget > 0 && total > auditQuote.budget && acceptedTotal !== total)
+          throw createError("Hãy xác nhận tổng tiền vượt ngân sách của phương án này.", 422);
+      }
       const skuIds = items.map(i => i.productVariantId);
       const [skus] = await connection.query<RowDataPacket[]>(
         "SELECT s.id, s.product_id, s.stock, s.price, c.name AS category FROM product_skus s JOIN products p ON p.id=s.product_id JOIN categories c ON c.id=p.category_id WHERE s.id IN (?) AND s.is_active=1 AND p.is_active=1 ORDER BY s.id FOR UPDATE",
@@ -353,8 +388,6 @@ class PcBuilderService {
           if (issues.length) throw createError(issues.join(" "), 422);
         }
       }
-      const [existing] = await connection.execute<RowDataPacket[]>(
-        "SELECT component_type, sku_id, quantity FROM pc_build_items WHERE build_id = ? FOR UPDATE", [id]);
       const unchanged = existing.length === items.length && items.every(item => existing.some(row =>
         row.component_type === item.componentType && row.sku_id === item.productVariantId && row.quantity === item.quantity));
       if (!unchanged) {
@@ -3069,9 +3102,9 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       if (componentType === "case") comparison = `${includedCaseFans(part)} quạt đi kèm. Khoảng trống lắp GPU ${part.specs.case_gpu_clearance}.`;
       const replacementPrice = part.price * quantity;
       const priceDifference = replacementPrice - currentPart.price * current.quantity;
-      const newTotal = total + priceDifference;
+      const newTotal = Math.round((total + priceDifference) * 100) / 100;
       return [{ ...part, quantity, replacementPrice, priceDifference, newTotal, comparison, condition,
-        overBudget: budget > 0 ? Math.max(0, newTotal - budget) : 0 }];
+        overBudget: budget > 0 ? Math.max(0, Math.round((newTotal - budget) * 100) / 100) : 0 }];
     }).sort((a, b) => a.overBudget - b.overBudget || a.newTotal - b.newTotal);
 
     const verified: typeof candidates = [];
@@ -3104,7 +3137,9 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
   ): Promise<void> {
     const buildItems: any[] = Array.isArray(payload.buildItems) ? payload.buildItems : [];
     const componentsMap: Record<string, any> = payload.componentsMap || {};
-    const targetBudget = Number(payload.targetBudget || payload.budget || 0);
+    const requestedBudget = Number(payload.targetBudget || payload.budget || 0);
+    const targetBudget = requestedBudget > 0 && requestedBudget <= 250_000_000 ? Math.round(requestedBudget * 100) / 100 : 0;
+    const buildId = z.number().int().positive().safeParse(payload.buildId);
     const useCase = String(payload.useCase || payload.purpose || "gaming").toLowerCase();
     const resolution = String(payload.resolution || "1080p").toLowerCase();
 
@@ -3153,6 +3188,13 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       const verified = this.verifiedAuditAlternatives(type, selection, inventory, rows, rules, targetBudget, useCase);
       if (verified.length) alternatives.set(type, verified);
     }
+    const cpu = inventory.get(selection.find(item => item.componentType === "cpu")?.variantId ?? 0);
+    const board = inventory.get(selection.find(item => item.componentType === "mainboard")?.variantId ?? 0);
+    const bios = cpu && board && this.getCpuSocket(cpu) && this.getCpuSocket(cpu) === this.getMainboardSocket(board)
+      ? cpuBiosCheck(cpu.name, board.specs) : undefined;
+    const keepCurrentBoard = bios && bios.status !== "pass" && (bios.minimum || alternatives.has("mainboard"))
+      ? { detail: bios.detail, guidance: "Nhờ kỹ thuật viên xác nhận đúng phiên bản bo, kiểm tra CPU có được hỗ trợ và cập nhật BIOS nếu cần trước khi lắp." }
+      : undefined;
     const auditSchema = z.object({
       auditScore: z.number().min(0).max(100),
       status: z.enum(["EXCELLENT", "GOOD", "NEEDS_OPTIMIZATION", "CRITICAL_ISSUE"]),
@@ -3178,6 +3220,7 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
     const prompt = JSON.stringify({
       nhuCau: useCase, doPhanGiai: resolution, nganSach: targetBudget,
       tongTien: descriptions.reduce((sum, item) => sum + item.totalPrice, 0), linhKien: descriptions,
+      giuBoMachHienTai: keepCurrentBoard,
       goiYDaKiemTra: [...alternatives.entries()].map(([loai, options]) => ({ loai, options: options.map(part => ({
         name: part.name, quantity: part.quantity, price: part.price, newTotal: part.newTotal,
         comparison: part.comparison, condition: part.condition
@@ -3202,8 +3245,9 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
           psu: "Có nguồn thay thế với thông số công suất và hiệu suất đã ghi nhận."
         } as const;
         for (const componentType of ["mainboard", "storage", "psu"] as const) {
-          if (alternatives.has(componentType) && !auditedIssues.some(issue => issue.componentType === componentType)) {
-            auditedIssues.push({ componentType, severity: "low", problem: reasons[componentType],
+          const boardCheck = componentType === "mainboard" ? keepCurrentBoard : undefined;
+          if ((alternatives.has(componentType) || boardCheck) && !auditedIssues.some(issue => issue.componentType === componentType)) {
+            auditedIssues.push({ componentType, severity: "low", problem: boardCheck ? "Cần xác nhận BIOS của bo mạch đang chọn." : reasons[componentType],
               advice: "So sánh thông số và tổng giá trước khi áp dụng." });
           }
         }
@@ -3214,7 +3258,15 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
             ? `Bộ RAM đang dùng gồm ${current.ram.sticks} thanh, tổng ${current.ram.capacityGb} GB. Có phương án cùng dung lượng với giá thấp hơn.`
             : issue.problem;
           return [{ ...issue, problem, currentName: current.name, targetCriteria: { advice: issue.advice },
-            suggestedProducts: (alternatives.get(issue.componentType) || []).map(part => ({ ...part, auditVerified: true })) }];
+            keepCurrentBoard: issue.componentType === "mainboard" ? keepCurrentBoard : undefined,
+            suggestedProducts: (alternatives.get(issue.componentType) || []).map(part => {
+              const quote = { total: part.newTotal, budget: targetBudget, expiresAt: Date.now() + 10 * 60_000 };
+              const proposed = selection.map(item => item.componentType === issue.componentType
+                ? { ...item, variantId: part.variantId, quantity: part.quantity, price: part.price }
+                : { ...item, price: inventory.get(item.variantId)!.price });
+              return { ...part, auditVerified: true, auditQuote: buildId.success
+                ? { ...quote, token: signAuditQuote(buildId.data, selection, proposed, quote) } : undefined };
+            }) }];
         });
         onChunk(audit.report);
         sendEvent({ ...audit, type: "done", source: "llm", issues });

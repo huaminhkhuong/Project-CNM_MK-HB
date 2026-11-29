@@ -51,24 +51,37 @@ for (const stalePrice of [false, true]) test(stalePrice
     [type, { product, quantity: 1, variant: { id: product.skuId, price: product.price } }]));
   const current = { id: 42, components, totalPrice: baseTotal };
   const auditedStorage: number[] = [];
+  let refreshed = false;
+  const quoteFor = (total: number) => ({ token: String(total).padStart(64, "0"), total, budget, expiresAt: Date.now() + 60_000 });
   await page.addInitScript(session => localStorage.setItem("cnm_auth", JSON.stringify(session)), { accessToken: "qa-session", user });
   await page.route("**/api/**", async route => {
     const request = route.request();
     const url = new URL(request.url()).pathname;
     if (url.endsWith("/ai-audit-stream")) {
-      const storageSku = request.postDataJSON().buildItems.find(item => item.componentType === "storage").variantId;
+      const { buildItems, buildId } = request.postDataJSON();
+      expect(buildId).toBe(current.id);
+      const storageSku = buildItems.find(item => item.componentType === "storage").variantId;
       auditedStorage.push(storageSku);
+      const newTotal = baseTotal + 300_000 + (refreshed ? 100_000 : 0);
       const event = { type: "done", source: "llm", auditScore: 85, status: "GOOD", report: "Máy đáp ứng nhu cầu.",
-        summary: "Có thể thay ổ hiện tại bằng NVMe.", issues: storageSku === next.skuId ? [] : [{ componentType: "storage", severity: "low",
+        summary: "Có thể thay ổ hiện tại bằng NVMe.", issues: storageSku === next.skuId ? [] : [{ componentType: "mainboard", severity: "low",
+          problem: "Cần xác nhận BIOS.", keepCurrentBoard: { detail: "Ryzen 7 5700G yêu cầu BIOS từ P1.80.", guidance: "Kỹ thuật viên kiểm tra trước khi lắp." }
+        }, { componentType: "storage", severity: "low",
           currentName: original.name, problem: "Có khe lưu trữ NVMe.", suggestedProducts: [{ ...next, variantId: next.skuId,
-            auditVerified: true, quantity: 1, newTotal: baseTotal + 300_000, priceDifference: 300_000, overBudget: 100_000,
+            auditVerified: true, quantity: 1, newTotal, priceDifference: 300_000, overBudget: newTotal - budget, auditQuote: quoteFor(newTotal),
             comparison: "NVMe M.2 2280, dung lượng 1 TB." }] }] };
       return route.fulfill({ contentType: "text/event-stream", body: "data: " + JSON.stringify(event) + "\n\n" });
     }
     if (url.endsWith("/items") && request.method() === "PUT") {
-      if (stalePrice) return route.fulfill({ status: 409, json: { success: false, message: "Giá, tồn kho hoặc SKU đã thay đổi." } });
-      return route.fulfill({ json: { success: true, data: { ...current, totalPrice: baseTotal + 300_000,
+      if (stalePrice && !refreshed) return route.fulfill({ status: 409, json: { success: false, message: "Giá, tồn kho hoặc SKU đã thay đổi." } });
+      return route.fulfill({ json: { success: true, data: { ...current, totalPrice: baseTotal + 300_000 + (refreshed ? 100_000 : 0),
         components: { ...components, storage: { product: next, quantity: 1, variant: { id: next.skuId, price: next.price } } } } } });
+    }
+    if (url.endsWith("/pc-builder/42") && request.method() === "GET") {
+      refreshed = true;
+      const psu = components.psu;
+      return route.fulfill({ json: { success: true, data: { ...current, totalPrice: baseTotal + 100_000,
+        components: { ...components, psu: { ...psu, variant: { ...psu.variant, price: psu.variant.price + 100_000 } } } } } });
     }
     return route.fulfill({ json: { success: true, data: url.endsWith("/pc-builder/current") ? current : url.endsWith("/auth/me") ? user : [] } });
   });
@@ -76,14 +89,25 @@ for (const stalePrice of [false, true]) test(stalePrice
   await expect(page.locator(".builder-workspace-total")).toContainText("19.800.000");
   await page.getByRole("button", { name: "Đánh giá cấu hình hiện tại", exact: true }).click();
   await expect(page.getByText("Thêm 300.000 ₫ · Tổng bộ 20.100.000 ₫", { exact: true })).toBeVisible();
+  await page.getByText("Giữ bo hiện tại và xác nhận BIOS", { exact: true }).click();
+  await expect(page.getByText("Chênh lệch giá linh kiện 0 ₫")).toBeVisible();
   const request = page.waitForRequest(req => req.method() === "PUT" && req.url().endsWith("/items"));
   await page.getByRole("button", { name: "Áp dụng · Vượt 100.000 ₫", exact: true }).click();
-  expect((await request).postDataJSON().items).toContainEqual({
+  const payload = (await request).postDataJSON();
+  expect(payload).toMatchObject({ acceptedTotal: 20_100_000, auditQuote: { total: 20_100_000, budget } });
+  expect(payload.items).toContainEqual({
     componentType: "storage", productId: next.productId, productVariantId: next.skuId, quantity: 1, expectedPrice: next.price
   });
   if (stalePrice) {
-    await expect(page.getByRole("alert").filter({ hasText: "Chưa thể áp dụng phương án" })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "Giá, tồn kho hoặc SKU đã thay đổi" })).toBeVisible();
     await expect(page.locator(".builder-workspace-total")).toContainText("19.800.000");
+    await expect(page.getByRole("button", { name: "Áp dụng · Vượt 100.000 ₫", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Cập nhật báo giá", exact: true }).click();
+    await expect(page.getByText("Thêm 300.000 ₫ · Tổng bộ 20.200.000 ₫", { exact: true })).toBeVisible();
+    const freshRequest = page.waitForRequest(req => req.method() === "PUT" && req.url().endsWith("/items"));
+    await page.getByRole("button", { name: "Áp dụng · Vượt 200.000 ₫", exact: true }).click();
+    expect((await freshRequest).postDataJSON()).toMatchObject({ acceptedTotal: 20_200_000, auditQuote: { total: 20_200_000, budget } });
+    await expect(page.locator(".builder-workspace-total")).toContainText("20.200.000");
   } else {
     await expect(page.locator(".builder-workspace-total")).toContainText("20.100.000");
     await expect.poll(() => auditedStorage).toContain(next.skuId);

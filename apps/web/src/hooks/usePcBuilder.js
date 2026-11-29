@@ -67,13 +67,13 @@ export function usePcBuilder(initialBuildName = "Cấu hình của tôi") {
     setError(msg);
   }, []);
 
-  const fetchCurrentBuild = useCallback(async () => {
+  const fetchCurrentBuild = useCallback(async (buildId) => {
     if (!isAuthenticated) {
       refreshGuestBuildState();
       return getActiveGuestBuild();
     }
     try {
-      const res = await httpClient.get("/pc-builder/current");
+      const res = await httpClient.get("/pc-builder/" + (buildId || "current"));
       const data = res?.data?.data || res?.data || res;
       if (data?.id) setBuild(data);
       return data;
@@ -184,7 +184,7 @@ export function usePcBuilder(initialBuildName = "Cấu hình của tôi") {
     }
   };
 
-  const batchApplyComponents = useCallback(async (entries, requirements, acceptedTotal) => {
+  const batchApplyComponents = useCallback(async (entries, requirements, acceptedTotal, auditQuote) => {
     setLoading(true);
     setError("");
     setSuccess("");
@@ -196,7 +196,7 @@ export function usePcBuilder(initialBuildName = "Cấu hình của tôi") {
           productVariantId: Number(variant.variant_id ?? variant.id),
           expectedPrice: Number(variant.price), quantity: Number(quantity ?? 1)
         }));
-        const response = await httpClient.put('/pc-builder/' + (build?.id || "current") + '/items', { name: buildName, items, requirements, acceptedTotal });
+        const response = await httpClient.put('/pc-builder/' + (build?.id || "current") + '/items', { name: buildName, items, requirements, acceptedTotal, auditQuote });
         setBuild(response.data.data);
       } else {
         const components = Object.fromEntries(entries.map(entry => [entry.componentType, entry]));
@@ -206,7 +206,7 @@ export function usePcBuilder(initialBuildName = "Cấu hình của tôi") {
       setCompatibility(null);
       return true;
     } catch (err) {
-      handleError(err, "Không thể lưu cấu hình đề xuất.");
+      if (!auditQuote) handleError(err, "Không thể lưu cấu hình đề xuất.");
       throw err;
     } finally {
       setLoading(false);

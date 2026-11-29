@@ -1857,12 +1857,17 @@ export function PcBuilderPage() {
         }
         return { componentType, product: { ...product, productId }, variant, quantity };
       }));
-      await actions.batchApplyComponents(entries, candidateBuild.requirements, candidateBuild.acceptedTotal);
+      if (candidateBuild.auditOffer && !isAuthenticated &&
+        entries.reduce((sum, entry) => sum + Math.round(Number(entry.variant.price) * 100) * entry.quantity, 0) / 100 !== candidateBuild.auditOffer.newTotal) {
+        throw new Error("Tổng tiền đã thay đổi. Hãy cập nhật báo giá.");
+      }
+      await actions.batchApplyComponents(entries, candidateBuild.requirements, candidateBuild.acceptedTotal, candidateBuild.auditOffer?.auditQuote);
       setActiveComponent("cpu");
       setSearchTerm("");
       setLocalMessage("Đã áp dụng " + entries.length + " linh kiện vào cấu hình.");
       return true;
     } catch (err) {
+      if (candidateBuild.auditOffer) throw err;
       const message = err.response?.data?.message || err.message || "Không thể áp dụng cấu hình.";
       actions.setError(message);
       setProposalModalData(prev => prev && ({
@@ -2699,10 +2704,11 @@ export function PcBuilderPage() {
         isOpen={isAuditModalOpen}
         onClose={() => setIsAuditModalOpen(false)}
         currentBuild={{
+          id: activeBuildId,
           items: Object.entries(selectedItems || {}).map(([type, entry]) => ({
             componentType: type,
             ...(entry?.product || entry),
-            unitPrice: getItemPrice(entry) / Number(entry.quantity || 1),
+            unitPrice: entry.unitPrice ?? getItemPrice(entry) / Number(entry.quantity || 1),
             quantity: Number(entry.quantity || 1),
             variantId: getVariantId(entry)
           })),
@@ -2711,12 +2717,15 @@ export function PcBuilderPage() {
           useCase: suggestionForm.purpose,
           resolution: suggestionForm.resolution
         }}
+        requiresAuditQuote={isAuthenticated}
+        onRefreshBuild={() => actions.refreshCurrentBuild(isAuthenticated ? activeBuildId : undefined)}
         onApplyReplacement={async (compType, product, variant) => {
           if (product.auditVerified) {
             const components = Object.fromEntries(Object.entries(selectedItems).map(([type, item]) => [
               type, type === compType ? { product, quantity: product.quantity } : item
             ]));
-            const applied = await handleApplyCandidateBuild({ components });
+            const applied = await handleApplyCandidateBuild({ components, auditOffer: product,
+              acceptedTotal: product.overBudget > 0 ? product.newTotal : undefined });
             if (applied) {
               setLocalMessage(`Đã thay linh kiện ${compType}. Tổng tiền đã cập nhật.`);
             }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app";
+import { getDbPool } from "../src/config/database";
 import { ragClientService } from "../src/modules/ai/rag-client.service";
 import { UnifiedLlmService, unifiedLlmService } from "../src/modules/ai/unified-llm.service";
 import { pcBuilderService } from "../src/modules/pc-builder/pc-builder.service";
@@ -37,6 +38,7 @@ test("audit offers an in-stock compatible upgrade with its price difference and 
   }));
   const events: any[] = [];
   await pcBuilderService.streamAiAuditBuild({
+    buildId: 42,
     targetBudget: 6_600_000,
     buildItems: [{ componentType: "cpu", variantId: 1 }, { componentType: "mainboard", variantId: 2 },
       { componentType: "storage", variantId: 3 }]
@@ -44,6 +46,49 @@ test("audit offers an in-stock compatible upgrade with its price difference and 
   const offers = events[0].issues.find(issue => issue.componentType === "storage").suggestedProducts;
   assert.deepEqual(offers.map(offer => [offer.variantId, offer.replacementPrice, offer.priceDifference, offer.newTotal, offer.overBudget]),
     [[4, 2_300_000, 310_000, 6_700_000, 100_000]]);
+  const auditQuote = offers[0].auditQuote;
+  assert.match(auditQuote.token, /^[0-9a-f]{64}$/);
+  const items = [products[0], products[1], products[3]].map((part, index) => ({
+    componentType: ["cpu", "mainboard", "storage"][index], productId: part.skuId, productVariantId: part.skuId,
+    expectedPrice: part.price, quantity: 1
+  }));
+  let persisted = [
+    { component_type: "cpu", sku_id: 1, quantity: 1 }, { component_type: "mainboard", sku_id: 2, quantity: 1 },
+    { component_type: "storage", sku_id: 3, quantity: 1 }
+  ];
+  let writes = 0;
+  let replacementStock = products[3].stock;
+  const connection = {
+    beginTransaction: async () => {}, rollback: async () => {}, commit: async () => {}, release: () => {},
+    execute: async (sql: string) => {
+      if (sql.startsWith("SELECT id, user_id")) return [[{ id: 42, userId: 21 }]];
+      if (sql.startsWith("SELECT component_type")) return [persisted];
+      if (sql.startsWith("DELETE")) { writes++; return []; }
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+    query: async (sql: string) => {
+      if (sql.startsWith("INSERT")) { writes++; return []; }
+      if (sql.startsWith("SELECT s.id")) return [products.map(part => ({ id: part.skuId, product_id: part.skuId,
+        price: part.price, stock: part.skuId === 4 ? replacementStock : part.stock, category: part.categoryName }))];
+      throw new Error(`Unexpected SQL: ${sql}`);
+    }
+  };
+  t.mock.method(getDbPool(), "getConnection", async () => connection);
+  t.mock.method(pcBuilderService, "getBuildItems", async () => []);
+  const rejected = (quote: typeof auditQuote, statusCode: number, acceptedTotal?: number) =>
+    assert.rejects(pcBuilderService.applyProposal(21, "42", { items, auditQuote: quote, acceptedTotal }), { statusCode });
+  await rejected(auditQuote, 422);
+  await rejected({ ...auditQuote, budget: 8_000_000 }, 409, auditQuote.total);
+  await rejected({ ...auditQuote, expiresAt: Date.now() - 1 }, 409, auditQuote.total);
+  persisted[1].quantity = 2;
+  await rejected(auditQuote, 409, auditQuote.total);
+  persisted[1].quantity = 1;
+  replacementStock = 0;
+  await rejected(auditQuote, 409, auditQuote.total);
+  assert.equal(writes, 0);
+  replacementStock = products[3].stock;
+  await pcBuilderService.applyProposal(21, "42", { items, auditQuote, acceptedTotal: auditQuote.total });
+  assert.equal(writes, 2);
 });
 
 test("audit retries incomplete JSON and includes the conclusion and actual RAM quantity", async t => {
