@@ -1,16 +1,56 @@
-import * as fs from "fs";
-import * as path from "path";
-import { normalizeVietnamese, cleanSearchText } from "./ai-normalize-helpers";
-import { unifiedLlmService } from "./unified-llm.service";
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+const { normalizeVietnamese, cleanSearchText } = require("./ai-normalize-helpers");
 
 const STORE_PATH = path.resolve(__dirname, "../../data/ai-rules-store.json");
+const ENC_PREFIX = "enc:v1:";
+
+function getConfigEncryptionKey() {
+  const seed =
+    process.env.AI_CONFIG_ENCRYPTION_KEY ||
+    process.env.JWT_ACCESS_SECRET ||
+    "pcmall-ai-config-fallback-key";
+  return crypto.createHash("sha256").update(String(seed)).digest();
+}
+
+function encryptSecretValue(raw) {
+  const plain = String(raw || "").trim();
+  if (!plain || plain.startsWith(ENC_PREFIX)) return plain;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", getConfigEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${ENC_PREFIX}${iv.toString("base64")}:${tag.toString("base64")}:${encrypted.toString("base64")}`;
+}
+
+function decryptSecretValue(stored) {
+  const val = String(stored || "").trim();
+  if (!val) return "";
+  if (!val.startsWith(ENC_PREFIX)) return val; // Legacy plaintext compatibility
+  try {
+    const parts = val.slice(ENC_PREFIX.length).split(":");
+    if (parts.length !== 3) return "";
+    const iv = Buffer.from(parts[0], "base64");
+    const tag = Buffer.from(parts[1], "base64");
+    const data = Buffer.from(parts[2], "base64");
+    const decipher = crypto.createDecipheriv("aes-256-gcm", getConfigEncryptionKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
+  } catch {
+    return "";
+  }
+}
 
 // Cấu hình Hệ thống AI & Token mặc định (Tập trung toàn bộ tham số AI của PC Mall)
 const DEFAULT_SYSTEM_CONFIG = {
   provider: "gemini",
-  model: "gemini-3.5-flash-lite",
+  model: "gemini-2.5-flash",
+  fallbackProvider: "groq",
+  fallbackModel: "llama-3.3-70b-versatile",
+  autoFailover: true,
   temperature: 0.4,
-  maxTokens: 2048,
+  maxTokens: 4096,
   maxCatalogProducts: 35,
   retrievalMode: "keyword_and_category"
 };
@@ -21,25 +61,25 @@ const DEFAULT_PROMPTS = {
     scope: "GENERAL_CHAT",
     name: "AI Tư Vấn Bán Hàng & Kỹ Thuật Chung",
     systemPrompt: "Bạn là chuyên gia tư vấn kỹ thuật và bán hàng tại PC Mall. Nhiệm vụ: Giải đáp thắc mắc về phần cứng PC, laptop, linh kiện, so sánh sản phẩm và tư vấn cấu hình phù hợp với ngân sách của khách hàng. Phong cách trả lời: Thân thiện, khách quan, súc tích, trung thực, không bịa đặt sản phẩm không có thật.",
-    model: "gemini-3.5-flash-lite",
+    model: "gemini-3-flash-preview",
     temperature: 0.4,
-    maxTokens: 1024
+    maxTokens: 4096
   },
   BUILDER_SUGGEST: {
     scope: "BUILDER_SUGGEST",
     name: "AI Đề Xuất Cấu Hình PC (Từ 32 Ứng Viên)",
     systemPrompt: "Bạn là chuyên gia cấu hình PC cao cấp tại PC Mall. Nhiệm vụ: Đánh giá danh sách 32 linh kiện ứng viên đã được lọc từ cơ sở dữ liệu (4 linh kiện cho mỗi danh mục trong 8 danh mục: CPU, Mainboard, RAM, GPU, Storage, PSU, Case, Cooling). Yêu cầu đánh giá và phân tích một cách không thiên vị, thật là nghiêm khắc. Chọn ra đúng 1 cấu hình tối ưu nhất gồm 8 linh kiện, đảm bảo 100% tương thích phần cứng, tối đa hóa hiệu năng trên từng đồng ngân sách của khách hàng.",
-    model: "gemini-3.5-flash-lite",
+    model: "gemini-3-flash-preview",
     temperature: 0.2,
-    maxTokens: 2048
+    maxTokens: 4096
   },
   BUILDER_AUDIT_CHAT: {
     scope: "BUILDER_AUDIT_CHAT",
     name: "AI Giám Định & Chat Hỏi Đáp Về Build PC",
     systemPrompt: "Bạn là kỹ sư kiểm định phần cứng máy tính khắt khe của PC Mall. Nhiệm vụ: Giám định chi tiết dàn máy người dùng vừa xây dựng, phân tích kỹ thuật về điểm cân bằng CPU/GPU, độ dư công suất nguồn (PSU Headroom), nhiệt độ tản nhiệt và tính tương thích socket/bus RAM. Trả lời các câu hỏi người dùng về build này. Nếu phát hiện linh kiện yếu hoặc nghẽn, phải chỉ rõ nguyên nhân và đề xuất linh kiện thay thế hợp lý.",
-    model: "gemini-3.5-flash-lite",
+    model: "gemini-3-flash-preview",
     temperature: 0.3,
-    maxTokens: 1536
+    maxTokens: 4096
   }
 };
 
@@ -321,7 +361,6 @@ const DEFAULT_RULES = [
 ];
 
 class AiRuleService {
-  store: any;
   constructor() {
     this.store = null;
     this.loadStore();
@@ -344,7 +383,61 @@ class AiRuleService {
         };
         this.saveStore();
       }
-    } catch (err: any) {
+      // Giải mã các API key đã mã hóa AES-256-GCM (tương thích ngược plaintext cũ)
+      if (this.store.apiKey) {
+        this.store.apiKey = decryptSecretValue(this.store.apiKey);
+      }
+      if (this.store.providerKeys && typeof this.store.providerKeys === "object") {
+        for (const [k, v] of Object.entries(this.store.providerKeys)) {
+          if (typeof v === "string" && v) {
+            this.store.providerKeys[k] = decryptSecretValue(v);
+          }
+        }
+      }
+      // Đồng bộ cấu hình từ store sang UnifiedLlmService ngay khi khởi động
+      try {
+        const { unifiedLlmService } = require("./unified-llm.service");
+        const sysCfg = this.store.systemConfig || {};
+        const deprecatedModels = new Set([
+          "gemini-1.5-flash",
+          "gemini-1.5-pro",
+          "gemini-2.0-flash-lite",
+          "gemini-2.5-flash-lite",
+          "gemini-3.5-flash-lite",
+          "gemini-3.5-flash",
+          "gemini-3.1-flash-lite"
+        ]);
+        const resolvedModel = sysCfg.model && !deprecatedModels.has(sysCfg.model)
+          ? sysCfg.model
+          : (sysCfg.provider === "groq" ? "llama-3.3-70b-versatile" : "gemini-2.5-flash");
+        const storedKeys = this.store.providerKeys || {};
+        const providerKeys = {
+          gemini: storedKeys.gemini || (sysCfg.provider === "gemini" ? this.store.apiKey : "") || process.env.GEMINI_API_KEY || "",
+          groq: storedKeys.groq || (sysCfg.provider === "groq" ? this.store.apiKey : "") || process.env.GROQ_API_KEY || "",
+          openai: storedKeys.openai || (sysCfg.provider === "openai" ? this.store.apiKey : "") || process.env.OPENAI_API_KEY || "",
+          deepseek: storedKeys.deepseek || (sysCfg.provider === "deepseek" ? this.store.apiKey : "") || process.env.DEEPSEEK_API_KEY || "",
+          ollama: ""
+        };
+        if (providerKeys.gemini) process.env.GEMINI_API_KEY = providerKeys.gemini;
+        if (providerKeys.groq) process.env.GROQ_API_KEY = providerKeys.groq;
+        if (providerKeys.openai) process.env.OPENAI_API_KEY = providerKeys.openai;
+
+        const syncPayload = {
+          provider: sysCfg.provider || "gemini",
+          model: resolvedModel,
+          fallbackProvider: sysCfg.fallbackProvider !== undefined ? sysCfg.fallbackProvider : "groq",
+          fallbackModel: sysCfg.fallbackModel || "llama-3.3-70b-versatile",
+          autoFailover: sysCfg.autoFailover !== false,
+          providerKeys,
+          temperature: Number(sysCfg.temperature ?? 0.35),
+          maxTokens: Number(sysCfg.maxTokens || 4096)
+        };
+        if (providerKeys[syncPayload.provider]) {
+          syncPayload.apiKey = providerKeys[syncPayload.provider];
+        }
+        unifiedLlmService.configure(syncPayload);
+      } catch (_syncErr) {}
+    } catch (err) {
       console.warn("[AiRuleService] Failed to load store from disk, using defaults:", err.message);
       this.store = {
         rules: DEFAULT_RULES,
@@ -362,13 +455,25 @@ class AiRuleService {
         fs.mkdirSync(dir, { recursive: true });
       }
       this.store.lastUpdated = new Date().toISOString();
-      fs.writeFileSync(STORE_PATH, JSON.stringify(this.store, null, 2), "utf-8");
-    } catch (err: any) {
+      // Mã hóa AES-256-GCM cho toàn bộ API key trước khi ghi xuống đĩa (không bao giờ lưu plaintext)
+      const encryptedProviderKeys = {};
+      if (this.store.providerKeys && typeof this.store.providerKeys === "object") {
+        for (const [k, v] of Object.entries(this.store.providerKeys)) {
+          encryptedProviderKeys[k] = typeof v === "string" && v ? encryptSecretValue(v) : "";
+        }
+      }
+      const diskPayload = {
+        ...this.store,
+        apiKey: this.store.apiKey ? encryptSecretValue(this.store.apiKey) : "",
+        providerKeys: encryptedProviderKeys
+      };
+      fs.writeFileSync(STORE_PATH, JSON.stringify(diskPayload, null, 2), "utf-8");
+    } catch (err) {
       console.error("[AiRuleService] Failed to save store to disk:", err);
     }
   }
 
-  getAllRules(query: any = {}) {
+  getAllRules(query = {}) {
     let list = [...(this.store.rules || [])];
     if (query.scope && query.scope !== "ALL") {
       list = list.filter((r) => r.scope === query.scope || r.scope === "GLOBAL");
@@ -469,39 +574,82 @@ class AiRuleService {
     return this.store.prompts[scope];
   }
 
-  /**
-   * Lấy cấu hình hệ thống AI tập trung (Provider, Model, Output Tokens, v.v.)
-   * Khóa API nhạy cảm được che mờ (masked) để bảo vệ tuyệt đối trên màn hình.
-   */
-  getSystemConfig() {
-    const cfg = this.store?.systemConfig || { ...DEFAULT_SYSTEM_CONFIG };
-    const rawKey = this.store?.apiKey || process.env.LLM_API_KEY || process.env.GEMINI_API_KEY || "";
-    let maskedKey = "";
-    if (rawKey) {
-      maskedKey = rawKey.length > 8 ? `${rawKey.slice(0, 4)}••••••••${rawKey.slice(-4)}` : "••••••••";
-    }
+  maskSecretKey(rawKey) {
+    if (!rawKey) return "";
+    return rawKey.length > 8 ? `${rawKey.slice(0, 4)}••••••••${rawKey.slice(-4)}` : "••••••••";
+  }
+
+  getResolvedProviderKeys() {
+    const storedKeys = this.store?.providerKeys || {};
+    const cfgProvider = String(this.store?.systemConfig?.provider || "gemini").toLowerCase();
     return {
-      provider: cfg.provider || "gemini",
-      model: cfg.model || "gemini-1.5-flash",
-      temperature: Number(cfg.temperature ?? 0.4),
-      maxTokens: Number(cfg.maxTokens ?? 2048),
-      maxCatalogProducts: Number(cfg.maxCatalogProducts ?? 35),
-      retrievalMode: cfg.retrievalMode || "keyword_and_category",
-      apiKeyMasked: maskedKey,
-      hasApiKey: Boolean(rawKey)
+      gemini: storedKeys.gemini || (cfgProvider === "gemini" ? this.store?.apiKey : "") || process.env.GEMINI_API_KEY || "",
+      groq: storedKeys.groq || (cfgProvider === "groq" ? this.store?.apiKey : "") || process.env.GROQ_API_KEY || "",
+      openai: storedKeys.openai || (cfgProvider === "openai" ? this.store?.apiKey : "") || process.env.OPENAI_API_KEY || "",
+      deepseek: storedKeys.deepseek || (cfgProvider === "deepseek" ? this.store?.apiKey : "") || process.env.DEEPSEEK_API_KEY || "",
+      ollama: ""
     };
   }
 
   /**
-   * Cập nhật cấu hình hệ thống AI từ trang Quản trị Admin.
-   * Nếu người dùng nhập key mới (không chứa ký tự che mờ '••'), lưu trữ an toàn và nạp vào runtime.
+   * Lấy cấu hình hệ thống AI tập trung (Provider, Model, Failover, Output Tokens, v.v.)
+   * Khóa API nhạy cảm được che mờ (masked) để bảo vệ tuyệt đối trên màn hình.
    */
-  updateSystemConfig(newConfig: any = {}) {
+  getSystemConfig() {
+    const cfg = this.store?.systemConfig || { ...DEFAULT_SYSTEM_CONFIG };
+    const provider = String(cfg.provider || "gemini").toLowerCase();
+    const fallbackProvider = cfg.fallbackProvider !== undefined ? String(cfg.fallbackProvider).toLowerCase() : (provider === "gemini" ? "groq" : "gemini");
+    const keys = this.getResolvedProviderKeys();
+    const rawKey = keys[provider] || "";
+    const fallbackKey = keys[fallbackProvider] || "";
+
+    const providerKeyStatus = {
+      gemini: { hasKey: Boolean(keys.gemini), masked: this.maskSecretKey(keys.gemini) },
+      groq: { hasKey: Boolean(keys.groq), masked: this.maskSecretKey(keys.groq) },
+      openai: { hasKey: Boolean(keys.openai), masked: this.maskSecretKey(keys.openai) },
+      deepseek: { hasKey: Boolean(keys.deepseek), masked: this.maskSecretKey(keys.deepseek) },
+      ollama: { hasKey: true, masked: "Local (không cần key)" }
+    };
+
+    return {
+      provider,
+      model: cfg.model || (provider === "groq" ? "llama-3.3-70b-versatile" : "gemini-2.5-flash"),
+      fallbackProvider,
+      fallbackModel: cfg.fallbackModel || (fallbackProvider === "groq" ? "llama-3.3-70b-versatile" : fallbackProvider === "gemini" ? "gemini-2.5-flash" : ""),
+      autoFailover: cfg.autoFailover !== false,
+      temperature: Number(cfg.temperature ?? 0.4),
+      maxTokens: Number(cfg.maxTokens ?? 4096),
+      maxCatalogProducts: Number(cfg.maxCatalogProducts ?? 35),
+      retrievalMode: cfg.retrievalMode || "keyword_and_category",
+      apiKeyMasked: this.maskSecretKey(rawKey),
+      hasApiKey: provider === "ollama" || Boolean(rawKey),
+      fallbackApiKeyMasked: this.maskSecretKey(fallbackKey),
+      hasFallbackApiKey: fallbackProvider === "ollama" || Boolean(fallbackKey),
+      providerKeyStatus
+    };
+  }
+
+  /**
+   * Cập nhật cấu hình hệ thống AI từ trang Quản trị Admin (hỗ trợ lưu riêng key từng Provider + Auto-Failover).
+   */
+  updateSystemConfig(newConfig = {}) {
     if (!this.store.systemConfig) {
       this.store.systemConfig = { ...DEFAULT_SYSTEM_CONFIG };
     }
-    if (newConfig.provider) this.store.systemConfig.provider = String(newConfig.provider).trim();
+    if (!this.store.providerKeys) {
+      this.store.providerKeys = {};
+    }
+    if (newConfig.provider) this.store.systemConfig.provider = String(newConfig.provider).trim().toLowerCase();
     if (newConfig.model) this.store.systemConfig.model = String(newConfig.model).trim();
+    if (newConfig.fallbackProvider !== undefined) {
+      this.store.systemConfig.fallbackProvider = String(newConfig.fallbackProvider || "").trim().toLowerCase();
+    }
+    if (newConfig.fallbackModel !== undefined) {
+      this.store.systemConfig.fallbackModel = String(newConfig.fallbackModel || "").trim();
+    }
+    if (newConfig.autoFailover !== undefined) {
+      this.store.systemConfig.autoFailover = Boolean(newConfig.autoFailover);
+    }
     if (newConfig.temperature !== undefined) {
       this.store.systemConfig.temperature = Math.max(0.1, Math.min(1.0, Number(newConfig.temperature)));
     }
@@ -515,24 +663,47 @@ class AiRuleService {
       this.store.systemConfig.retrievalMode = String(newConfig.retrievalMode).trim();
     }
 
-    if (newConfig.apiKey && typeof newConfig.apiKey === "string" && !newConfig.apiKey.includes("••")) {
-      const trimmed = newConfig.apiKey.trim();
-      if (trimmed) {
+    const activeProvider = this.store.systemConfig.provider || "gemini";
+    const setKeyFor = (prov, rawVal) => {
+      if (!prov || !rawVal || typeof rawVal !== "string" || rawVal.includes("••")) return;
+      const trimmed = rawVal.trim();
+      if (!trimmed) return;
+      this.store.providerKeys[prov] = trimmed;
+      if (prov === "gemini") process.env.GEMINI_API_KEY = trimmed;
+      if (prov === "groq") process.env.GROQ_API_KEY = trimmed;
+      if (prov === "openai") process.env.OPENAI_API_KEY = trimmed;
+      if (prov === "deepseek") process.env.DEEPSEEK_API_KEY = trimmed;
+      if (prov === activeProvider) {
         this.store.apiKey = trimmed;
-        process.env.GEMINI_API_KEY = trimmed;
         process.env.LLM_API_KEY = trimmed;
+      }
+    };
+
+    setKeyFor(activeProvider, newConfig.apiKey);
+    if (this.store.systemConfig.fallbackProvider) {
+      setKeyFor(this.store.systemConfig.fallbackProvider, newConfig.fallbackApiKey);
+    }
+    if (newConfig.providerKeys && typeof newConfig.providerKeys === "object") {
+      for (const [prov, val] of Object.entries(newConfig.providerKeys)) {
+        setKeyFor(String(prov).toLowerCase(), val);
       }
     }
 
     this.saveStore();
 
     try {
+      const { unifiedLlmService } = require("./unified-llm.service");
+      const resolvedKeys = this.getResolvedProviderKeys();
       unifiedLlmService.configure({
         provider: this.store.systemConfig.provider,
         model: this.store.systemConfig.model,
+        fallbackProvider: this.store.systemConfig.fallbackProvider,
+        fallbackModel: this.store.systemConfig.fallbackModel,
+        autoFailover: this.store.systemConfig.autoFailover !== false,
+        providerKeys: resolvedKeys,
         temperature: this.store.systemConfig.temperature,
         maxTokens: this.store.systemConfig.maxTokens,
-        ...(this.store.apiKey ? { apiKey: this.store.apiKey } : {})
+        apiKey: resolvedKeys[this.store.systemConfig.provider] || ""
       });
     } catch (_) {}
 
@@ -585,13 +756,14 @@ class AiRuleService {
    * @param {object} extraData Dữ liệu phụ trợ (ví dụ: budget, buildItems)
    * @returns {{ handled: boolean, action: string, reply?: string, reason?: string, promptInjections?: string[], matchedRule?: object }}
    */
-  evaluateInput(scope: any, rawText: string = "", extraData: any = {}) {
+  evaluateInput(scope, rawText = "", extraData = {}) {
     const text = String(rawText || "").trim();
     const normalizedText = normalizeVietnamese(text);
     const cleanedText = cleanSearchText(text);
     const rules = this.getAllRules({ scope }).filter((r) => r.isActive);
 
     const promptInjections = [];
+    const matchedInjectRules = [];
 
     for (const rule of rules) {
       let isMatch = false;
@@ -652,9 +824,15 @@ class AiRuleService {
       }
 
       if (isMatch) {
-        // Tăng đếm hit count
+        // Tăng đếm hit count & debounce lưu đĩa (tránh gọi fs.writeFileSync đồng bộ trên mọi request)
         rule.hitCount = (rule.hitCount || 0) + 1;
-        this.saveStore();
+        if (!this._hitFlushTimer) {
+          this._hitFlushTimer = setTimeout(() => {
+            this._hitFlushTimer = null;
+            try { this.saveStore(); } catch {}
+          }, 30000);
+          if (typeof this._hitFlushTimer.unref === "function") this._hitFlushTimer.unref();
+        }
 
         // Nếu là DIRECT_REPLY -> Trả lời tại chỗ ngay lập tức (Bypass AI)
         if (rule.action === "DIRECT_REPLY") {
@@ -685,26 +863,26 @@ class AiRuleService {
         // Nếu là SYSTEM_INJECT -> Thu thập chỉ thị để ghép vào prompt cho LLM
         if (rule.action === "SYSTEM_INJECT" && rule.promptInjection) {
           promptInjections.push(rule.promptInjection);
+          matchedInjectRules.push({ id: rule.id, name: rule.name });
         }
       }
     }
 
     return {
       handled: false,
-      action: "PASS_THROUGH",
+      action: matchedInjectRules.length > 0 ? "SYSTEM_INJECT" : "PASS_THROUGH",
+      ruleId: matchedInjectRules.map((r) => r.id).join(", ") || undefined,
+      ruleName: matchedInjectRules.map((r) => r.name).join(" + ") || undefined,
+      matchedRules: matchedInjectRules,
       promptInjections,
-      model: "llm-ready"
+      model: this.store?.systemConfig?.model || "gemini-3-flash-preview"
     };
   }
 }
 
 const aiRuleService = new AiRuleService();
 
-export {
-  aiRuleService,
-  AiRuleService
-};
-export default {
+module.exports = {
   aiRuleService,
   AiRuleService
 };

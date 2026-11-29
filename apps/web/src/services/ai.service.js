@@ -88,6 +88,10 @@ export async function updateAdminAiSystemConfig(data) {
   return response.data;
 }
 
+export async function testAdminAiConnection(data) {
+  const response = await httpClient.post("/ai/admin/test-connection", data, { timeout: 15000 });
+  return response.data;
+}
 // ==================== ADMIN RAG & KNOWLEDGE DOCUMENTS ====================
 
 export async function getAdminAiDocuments() {
@@ -119,7 +123,6 @@ export async function reindexAdminAiDocument(fileName) {
   const response = await httpClient.post("/ai/admin/documents/" + encodeURIComponent(fileName) + "/reindex", {}, { timeout: 120000 });
   return response.data;
 }
-
 export async function reindexAdminAiDocuments() {
   const response = await httpClient.post("/ai/admin/documents/reindex", {}, { timeout: 60000 });
   return response.data;

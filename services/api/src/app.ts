@@ -19,6 +19,8 @@ import { apiRouter } from "./routes";
 
 export function createApp() {
   const app = express();
+  // Trust first reverse proxy (Nginx) so req.ip & rate limiters reflect real client IP
+  app.set("trust proxy", 1);
 
   // Multi-environment uploads directory discovery (Local Windows & Linux Docker)
   const candidateUploadsDirs = [
@@ -109,8 +111,24 @@ export function createApp() {
     next();
   });
   
-  // Serve static files from uploads and data directories
-  app.use("/uploads", express.static(activeUploadsDir));
+  // Serve static files from uploads with strict anti-XSS headers (prevent SVG/HTML script execution).
+  const safeInlineUploadExts = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4", ".webm", ".mov"]);
+  const uploadStaticOptions = {
+    setHeaders: (res: any, filePath: string) => {
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+      const ext = path.extname(filePath).toLowerCase();
+      if (!safeInlineUploadExts.has(ext)) {
+        res.setHeader("Content-Disposition", "attachment");
+      }
+    }
+  };
+  app.use("/uploads", express.static(activeUploadsDir, uploadStaticOptions));
+  candidateUploadsDirs.forEach((uploadsDir) => {
+    if (uploadsDir !== activeUploadsDir) {
+      app.use("/uploads", express.static(uploadsDir, uploadStaticOptions));
+    }
+  });
   if (activeImagesDir) {
     app.use("/data/images", express.static(activeImagesDir));
   }

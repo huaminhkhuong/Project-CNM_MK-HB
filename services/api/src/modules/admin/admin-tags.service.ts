@@ -69,7 +69,7 @@ export async function ensureCanonicalTags(): Promise<void> {
 }
 
 export async function listTags(): Promise<Array<TagRecord & { productCount: number }>> {
-  const rows = (await query(`
+  let rows = (await query(`
     SELECT
       t.id,
       t.code,
@@ -82,6 +82,23 @@ export async function listTags(): Promise<Array<TagRecord & { productCount: numb
     GROUP BY t.id, t.code, t.label, t.group_name, t.description
     ORDER BY t.group_name ASC, t.code ASC
   `)) as any[];
+
+  if (rows.length === 0) {
+    await ensureCanonicalTags();
+    rows = (await query(`
+      SELECT
+        t.id,
+        t.code,
+        t.label,
+        t.group_name,
+        t.description,
+        COUNT(pt.product_id) AS productCount
+      FROM tags t
+      LEFT JOIN product_tags pt ON pt.tag_id = t.id
+      GROUP BY t.id, t.code, t.label, t.group_name, t.description
+      ORDER BY t.group_name ASC, t.code ASC
+    `)) as any[];
+  }
 
   return rows.map((r) => ({
     id: Number(r.id),
@@ -150,39 +167,47 @@ export async function deleteTag(tagId: number): Promise<{ deleted: boolean; id: 
 }
 
 export async function getProductTags(productId: number): Promise<string[]> {
-  const rows = (await query(
-    `
-      SELECT t.code
-      FROM product_tags pt
-      INNER JOIN tags t ON t.id = pt.tag_id
-      WHERE pt.product_id = ?
-      ORDER BY t.code ASC
-    `,
-    [productId]
-  )) as any[];
-  return rows.map((r) => String(r.code));
+  try {
+    const rows = (await query(
+      `
+        SELECT t.code
+        FROM product_tags pt
+        INNER JOIN tags t ON t.id = pt.tag_id
+        WHERE pt.product_id = ?
+        ORDER BY t.code ASC
+      `,
+      [productId]
+    )) as any[];
+    return rows.map((r) => String(r.code));
+  } catch (_err) {
+    return [];
+  }
 }
 
 export async function getProductTagsMap(productIds: number[]): Promise<Map<number, string[]>> {
   const result = new Map<number, string[]>();
   if (!productIds || productIds.length === 0) return result;
 
-  const placeholders = productIds.map(() => "?").join(", ");
-  const rows = (await query(
-    `
-      SELECT pt.product_id AS productId, t.code
-      FROM product_tags pt
-      INNER JOIN tags t ON t.id = pt.tag_id
-      WHERE pt.product_id IN (${placeholders})
-      ORDER BY t.code ASC
-    `,
-    productIds
-  )) as any[];
+  try {
+    const placeholders = productIds.map(() => "?").join(", ");
+    const rows = (await query(
+      `
+        SELECT pt.product_id AS productId, t.code
+        FROM product_tags pt
+        INNER JOIN tags t ON t.id = pt.tag_id
+        WHERE pt.product_id IN (${placeholders})
+        ORDER BY t.code ASC
+      `,
+      productIds
+    )) as any[];
 
-  for (const r of rows) {
-    const pid = Number(r.productId);
-    if (!result.has(pid)) result.set(pid, []);
-    result.get(pid)!.push(String(r.code));
+    for (const r of rows) {
+      const pid = Number(r.productId);
+      if (!result.has(pid)) result.set(pid, []);
+      result.get(pid)!.push(String(r.code));
+    }
+  } catch (_err) {
+    // Gracefully return empty map if tags tables have not been migrated yet
   }
   return result;
 }
@@ -233,3 +258,4 @@ export async function setProductTags(productId: number, rawTags: unknown): Promi
 
   return normalizedUnique;
 }
+

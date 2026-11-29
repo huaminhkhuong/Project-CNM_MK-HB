@@ -46,7 +46,7 @@ export function normalizeActor(userOrUserId: any): { id: any; role: string } {
 }
 
 function canManageTickets(role: string): boolean {
-  return hasAnyRole(role, [ROLES.ADMIN, ROLES.SALES_STAFF, ROLES.TECH_STAFF]);
+  return hasAnyRole(role, [ROLES.ADMIN, ROLES.TECH_STAFF]);
 }
 
 async function resolveTableNames(): Promise<any> {

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import axios from "axios";
 
 import { ProductCard } from "../../components/common/ProductCard";
-import { getProductFilterOptions, getProducts } from "../../services/catalog.service";
+import { getBrands, getCategories, getProductFilterOptions, getProducts } from "../../services/catalog.service";
 import { resolveProductImage } from "../../utils/productImage";
 
 /* ── Helpers ─────────────────────────────────────────────────── */
@@ -211,6 +211,7 @@ export function ProductListPage() {
   const [products,    setProducts]    = useState([]);
   const [categories,  setCategories]  = useState([]);
   const [brands,      setBrands]      = useState([]);
+  const [brandSearch, setBrandSearch] = useState("");
   const [attributes,  setAttributes]  = useState([]);
   const [pagination,  setPagination]  = useState({ page: 1, limit: 12, totalItems: 0, totalPages: 0 });
   const [loading,     setLoading]     = useState(true);
@@ -253,20 +254,35 @@ export function ProductListPage() {
   }
 
   useEffect(() => {
+    let active = true;
     async function loadFilterData() {
       try {
-        const response = await getProductFilterOptions({ category_id: filters.category_id });
+        const response = await getProductFilterOptions(filters.category_id ? { category_id: filters.category_id } : {});
+        if (!active) return;
         const normalized = normalizeFilterOptions(response);
         setCategories(normalized.categories);
         setBrands(normalized.brands);
         setAttributes(normalized.attributes);
       } catch {
-        setCategories([]);
-        setBrands([]);
-        setAttributes([]);
+        // Fallback an toàn sang /categories và /brands nếu /filter-options gặp lỗi tạm thời
+        try {
+          const [catRes, brandRes] = await Promise.all([getCategories(), getBrands()]);
+          if (!active) return;
+          const catList = catRes?.data || catRes;
+          const brandList = brandRes?.data || brandRes;
+          setCategories(Array.isArray(catList) ? catList : []);
+          setBrands(Array.isArray(brandList) ? brandList : []);
+          setAttributes([]);
+        } catch {
+          if (!active) return;
+          setCategories([]);
+          setBrands([]);
+          setAttributes([]);
+        }
       }
     }
     loadFilterData();
+    return () => { active = false; };
   }, [filters.category_id]);
 
   useEffect(() => {
@@ -285,21 +301,27 @@ export function ProductListPage() {
   }, [searchParams]);
 
   useEffect(() => {
+    let active = true;
     async function loadProducts() {
       try {
         setLoading(true); setErrorMessage("");
         const response = await getProducts(queryParams);
+        if (!active) return;
         const normalized = normalizeProductResponse(response);
         setProducts(normalized.items);
         setPagination(normalized.pagination);
       } catch (error) {
+        if (!active) return;
         setErrorMessage(axios.isAxiosError(error)
           ? error.response?.data?.message || "Không thể tải danh sách sản phẩm."
           : error.message || "Không thể tải danh sách sản phẩm.");
         setProducts([]);
-      } finally { setLoading(false); }
+      } finally {
+        if (active) setLoading(false);
+      }
     }
     loadProducts();
+    return () => { active = false; };
   }, [queryParams]);
 
   function handleFilterChange(eventOrE1, eventOrE2) {
@@ -566,36 +588,63 @@ export function ProductListPage() {
 
             {/* Brand */}
             {brands.length > 0 && (
-              <FilterSection title="Thương hiệu" icon="🏷️" defaultOpen={false}>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {brands.map((b) => {
-                    const isActive = String(filters.brand_id) === String(b.id);
-                    return (
-                      <button
-                        key={b.id}
-                        type="button"
-                        onClick={() => {
-                          setFilters(p => {
-                            const next = { ...p, brand_id: isActive ? "" : String(b.id), page: 1 };
-                            syncFiltersToUrl(next);
-                            return next;
-                          });
-                        }}
-                        style={{
-                          padding: "5px 12px", borderRadius: 99,
-                          border: `1px solid ${isActive ? "rgba(37,99,235,0.4)" : "var(--market-border, #e2e8f0)"}`,
-                          background: isActive ? "rgba(37,99,235,0.1)" : "var(--market-surface-soft, #f8fafc)",
-                          color: isActive ? "#1d4ed8" : "var(--market-text, #475569)",
-                          fontSize: 12, fontWeight: isActive ? 700 : 500,
-                          cursor: "pointer",
-                          transition: "all 0.18s cubic-bezier(0.34,1.56,0.64,1)",
-                          transform: isActive ? "scale(1.04)" : "scale(1)",
-                        }}
-                      >
-                        {b.name}
-                      </button>
-                    );
-                  })}
+              <FilterSection title="Thương hiệu" icon="🏷️" defaultOpen={true}>
+                <div style={{ marginBottom: 8 }}>
+                  <input
+                    type="text"
+                    value={brandSearch}
+                    onChange={(e) => setBrandSearch(e.target.value)}
+                    placeholder="🔍 Lọc thương hiệu..."
+                    style={{
+                      width: "100%",
+                      padding: "6px 10px",
+                      borderRadius: 6,
+                      border: "1px solid var(--market-border, #cbd5e1)",
+                      fontSize: 12,
+                      background: "var(--market-surface, #ffffff)",
+                      color: "var(--market-text, #1e293b)"
+                    }}
+                  />
+                </div>
+                <div style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 6,
+                  maxHeight: 200,
+                  overflowY: "auto",
+                  paddingRight: 4,
+                  scrollbarWidth: "thin"
+                }}>
+                  {brands
+                    .filter((b) => String(b.name || "").toLowerCase().includes(brandSearch.trim().toLowerCase()))
+                    .map((b) => {
+                      const isActive = String(filters.brand_id) === String(b.id);
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => {
+                            setFilters(p => {
+                              const next = { ...p, brand_id: isActive ? "" : String(b.id), page: 1 };
+                              syncFiltersToUrl(next);
+                              return next;
+                            });
+                          }}
+                          style={{
+                            padding: "5px 12px", borderRadius: 99,
+                            border: `1px solid ${isActive ? "rgba(37,99,235,0.4)" : "var(--market-border, #e2e8f0)"}`,
+                            background: isActive ? "rgba(37,99,235,0.1)" : "var(--market-surface-soft, #f8fafc)",
+                            color: isActive ? "#1d4ed8" : "var(--market-text, #475569)",
+                            fontSize: 12, fontWeight: isActive ? 700 : 500,
+                            cursor: "pointer",
+                            transition: "all 0.18s cubic-bezier(0.34,1.56,0.64,1)",
+                            transform: isActive ? "scale(1.04)" : "scale(1)",
+                          }}
+                        >
+                          {b.name}
+                        </button>
+                      );
+                    })}
                 </div>
               </FilterSection>
             )}

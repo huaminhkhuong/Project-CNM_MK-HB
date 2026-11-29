@@ -64,6 +64,21 @@ async def lifespan(app: FastAPI):
 
     # Khởi tạo Hybrid RRF Engine
     hybrid_engine = HybridRAGEngine(chroma_store, all_cached_docs, rrf_k=60)
+
+    # Warmup Local ONNX embedding model (all-MiniLM-L6-v2) lúc khởi động
+    try:
+        print("🔥 [AI-Service] Đang warmup mô hình Local ONNX (all-MiniLM-L6-v2)...")
+        if chroma_store and getattr(chroma_store, "local_collection", None) is not None:
+            if chroma_store.local_collection.count() > 0:
+                chroma_store.local_collection.query(query_texts=["warmup pc mall hardware"], n_results=1)
+            else:
+                embed_fn = getattr(chroma_store.local_collection, "_embedding_function", None)
+                if callable(embed_fn):
+                    embed_fn(["warmup pc mall hardware"])
+        print("✅ [AI-Service] Local ONNX embedding model đã sẵn sàng trong bộ nhớ!")
+    except Exception as warmup_err:
+        print(f"⚠️ [AI-Service] Warmup Local ONNX không hoàn tất (sẽ tự tải khi cần): {warmup_err}")
+
     print("🎉 [AI-Service] RAG Microservice đã sẵn sàng phục vụ tại cổng 5001!")
     yield
     print("🛑 [AI-Service] Đang tắt service...")

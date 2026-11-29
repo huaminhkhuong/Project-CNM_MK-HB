@@ -1,13 +1,10 @@
-// inline import moved to top
-import { prisma as aiPrisma } from "../../config/prisma";
-import { query  } from "../../config/database";
-import { env  } from "../../config/env";
-import { createError, toPositiveInteger  } from "../../utils/service-helpers";
-import { buildActiveCondition, getTableColumns, pickColumn  } from "../../utils/schema-helpers";
-import { aiRuleService  } from "./ai-rule.service";
-import { ragClientService  } from "./rag-client.service";
-import { unifiedLlmService } from "./unified-llm.service";
-import { validateChatMessageDomain } from "./ai-guardrail.service";
+const { query } = require("../../config/database");
+const { prisma: aiPrisma } = require("../../config/prisma");
+const { AiContextService } = require("./ai-context.service");
+const { env } = require("../../config/env");
+const { createError, toPositiveInteger } = require("../../utils/service-helpers");
+const { buildActiveCondition, getTableColumns, pickColumn } = require("../../utils/schema-helpers");
+const { aiRuleService } = require("./ai-rule.service");
 
 const AI_SYSTEM_PROMPT = [
   "Bạn là trợ lý AI chuyên nghiệp của PC Mall - website thương mại điện tử bán máy tính và phụ kiện.",
@@ -376,7 +373,7 @@ function formatAttributesForPrompt(attributes) {
     .join(", ");
 }
 
-function buildAdviceInput(buildSnapshot, payload: any = {}) {
+function buildAdviceInput(buildSnapshot, payload = {}) {
   const customMessage = String(payload.message || "").trim();
   const normalizedContext = normalizeContext(payload.context);
   const itemLines = buildSnapshot.items.length === 0
@@ -417,10 +414,13 @@ function buildAdviceInput(buildSnapshot, payload: any = {}) {
   return inputParts.join("\n\n");
 }
 
-async function createResponsesRequest(instructions, userInput) {
+async function createResponsesRequest(instructions, userInput, options = {}) {
+  const { unifiedLlmService } = require("./unified-llm.service");
   const res = await unifiedLlmService.generateText({
     prompt: userInput,
-    systemInstruction: instructions
+    systemInstruction: instructions,
+    temperature: options.temperature,
+    maxTokens: options.maxTokens
   });
 
   if (res.isBlocked) {
@@ -476,7 +476,7 @@ function normalizeAdvicePayload(payload) {
   };
 }
 
-async function askTechnicalAdvisor(payload: any = {}) {
+async function askTechnicalAdvisor(payload = {}) {
   const message = String(payload.message || "").trim();
 
   if (!message) {
@@ -580,7 +580,7 @@ async function askTechnicalAdvisor(payload: any = {}) {
   };
 }
 
-function generateLocalBuildAdvice(buildSnapshot, payload: any = {}) {
+function generateLocalBuildAdvice(buildSnapshot, payload = {}) {
   const items = buildSnapshot.items || [];
   const missing = buildSnapshot.missingComponents || [];
   const issues = [];
@@ -639,7 +639,7 @@ function generateLocalBuildAdvice(buildSnapshot, payload: any = {}) {
   };
 }
 
-async function askBuildAdvisor(userId, buildId, payload: any = {}) {
+async function askBuildAdvisor(userId, buildId, payload = {}) {
   const buildSnapshot = await getBuildSnapshot(userId, buildId);
   let parsedAdvice;
   let model = env.llmModel || "pc-mall-expert-advisor";
@@ -895,7 +895,7 @@ const AI_CHAT_SYSTEM_PROMPT_CLEAN = [
   "Format dễ đọc: đoạn ngắn, bullet points, markdown đậm cho ý chính. Kết thúc bằng một câu hỏi mở để tiếp tục cuộc trò chuyện."
 ].join(" ");
 
-async function askTechnicalAdvisorNatural(payload: any = {}) {
+async function askTechnicalAdvisorNatural(payload = {}) {
   const message = String(payload.message || "").trim();
 
   if (!message) {
@@ -929,7 +929,12 @@ async function askTechnicalAdvisorNatural(payload: any = {}) {
   };
 }
 
-export { askTechnicalAdvisorNatural, askBuildAdvisor };
+module.exports = {
+  AI_SYSTEM_PROMPT,
+  AI_BUILD_ADVICE_SYSTEM_PROMPT,
+  askTechnicalAdvisor: askTechnicalAdvisorNatural,
+  askBuildAdvisor
+};
 
 const PC_MALL_SALES_SYSTEM_PROMPT = [
   "Bạn là AI tư vấn bán hàng của PC Mall, chuyên linh kiện PC, laptop và build cấu hình.",
@@ -1003,7 +1008,7 @@ function detectRequestedCategory(message) {
 function classifyAiQuestion(message) {
   const text = normalizeVietnamese(message);
   const compact = text.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
-  if (/^(hi|hello|hey|alo|chao|chao ban|xin chao|xin chao ban)$/.test(compact) || /^(ban la ai|ban la ai vay|ai day|day la ai)$/.test(compact)) return "greeting";
+  if (/^(hi|hello|hey|alo|chao|chao ban|xin chao|xin chao ban|chao shop|xin chao shop|shop oi|hello shop)$/.test(compact) || /^(ban la ai|ban la ai vay|ai day|day la ai)$/.test(compact)) return "greeting";
   if (/(bao hanh|thanh toan|giao hang|doi tra|vnpay|cod|qr|van chuyen)/.test(text)) return "policy";
 
   // 1. Câu hỏi hỏi về công nghệ tối tân / mạnh nhất / mới nhất / hiện đại nhất / kiến trúc / flagship / tốt nhất
@@ -1161,13 +1166,14 @@ function mapAdvisorProduct(row, attributesBySku = {}) {
 }
 
 async function fetchAiCatalogProducts({ keyword = "", budget = null, limit = 300, laptopOnly = false, categoryKey = null } = {}) {
-  const params: any[] = [];
+  const params = [];
   const safeLimit = Math.max(1, Math.min(500, Number(limit || 300)));
   const where = [
     "(p.is_active IS NULL OR p.is_active = 1)",
     "(p.status IS NULL OR UPPER(p.status) = 'ACTIVE')",
     "(ps.is_active IS NULL OR ps.is_active = 1)",
-    "(ps.status IS NULL OR UPPER(ps.status) = 'ACTIVE')"
+    "(ps.status IS NULL OR UPPER(ps.status) = 'ACTIVE')",
+    "COALESCE(ps.stock, 0) > 0"
   ];
 
   if (budget) {
@@ -1594,44 +1600,38 @@ function generalKnowledgeReply(message) {
   return "Mình có thể giải thích kiến thức PC theo cách ngắn gọn, dễ hiểu. Với câu hỏi này, bạn có thể xem nó như kiến thức nền để chọn linh kiện đúng hơn; nếu muốn mua sản phẩm cụ thể, hãy cho mình biết ngân sách và nhu cầu sử dụng.";
 }
 
-function getSynthesizedBuildByBudget(budget = 15000000, useCase = "gaming") {
-  const b = Number(budget) || 15000000;
-  if (b >= 25000000) {
-    return [
-      { id: 602, productId: 602, skuId: 602, componentType: "cpu", componentLabel: "CPU", name: "CPU Intel Core Ultra 7 270K Plus (Upto 5.3 GHz, LGA 1851)", price: 9890000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=400" },
-      { id: 725, productId: 725, skuId: 725, componentType: "mainboard", componentLabel: "MAINBOARD", name: "Mainboard Gigabyte B860M EAGLE PLUS WIFI 6E", price: 3690000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1518770660439-4636190af475?w=400" },
-      { id: 456, productId: 456, skuId: 456, componentType: "ram", componentLabel: "RAM", name: "RAM Desktop Kingston Fury Beast 16GB (1x16GB) DDR5 5600MHz", price: 1390000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1562976540-1502c2145186?w=400" },
-      { id: 480, productId: 480, skuId: 480, componentType: "gpu", componentLabel: "GPU", name: "Card màn hình Asus DUAL RTX 4060 O8G V2", price: 7990000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1587202372775-e229f172b9d7?w=400" },
-      { id: 496, productId: 496, skuId: 496, componentType: "storage", componentLabel: "STORAGE", name: "Ổ Cứng SSD KINGSTON KC3000 512GB M.2 PCIe Gen4", price: 1090000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1597872200969-2b65d56bd16b?w=400" },
-      { id: 518, productId: 518, skuId: 518, componentType: "psu", componentLabel: "PSU", name: "Nguồn máy tính AIGO GB550 - 550W (80 Plus Bronze)", price: 1050000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1555680202-c86f0e12f086?w=400" },
-      { id: 539, productId: 539, skuId: 539, componentType: "case", componentLabel: "CASE", name: "Vỏ case KENOO ESPORT MK200 - Đen (mATX/Mid Tower)", price: 790000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1587202372634-32705e3bf49c?w=400" },
-      { id: 551, productId: 551, skuId: 551, componentType: "cooling", componentLabel: "COOLING", name: "Tản nhiệt khí ID-COOLING FROZN A620 PRO SE", price: 550000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1555680202-c86f0e12f086?w=400" }
-    ];
-  } else {
-    // 10tr - 20tr (Phổ thông & Esports: Core i5-12400F + H610 + RAM 16GB + RX 6500 XT / GTX 1650)
-    return [
-      { id: 402, productId: 402, skuId: 402, componentType: "cpu", componentLabel: "CPU", name: "CPU Intel Core i5-12400F (Up to 4.4Ghz, 6 Nhân 12 Luồng, LGA 1700)", price: 2890000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=400" },
-      { id: 430, productId: 430, skuId: 430, componentType: "mainboard", componentLabel: "MAINBOARD", name: "Mainboard Asus PRIME H610M-K D4", price: 1850000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1518770660439-4636190af475?w=400" },
-      { id: 440, productId: 440, skuId: 440, componentType: "ram", componentLabel: "RAM", name: "RAM Desktop Kingston Fury Beast 16GB (1x16GB) DDR4 3200MHz", price: 850000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1562976540-1502c2145186?w=400" },
-      { id: 486, productId: 486, skuId: 486, componentType: "gpu", componentLabel: "GPU", name: "Card màn hình Asus DUAL-RX 6500 XT-O4G-V2", price: 3490000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1587202372775-e229f172b9d7?w=400" },
-      { id: 496, productId: 496, skuId: 496, componentType: "storage", componentLabel: "STORAGE", name: "Ổ Cứng SSD Kingston NV2 500GB M.2 PCIe Gen4", price: 850000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1597872200969-2b65d56bd16b?w=400" },
-      { id: 518, productId: 518, skuId: 518, componentType: "psu", componentLabel: "PSU", name: "Nguồn máy tính AIGO GB550 - 550W (80 Plus Bronze)", price: 1050000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1555680202-c86f0e12f086?w=400" },
-      { id: 539, productId: 539, skuId: 539, componentType: "case", componentLabel: "CASE", name: "Vỏ case KENOO ESPORT MK200 - Đen (mATX/Mid Tower)", price: 790000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1587202372634-32705e3bf49c?w=400" },
-      { id: 551, productId: 551, skuId: 551, componentType: "cooling", componentLabel: "COOLING", name: "Tản nhiệt khí ID-COOLING SE-214-XT", price: 450000, stock: 25, imageUrl: "https://images.unsplash.com/photo-1555680202-c86f0e12f086?w=400" }
-    ];
-  }
+function getSynthesizedBuildByBudget(_budget = 15000000, _useCase = "gaming") {
+  // Grounding policy: tuyệt đối không tự bịa danh sách linh kiện hardcode ngoài cơ sở dữ liệu kho hàng thật.
+  return [];
 }
 
-async function askDatabaseGroundedAdvisor(payload: any = {}) {
+async function askDatabaseGroundedAdvisor(payload = {}) {
   const message = String(payload.message || "").trim();
   if (!message) throw createError("message is required", 400);
 
+  const userId = payload.userId || null;
+  let userContext = null;
+  if (userId) {
+    try {
+      userContext = await AiContextService.aggregateUserContext(Number(userId));
+    } catch (_e) {}
+  }
+
   // Lấy cấu hình Prompt và Quy tắc từ Quản trị AI
   const promptConfig = aiRuleService.getPromptByScope("GENERAL_CHAT");
-  const effectiveSystemPrompt = promptConfig?.systemPrompt || PC_MALL_SALES_SYSTEM_PROMPT;
+  const baseSystemPrompt = promptConfig?.systemPrompt || PC_MALL_SALES_SYSTEM_PROMPT;
+  const llmGenOptions = {
+    temperature: promptConfig?.temperature !== undefined ? Number(promptConfig.temperature) : undefined,
+    maxTokens: promptConfig?.maxTokens !== undefined ? Number(promptConfig.maxTokens) : undefined
+  };
 
   // TẦNG 1: Đánh giá bằng Bộ Lọc & Quy Tắc Quản Trị (0ms, 0$ token)
   const ruleEvaluation = aiRuleService.evaluateInput("GENERAL_CHAT", message, payload);
+  const injectedInstructions = Array.isArray(ruleEvaluation.promptInjections) && ruleEvaluation.promptInjections.length > 0
+    ? `\n\n[CHỈ THỊ BỔ SUNG TỪ BỘ QUY TẮC QUẢN TRỊ]:\n${ruleEvaluation.promptInjections.join("\n")}`
+    : "";
+  const effectiveSystemPrompt = `${baseSystemPrompt}${injectedInstructions}`;
+
   if (ruleEvaluation.handled) {
     if (ruleEvaluation.action === "DIRECT_REPLY") {
       return {
@@ -1664,7 +1664,7 @@ async function askDatabaseGroundedAdvisor(payload: any = {}) {
   }
 
   // Guardrail Filter: Ngăn chặn câu hỏi không liên quan đến PC / Linh kiện / Dịch vụ
-  // inline import moved to top
+  const { validateChatMessageDomain } = require("./ai-guardrail.service");
   const guardCheck = validateChatMessageDomain(message);
   if (!guardCheck.isAllowed) {
     return {
@@ -1693,8 +1693,64 @@ async function askDatabaseGroundedAdvisor(payload: any = {}) {
     actions: ["Đưa vào PC Builder", "Thêm vào giỏ", "So sánh"],
     model: "pc-mall-db-advisor",
     usage: null,
-    isDatabaseGrounded: true
+    isDatabaseGrounded: true,
+    isRagAugmented: false,
+    ragSources: [],
+    userContextSummary: userContext?.hasActiveBuild ? `Cấu hình PC Builder: ${userContext.buildName || "PC Build"} (${userContext.buildTotalPrice?.toLocaleString("vi-VN")}đ)` : undefined
   };
+
+  // Hybrid RAG Layer: Ưu tiên Python AI Service (ChromaDB + BM25) nếu đang chạy, tự động fallback không chặn nếu offline
+  let ragData = null;
+  if (intent !== "greeting" && intent !== "policy" && process.env.NODE_ENV !== "test") {
+    try {
+      const { ragClientService } = require("./rag-client.service");
+      ragData = await ragClientService.retrieve(message, 4);
+      if (ragData && Array.isArray(ragData.documents) && ragData.documents.length > 0) {
+        response.isRagAugmented = true;
+        response.ragSources = ragData.documents.map((d) => ({
+          id: d.id,
+          type: d.metadata?.doc_type,
+          title: d.metadata?.name || d.metadata?.rule_id || d.metadata?.title || d.id
+        }));
+      }
+    } catch (_err) {
+      // Non-blocking fallback về dữ liệu nội bộ / Node.js RAG nếu Python AI Service chưa bật
+    }
+  }
+
+  // Nếu khách hỏi trực tiếp về cấu hình vừa chọn trên PC Builder
+  const normalizedMsg = normalizeVietnamese(message);
+  const isAskingCurrentBuild = Boolean(
+    userContext && userContext.hasActiveBuild && (
+      normalizedMsg.includes("vua chon") ||
+      normalizedMsg.includes("vua build") ||
+      normalizedMsg.includes("may toi") ||
+      normalizedMsg.includes("may minh") ||
+      normalizedMsg.includes("cau hinh nay") ||
+      normalizedMsg.includes("cau hinh cua toi") ||
+      normalizedMsg.includes("cau hinh hien tai") ||
+      normalizedMsg.includes("on khong") ||
+      normalizedMsg.includes("the nao") ||
+      (normalizedMsg.includes("nguon") && (normalizedMsg.includes("du") || normalizedMsg.includes("ganh") || normalizedMsg.includes("yeu"))) ||
+      normalizedMsg.includes("tuong thich")
+    )
+  );
+
+  if (isAskingCurrentBuild && userContext) {
+    response.intent = "active_build_review";
+    response.reply = [
+      `Mình đã kiểm tra cấu hình **${userContext.buildName || "PC Build"}** bạn vừa chọn bên PC Builder (Tổng giá trị: ${userContext.buildTotalPrice?.toLocaleString("vi-VN")}đ):`,
+      "",
+      ...(userContext.buildComponents || []).map((c) => `• **${c.type.toUpperCase()}:** ${c.name} (${Number(c.price || 0).toLocaleString("vi-VN")}đ)`),
+      "",
+      userContext.missingComponents && userContext.missingComponents.length > 0
+        ? `⚠️ **Lưu ý:** Cấu hình của bạn hiện còn thiếu: ${userContext.missingComponents.map((m) => m.toUpperCase()).join(", ")}. Bạn nên chọn thêm để hoàn thiện dàn máy!`
+        : `✅ **Đánh giá:** Các linh kiện chính đã được chọn đầy đủ, tương thích an toàn.`,
+      "",
+      "Bạn muốn mình tư vấn nâng cấp hoặc điều chỉnh linh kiện nào trong cấu hình này không?"
+    ].join("\n");
+    return response;
+  }
 
   if (intent === "greeting") {
     response.actions = [];
@@ -1708,22 +1764,6 @@ async function askDatabaseGroundedAdvisor(payload: any = {}) {
     return response;
   }
 
-  // ── 🧠 TẦNG TRUY VẤN RAG MICROSERVICE (HYBRID DENSE + SPARSE RRF + RULES) ──
-  let ragData = null;
-  try {
-    ragData = await ragClientService.retrieve(message, 4, null, "chatbot");
-    if (ragData && ragData.documents && ragData.documents.length > 0) {
-      response.isRagAugmented = true;
-      response.ragSources = ragData.documents.map((d) => ({
-        id: d.id,
-        type: d.metadata?.doc_type,
-        title: d.metadata?.name || d.metadata?.rule_id || d.metadata?.title || d.id
-      }));
-    }
-  } catch (_err) {
-    // Non-blocking fallback nếu AI Service offline
-  }
-
   let rawProducts = [];
   try {
     rawProducts = await fetchAiCatalogProducts({
@@ -1732,7 +1772,7 @@ async function askDatabaseGroundedAdvisor(payload: any = {}) {
       laptopOnly: intent === "laptop_advice",
       categoryKey: requested.categoryKey
     });
-  } catch (err: any) {
+  } catch (err) {
     console.warn("[AI Service] Catalog fetch notice:", err.message);
   }
 
@@ -1783,16 +1823,34 @@ Yêu cầu trả lời:
 - Nếu kho PC Mall có các linh kiện liên quan ở trên, hãy gợi ý một cách tự nhiên như lựa chọn sẵn hàng tại cửa hàng kèm mức giá tham khảo.
 - Tuyệt đối không chỉ liệt kê danh sách mã sản phẩm thô sơ mà không có giải thích kỹ thuật. Định dạng Markdown rõ ràng, chuyên nghiệp.`;
 
-      const llmRes = await createResponsesRequest(promptToLlm, message);
+      const llmRes = await createResponsesRequest(promptToLlm, message, llmGenOptions);
       if (llmRes && llmRes.output_text) {
         llmReply = llmRes.output_text;
       }
-    } catch (err: any) {
+    } catch (err) {
       console.warn("[AI Service] LLM generation error in tech_recommendation:", err.message);
     }
 
     if (!llmReply) {
-      llmReply = `Đối với câu hỏi "${message}": Hệ thống ghi nhận các thế hệ phần cứng mới nhất hiện nay đều sở hữu nhiều cải tiến vượt bậc về tiến trình và hiệu năng. Bạn có thể tham khảo thêm các sản phẩm sẵn có tại PC Mall bên dưới để chọn linh kiện phù hợp nhất.`;
+      const normTech = normalizeVietnamese(message);
+      const stockSummary = topMatched.length > 0
+        ? `\n\n**📦 Linh kiện tiêu biểu sẵn hàng tại PC Mall:**\n` + topMatched.map(formatProductLine).join("\n")
+        : "";
+      if (/\b(intel|core|ultra)\b/i.test(normTech)) {
+        llmReply = [
+          "🚀 **Vi xử lý Intel tối tân & mạnh nhất hiện nay:**",
+          "- **Thế hệ mới nhất (Arrow Lake - Socket LGA 1851):** Dòng **Intel Core Ultra 200S** (Core Ultra 9 285K, Core Ultra 7 265K/270K, Core Ultra 5 245K) tích hợp NPU xử lý AI chuyên dụng, tối ưu hiệu suất/điện năng và hỗ trợ RAM DDR5 tốc độ cao.",
+          "- **Thế hệ Raptor Lake Refresh (Socket LGA 1700):** Dòng **Intel Core i9-14900K / i7-14700K / i5-14600K** vẫn cực kỳ phổ biến nhờ xung nhịp đơn nhân lên tới 5.8 - 6.0 GHz và tương thích cả bo mạch chủ B760/Z790."
+        ].join("\n") + stockSummary;
+      } else if (/\b(amd|ryzen)\b/i.test(normTech)) {
+        llmReply = [
+          "💎 **Vi xử lý AMD Ryzen hiện đại & mạnh nhất hiện nay (Socket AM5):**",
+          "- **Kiến trúc Zen 5 (Ryzen 9000 Series):** **Ryzen 9 9950X / 9900X**, **Ryzen 7 9800X3D / 9700X**, **Ryzen 5 9600X** dẫn đầu về IPC, mát mẻ và tiết kiệm điện năng.",
+          "- **Vua Gaming 3D V-Cache:** Dòng **Ryzen 7 7800X3D & 9800X3D** sở hữu bộ nhớ đệm L3 khổng lồ (96MB), mang lại mức FPS cao nhất thế giới cho các tựa game eSports & AAA."
+        ].join("\n") + stockSummary;
+      } else {
+        llmReply = `Đối với câu hỏi **"${message}"**: Hệ thống ghi nhận các thế hệ phần cứng mới nhất hiện nay đều sở hữu nhiều cải tiến vượt bậc về tiến trình và hiệu năng.${stockSummary}`;
+      }
     }
 
     response.reply = llmReply;
@@ -1839,17 +1897,20 @@ Yêu cầu trả lời:
 - QUY TẮC TRUNG THỰC: Không tự bịa đặt sản phẩm hoặc giá cả không có thật. Nếu kho chưa có mã sản phẩm khách hỏi, hãy giải thích công nghệ và gợi ý linh kiện thay thế đang có sẵn trong kho.
 - Định dạng Markdown rõ ràng, bullet points, bảng biểu hoặc in đậm điểm cốt lõi.`;
 
-      const llmRes = await createResponsesRequest(promptToLlm, message);
+      const llmRes = await createResponsesRequest(promptToLlm, message, llmGenOptions);
       if (llmRes && llmRes.output_text) {
         response.reply = llmRes.output_text;
         response.products = buildProductCardPayload(topMatched.slice(0, 2));
         return response;
       }
-    } catch (err: any) {
+    } catch (err) {
       console.warn("[AI Service] LLM general_knowledge error, fallback to local:", err.message);
     }
 
-    response.reply = generalKnowledgeReply(message);
+    const stockLines = topMatched.length > 0
+      ? `\n\n**📦 Sản phẩm thực tế sẵn hàng tại PC Mall:**\n` + topMatched.slice(0, 2).map(formatProductLine).join("\n")
+      : "";
+    response.reply = `${generalKnowledgeReply(message)}${stockLines}`;
     response.products = buildProductCardPayload(topMatched.slice(0, 2));
     return response;
   }
@@ -1863,10 +1924,10 @@ Yêu cầu trả lời:
       if (!builderSvc) {
         let pcBuilderMod = null;
         try {
-          pcBuilderMod = /* require */("../pc-builder/pc-builder.service");
+          pcBuilderMod = require("../pc-builder/pc-builder.service");
         } catch (_) {
           try {
-            pcBuilderMod = /* require */("../pc-builder/pc-builder.service.ts");
+            pcBuilderMod = require("../pc-builder/pc-builder.service.ts");
           } catch (_) {}
         }
         builderSvc = pcBuilderMod?.pcBuilderService || pcBuilderMod?.default || pcBuilderMod;
@@ -1880,7 +1941,7 @@ Yêu cầu trả lời:
           candidateBuild = suggestRes.candidates.bestValue;
         }
       }
-    } catch (err: any) {
+    } catch (err) {
       console.warn("[AI Service] pcBuilderService.suggestBuild error, fallback to legacy picker:", err.message);
     }
 
@@ -1947,11 +2008,11 @@ Hãy viết phần tư vấn chuyên sâu, súc tích (khoảng 2-3 đoạn ng�
 3. Hướng dẫn khách hàng bấm nút "Áp Dụng Cấu Hình Này Vào PC Builder" ngay bên dưới để mở toàn quyền lắp ráp và kiểm tra tương thích.
 Không cần in lại danh sách gạch đầu dòng tất cả linh kiện vì hệ thống đã tự động hiển thị Bảng Cấu Hình trực quan bên dưới.`;
 
-      const llmRes = await createResponsesRequest(promptToLlm, message);
+      const llmRes = await createResponsesRequest(promptToLlm, message, llmGenOptions);
       if (llmRes && llmRes.output_text) {
         buildIntro = llmRes.output_text;
       }
-    } catch (err: any) {
+    } catch (err) {
       console.warn("[AI Service] LLM build intro error:", err.message);
     }
 
@@ -1995,7 +2056,7 @@ Yêu cầu trả lời:
       if (llmRes && llmRes.output_text) {
         llmReply = llmRes.output_text;
       }
-    } catch (err: any) {
+    } catch (err) {
       console.warn("[AI Service] LLM laptop_advice error:", err.message);
     }
 
@@ -2013,7 +2074,11 @@ Yêu cầu trả lời:
 
   // 5. SO SÁNH ĐỐI ĐẦU LINH KIỆN
   if (intent === "comparison") {
-    const sides = message.split(/\b(?:vs|và|va|với|voi)\b/i).map(s => normalizeVietnamese(s).trim()).filter(Boolean);
+    // Tách 2 vế so sánh trên chuỗi đã bỏ dấu (\b của JS regex không nhận ký tự có dấu như "và")
+    const sides = normalizeVietnamese(message)
+      .split(/\s+(?:vs\.?|va|voi|hay la|hay|hoac|or|so voi)\s+/i)
+      .map(s => s.trim())
+      .filter(Boolean);
     let matchedProducts = [];
 
     if (sides.length >= 2) {
@@ -2047,15 +2112,29 @@ Yêu cầu trả lời:
         .filter((t) => t.length >= 2 && !ignoreTokens.includes(t));
 
       if (tokens.length > 0) {
-        matchedProducts = products
+        const scored = products
           .map(p => {
             const pNorm = normalizeVietnamese(p.name);
             const score = tokens.reduce((acc, t) => acc + (pNorm.includes(t) ? (/\d/.test(t) ? 4 : 1) : 0), 0);
-            return { product: p, score };
+            const modelKey = tokens.filter(t => /\d/.test(t) && pNorm.includes(t)).join("|");
+            return { product: p, score, modelKey };
           })
           .filter(x => x.score > 0)
-          .sort((a, b) => b.score - a.score)
-          .map(x => x.product);
+          .sort((a, b) => b.score - a.score);
+
+        // Ưu tiên đa dạng: không trả về 2 sản phẩm cùng một model (vd: 2 card RTX 4060 khi khách hỏi 4060 vs 4070)
+        const diverse = [];
+        const usedKeys = new Set(matchedProducts.map(p => {
+          const pNorm = normalizeVietnamese(p.name);
+          return tokens.filter(t => /\d/.test(t) && pNorm.includes(t)).join("|");
+        }));
+        for (const x of scored) {
+          if (matchedProducts.some(m => m.id === x.product.id)) continue;
+          if (x.modelKey && usedKeys.has(x.modelKey)) continue;
+          diverse.push(x.product);
+          usedKeys.add(x.modelKey);
+        }
+        matchedProducts = [...matchedProducts, ...diverse];
       }
     }
 
@@ -2082,22 +2161,32 @@ Yêu cầu trả lời:
 - Đưa ra lời khuyên cụ thể theo từng nhóm nhu cầu (gaming, làm việc, ngân sách tối ưu).
 - Nếu có sản phẩm liên quan trong kho PC Mall ở trên, liên hệ trực tiếp với giá bán và tình trạng sẵn hàng. Không bịa đặt giá.`;
 
-      const llmRes = await createResponsesRequest(promptToLlm, message);
+      const llmRes = await createResponsesRequest(promptToLlm, message, llmGenOptions);
       if (llmRes && llmRes.output_text) {
         llmReply = llmRes.output_text;
       }
-    } catch (err: any) {
+    } catch (err) {
       console.warn("[AI Service] LLM comparison error:", err.message);
     }
 
     if (!llmReply) {
       const comparisonItems = top.map((p, idx) => {
-        return `${idx + 1}. **${p.name}** - Giá: **${Number(p.price).toLocaleString("vi-VN")}đ** (Còn ${p.stock} sản phẩm)`;
+        return `${idx + 1}. **${p.name}** — Giá niêm yết: **${Number(p.price).toLocaleString("vi-VN")}đ** (Còn ${p.stock} sản phẩm)`;
       });
+      const normComp = normalizeVietnamese(message);
+      const extraTechnicalCompare = (normComp.includes("4060") && normComp.includes("4070"))
+        ? [
+            "",
+            "**📊 Phân tích kỹ thuật đối đầu (RTX 4060 vs RTX 4070):**",
+            "- **Hiệu năng & Độ phân giải:** **RTX 4060 (8GB VRAM)** tối ưu cho màn hình **1080p High/Ultra**, trong khi **RTX 4070 (12GB GDDR6X)** mạnh hơn khoảng **35–45%** và gánh mượt màn hình **2K (1440p) Max Settings**.",
+            "- **Điện năng & Nguồn (PSU):** RTX 4060 rất tiết kiệm điện (TDP ~115W, chỉ cần nguồn 550W), còn RTX 4070 (TDP ~200W) khuyến nghị nguồn từ **650W 80 Plus** trở lên."
+          ]
+        : [];
       llmReply = [
         "🔍 **So Sánh Linh Kiện Dựa Trên Dữ Liệu Thực Tế PC Mall:**",
         "",
         ...comparisonItems,
+        ...extraTechnicalCompare,
         "",
         "⚖️ **Lời khuyên:** Bạn có thể bấm nút **So sánh** trên từng card sản phẩm bên dưới để xem đối chiếu chi tiết thông số kỹ thuật!"
       ].join("\n");
@@ -2134,7 +2223,7 @@ Yêu cầu trả lời:
       if (llmRes && llmRes.output_text) {
         llmReply = llmRes.output_text;
       }
-    } catch (err: any) {
+    } catch (err) {
       console.warn("[AI Service] LLM product_advice error:", err.message);
     }
 
@@ -2162,7 +2251,7 @@ Hãy trả lời một cách chuyên nghiệp, chính xác và nhiệt tình b�
       response.reply = llmRes.output_text;
       return response;
     }
-  } catch (err: any) {
+  } catch (err) {
     console.warn("[AI Service] Fallback LLM error:", err.message);
   }
 
@@ -2174,7 +2263,8 @@ Hãy trả lời một cách chuyên nghiệp, chính xác và nhiệt tình b�
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CHAT PERSISTENCE IN DATABASE (ai_chats + ai_messages)
-// aiPrisma imported at top
+// ─────────────────────────────────────────────────────────────────────────────
+// Uses shared prisma client from ../../config/prisma
 
 async function saveUserAiChat(userId, userMessage, assistantResponse) {
   if (!userId) return;
@@ -2252,7 +2342,7 @@ async function getUserAiChatHistory(userId) {
         createdAt: msg.created_at
       };
     });
-  } catch (err: any) {
+  } catch (err) {
     console.warn("[AI] Failed to fetch chat history:", err.message || err);
     return [];
   }
@@ -2272,23 +2362,43 @@ async function clearUserAiChatHistory(userId) {
       await aiPrisma.aiChat.deleteMany({ where: { id: { in: chatIds } } });
     }
     return true;
-  } catch (err: any) {
+  } catch (err) {
     console.warn("[AI] Failed to clear chat history:", err.message || err);
     return false;
   }
 }
 
-export {
-  PC_MALL_SALES_SYSTEM_PROMPT,
-  askDatabaseGroundedAdvisor as askTechnicalAdvisor,
-  saveUserAiChat,
-  getUserAiChatHistory,
-  clearUserAiChatHistory,
-  getSynthesizedBuildByBudget
-};
-export default {
+async function askBuildAdvisor(userId, buildId, payload = {}) {
+  const { pcBuilderService } = require("../pc-builder/pc-builder.service");
+  const { aiOrchestratorService } = require("./ai-orchestrator.service");
+
+  const buildDetail = await pcBuilderService.getBuildDetail(userId, buildId);
+  const question = payload.question || "Phân tích và tư vấn cấu hình này";
+  const adviceRes = await aiOrchestratorService.getBuildAdvice({
+    question,
+    buildContext: {
+      items: buildDetail.items || [],
+      totalPrice: buildDetail.totalPrice || 0
+    },
+    userId
+  });
+
+  return {
+    build: buildDetail,
+    advice: adviceRes.data || {
+      review: adviceRes.text,
+      issues: [],
+      suggestions: []
+    },
+    model: adviceRes.model,
+    provider: adviceRes.provider
+  };
+}
+
+module.exports = {
   PC_MALL_SALES_SYSTEM_PROMPT,
   askTechnicalAdvisor: askDatabaseGroundedAdvisor,
+  askBuildAdvisor,
   saveUserAiChat,
   getUserAiChatHistory,
   clearUserAiChatHistory,
