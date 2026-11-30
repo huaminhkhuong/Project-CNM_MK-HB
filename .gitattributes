@@ -1,0 +1,8 @@
+* text=auto
+
+# Enforce LF for shell scripts, Nginx configs, Docker Compose files, and Node version file
+*.sh text eol=lf
+nginx/*.conf text eol=lf
+docker-compose*.yml text eol=lf
+.nvmrc text eol=lf
+

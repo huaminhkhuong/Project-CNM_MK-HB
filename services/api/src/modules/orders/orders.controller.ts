@@ -790,9 +790,15 @@ export const createVnpayUrl = asyncHandler(async (req: Request, res: Response) =
     throw new AppError("Order already paid", 400);
   }
 
-  const tmnCode = env.vnpayTmnCode || process.env?.VNPAY_TMN_CODE;
-  const hashSecret = env.vnpayHashSecret || process.env?.VNPAY_HASH_SECRET;
+  const tmnCode = String(env.vnpayTmnCode || process.env?.VNPAY_TMN_CODE || "").trim();
+  const hashSecret = String(env.vnpayHashSecret || process.env?.VNPAY_HASH_SECRET || "").trim();
   const frontendUrl = env.frontendUrl || process.env.FRONTEND_URL || "http://localhost:5173";
+  const isProd = env.nodeEnv === "production" || process.env.NODE_ENV === "production";
+
+  if (isProd && (!tmnCode || !hashSecret)) {
+    throw new AppError("Cổng thanh toán VNPay hiện chưa khả dụng, vui lòng chọn VietQR hoặc COD.", 503);
+  }
+
   const shouldUseMockPayment = (await isMockPaymentEnabled()) || !tmnCode || !hashSecret;
 
   if (shouldUseMockPayment) {
