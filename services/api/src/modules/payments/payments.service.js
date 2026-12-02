@@ -3,6 +3,7 @@ const { query } = require("../../config/database");
 const { getTableColumns, pickColumn } = require("../../utils/schema-helpers");
 const { env } = require("../../config/env");
 const { isMockPaymentEnabled } = require("../../services/payment-mode.service");
+const { publishOrderEvent } = require("../../services/order-events");
 
 let schemaCache = null;
 
@@ -19,9 +20,17 @@ function normalizePaymentStatus(status) {
   return normalized;
 }
 
+function normalizeBackendOrigin(raw) {
+  const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return "";
+  }
+  return trimmed.replace(/\/api$/i, "").replace(/\/+$/, "");
+}
+
 function getBackendBaseUrl(reqOrBaseUrl = null) {
   if (typeof reqOrBaseUrl === "string" && reqOrBaseUrl.trim()) {
-    return reqOrBaseUrl.trim().replace(/\/+$/, "");
+    return normalizeBackendOrigin(reqOrBaseUrl) || reqOrBaseUrl.trim().replace(/\/+$/, "").replace(/\/api$/i, "");
   }
 
   if (reqOrBaseUrl && typeof reqOrBaseUrl.get === "function") {
@@ -32,9 +41,13 @@ function getBackendBaseUrl(reqOrBaseUrl = null) {
     }
   }
 
-  const backend = env.backendUrl || env.apiBaseUrl || process.env.BACKEND_URL || process.env.API_BASE_URL;
+  const backend =
+    normalizeBackendOrigin(process.env.BACKEND_URL) ||
+    normalizeBackendOrigin(env.backendUrl) ||
+    normalizeBackendOrigin(process.env.API_BASE_URL) ||
+    normalizeBackendOrigin(env.apiBaseUrl);
   if (backend) {
-    return backend.trim().replace(/\/+$/, "");
+    return backend;
   }
 
   const port = env.port || process.env.PORT || 4000;
@@ -537,6 +550,14 @@ async function uploadPaymentProof(orderOrPaymentId, file, reqOrBaseUrl = null) {
     `UPDATE orders SET payment_proof = ?, payment_status = 'AWAITING_ADMIN_CONFIRMATION', updated_at = NOW() WHERE id = ?`,
     [proofUrl, orderId]
   );
+
+  if (orderRow.user_id) {
+    publishOrderEvent(orderRow.user_id, {
+      orderId,
+      status: orderRow.status || "PENDING",
+      paymentStatus: "AWAITING_ADMIN_CONFIRMATION"
+    });
+  }
 
   return {
     success: true,

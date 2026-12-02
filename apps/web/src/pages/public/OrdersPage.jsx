@@ -163,6 +163,10 @@ function mapOrderToUi(order) {
     totalAmount: order.totalAmount || order.total_amount || order.total_price,
     shippingFee: order.shippingFee || order.shipping_fee || 0,
     finalAmount: order.finalAmount || order.final_amount || order.total_amount || order.total_price || 0,
+    paidAmount: Math.max(0, Math.round(Number(order.paidAmount ?? order.paid_amount ?? 0))),
+    remainingAmount: Math.max(0, Math.round(Number(order.remainingAmount ?? order.remaining_amount ?? 0))),
+    overpaidAmount: Math.max(0, Math.round(Number(order.overpaidAmount ?? order.overpaid_amount ?? 0))),
+    refundDueAmount: Math.max(0, Math.round(Number(order.refundDueAmount ?? order.refund_due_amount ?? 0))),
     items,
     totalItems,
     shipment: order.shipment || (Array.isArray(order.Shipment) ? order.Shipment[0] : null)
@@ -826,7 +830,15 @@ export function OrdersPage() {
             const payVietQr = canCustomerPayVietQr(order);
             const payVnpay = canCustomerPayOrder(order);
             const confirmReceived = canCustomerConfirmReceived(order);
-            const canCancel = canCustomerCancelOrder(order);
+            const paidAmount = Math.max(0, Math.round(Number(order.paidAmount || 0)));
+            const finalAmt = Math.round(Number(order.finalAmount || 0));
+            const isPartiallyPaid =
+              normalizeStatus(order.status) === "PENDING" &&
+              normalizeStatus(order.paymentStatus) !== "PAID" &&
+              paidAmount > 0 &&
+              paidAmount < finalAmt;
+            const refundDue = Math.max(0, Math.round(Number(order.refundDueAmount || 0)));
+            const canCancel = canCustomerCancelOrder(order) && paidAmount <= 0;
             const hasPrimaryOverride = payVietQr || payVnpay || confirmReceived;
 
             return (
@@ -921,6 +933,21 @@ export function OrdersPage() {
                       <span className="ord-pay-dot" style={{ background: paymentMeta.tone }} />
                       {paymentMeta.label}
                     </span>
+                    {isPartiallyPaid ? (
+                      <>
+                        <span className="ord-meta-sep">·</span>
+                        <span style={{ fontSize: 12, fontWeight: 800, color: "#b45309", background: "#fffbeb", border: "1px solid #fcd34d", padding: "2px 8px", borderRadius: 999 }}>
+                          Đã chuyển {formatCurrency(paidAmount)} / {formatCurrency(finalAmt)} đ
+                        </span>
+                      </>
+                    ) : normalizeStatus(order.paymentStatus) === "REFUND_PENDING" && refundDue > 0 ? (
+                      <>
+                        <span className="ord-meta-sep">·</span>
+                        <span style={{ fontSize: 12, fontWeight: 800, color: "#b91c1c", background: "#fef2f2", border: "1px solid #fca5a5", padding: "2px 8px", borderRadius: 999 }}>
+                          Chờ hoàn {formatCurrency(refundDue)} đ
+                        </span>
+                      </>
+                    ) : null}
                     <span className="ord-meta-sep">·</span>
                     <span className="ord-meta-muted">{getPaymentMethodLabel(order.paymentMethod)}</span>
                     <span className="ord-meta-sep">·</span>

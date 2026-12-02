@@ -1,7 +1,8 @@
 import { httpClient } from "./http";
 
-export async function createOrder(payload) {
-  const response = await httpClient.post("/orders/checkout", payload);
+export async function createOrder(payload, options = {}) {
+  const headers = options?.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : undefined;
+  const response = await httpClient.post("/orders/checkout", payload, headers ? { headers } : undefined);
   return response.data;
 }
 
@@ -73,5 +74,20 @@ export async function confirmOrderReceived(orderId) {
 
 export async function getSepayOrderPaymentInfo(orderId) {
   const response = await httpClient.get(`/payments/sepay/order/${orderId}`);
+  return response.data;
+}
+
+export async function switchOrderPaymentMethod(orderId, paymentMethod) {
+  const response = await httpClient.patch(`/orders/${orderId}/payment-method`, { paymentMethod });
+  return response.data;
+}
+
+export async function getAdminPaymentOrders(params = {}) {
+  const response = await httpClient.get("/orders", { params });
+  return response.data;
+}
+
+export async function refundOrderPayment(orderId, payload = {}) {
+  const response = await httpClient.patch(`/orders/${orderId}/refund`, payload);
   return response.data;
 }

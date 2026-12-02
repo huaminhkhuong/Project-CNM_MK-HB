@@ -152,7 +152,11 @@ export const env = {
   geminiModel: parsedEnv.data.GEMINI_MODEL,
   groqApiKey: parsedEnv.data.GROQ_API_KEY,
   openaiApiKey: parsedEnv.data.OPENAI_API_KEY,
-  backendUrl: parsedEnv.data.BACKEND_URL || parsedEnv.data.API_BASE_URL || `http://localhost:${parsedEnv.data.PORT}`,
+  backendUrl:
+    (parsedEnv.data.BACKEND_URL || (/^https?:\/\//i.test(parsedEnv.data.API_BASE_URL || "") ? parsedEnv.data.API_BASE_URL : "") || `http://localhost:${parsedEnv.data.PORT}`)
+      .trim()
+      .replace(/\/+$/, "")
+      .replace(/\/api$/i, ""),
   apiBaseUrl: parsedEnv.data.API_BASE_URL || parsedEnv.data.BACKEND_URL || `http://localhost:${parsedEnv.data.PORT}`,
   aiServiceUrl: parsedEnv.data.AI_SERVICE_URL || "http://127.0.0.1:5001",
   aiServiceInternalKey: parsedEnv.data.AI_SERVICE_INTERNAL_KEY || "",

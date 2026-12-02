@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import axios from "axios";
 
 import { OrderStatusBadge } from "../../components/marketplace/OrderStatusBadge";
 import { useAuth } from "../../hooks/useAuth";
 import { addItemToCart } from "../../services/cart.service";
-import { cancelMyOrder, confirmOrderReceived, createVnpayUrl, getOrderDetail } from "../../services/order.service";
+import {
+  cancelMyOrder,
+  confirmOrderReceived,
+  createVnpayUrl,
+  getOrderDetail,
+  switchOrderPaymentMethod
+} from "../../services/order.service";
 import { subscribeToOrderEvents } from "../../services/order-events.service";
 import { routeConfig } from "../../routes/routeConfig";
 import {
@@ -17,6 +23,7 @@ import {
   getOrderStatusLabel
 } from "../../utils/orderStatus";
 import { resolveProductImage } from "../../utils/productImage";
+import { parseOrderExtras } from "../../utils/orderExtras";
 import { BANK_ACCOUNT_CONFIG, generateOrderTransferNote, generateSePayQrUrl, generateVietQrUrl } from "../../config/bank-account";
 import { getPublicStoreInfo } from "../../services/store-info.service";
 
@@ -184,6 +191,18 @@ function mapDbOrderToUi(dbOrder) {
     paymentStatus: dbOrder.payment_status || dbOrder.paymentStatus,
     paymentProof: dbOrder.payment_proof || dbOrder.paymentProof,
     transactionCode: dbOrder.transactionCode || dbOrder.transaction_code || null,
+    paidAmount: Math.max(0, Math.round(Number(dbOrder.paidAmount ?? dbOrder.paid_amount ?? 0))),
+    remainingAmount:
+      dbOrder.remainingAmount !== undefined && dbOrder.remainingAmount !== null
+        ? Math.max(0, Math.round(Number(dbOrder.remainingAmount)))
+        : Math.max(
+            0,
+            Math.round(Number(dbOrder.final_amount || dbOrder.finalAmount || dbOrder.total_amount || dbOrder.totalAmount || 0)) -
+              Math.max(0, Math.round(Number(dbOrder.paidAmount ?? dbOrder.paid_amount ?? 0)))
+          ),
+    overpaidAmount: Math.max(0, Math.round(Number(dbOrder.overpaidAmount ?? dbOrder.overpaid_amount ?? 0))),
+    refundDueAmount: Math.max(0, Math.round(Number(dbOrder.refundDueAmount ?? dbOrder.refund_due_amount ?? 0))),
+    paymentNote: dbOrder.paymentNote || dbOrder.payment_note || null,
     shippingAddress: dbOrder.shipping_address || dbOrder.shippingAddress,
     createdAt: dbOrder.created_at || dbOrder.createdAt,
     updatedAt: dbOrder.updated_at || dbOrder.updatedAt || null,
@@ -451,12 +470,13 @@ function buildOrderSteps(order) {
 
 export function OrderDetailPage() {
   const { orderId } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const { isAuthenticated, authState } = useAuth();
   const user = authState?.user;
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState(() => location.state?.paymentInitError || "");
   const [successMessage, setSuccessMessage] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
   const [copiedField, setCopiedField] = useState("");
@@ -508,7 +528,12 @@ export function OrderDetailPage() {
 
     async function loadOrder() {
       try {
-        setErrorMessage("");
+        if (location.state?.paymentInitError) {
+          setErrorMessage((prev) => prev || location.state.paymentInitError);
+        }
+        if (location.state?.switchMethodMessage) {
+          setSuccessMessage((prev) => prev || location.state.switchMethodMessage);
+        }
         await reloadOrder({ silent: false });
       } catch (error) {
         setErrorMessage(getErrorMessage(error, "Không thể tải chi tiết đơn hàng"));
@@ -518,7 +543,7 @@ export function OrderDetailPage() {
 
     loadOrder();
     return undefined;
-  }, [isAuthenticated, orderId, reloadOrder]);
+  }, [isAuthenticated, orderId, reloadOrder, location.state?.paymentInitError, location.state?.switchMethodMessage]);
 
   useEffect(() => {
     if (!isAuthenticated || !orderId) return undefined;
@@ -571,6 +596,26 @@ export function OrderDetailPage() {
       throw new Error("Không lấy được liên kết thanh toán");
     } catch (error) {
       setErrorMessage(getErrorMessage(error, "Không thể thanh toán"));
+      setActionLoading(false);
+    }
+  }
+
+  async function handleSwitchPaymentMethod(nextMethod) {
+    const labelMap = {
+      BANK_TRANSFER: "Chuyển khoản VietQR (SePay)",
+      VNPAY: "Cổng thanh toán VNPay",
+      COD: "Thanh toán khi nhận hàng (COD)"
+    };
+    try {
+      setActionLoading(true);
+      setErrorMessage("");
+      setSuccessMessage("");
+      await switchOrderPaymentMethod(orderId, nextMethod);
+      await reloadOrder({ silent: true });
+      setSuccessMessage(`Đã đổi phương thức thanh toán sang ${labelMap[nextMethod] || nextMethod}.`);
+    } catch (error) {
+      setErrorMessage(getErrorMessage(error, "Không thể đổi phương thức thanh toán"));
+    } finally {
       setActionLoading(false);
     }
   }
@@ -653,6 +698,7 @@ export function OrderDetailPage() {
     () => parseRecipientFromShippingAddress(order?.shippingAddress, order?.customer || user),
     [order, user]
   );
+  const orderExtras = useMemo(() => parseOrderExtras(order?.note), [order?.note]);
   const paymentStatusMeta = getPaymentStatusMeta(order?.paymentStatus, order?.paymentMethod);
   const normalizedPaymentStatus = String(order?.paymentStatus || "").toUpperCase();
   const normalizedOrderStatus = String(order?.status || "").toUpperCase();
@@ -666,15 +712,28 @@ export function OrderDetailPage() {
     customerPhoneForTransfer,
     storeInfo.transferNotePrefix || BANK_ACCOUNT_CONFIG.transferNote
   );
+  const orderFinalAmount = Math.round(Number(order?.finalAmount || 0));
+  const paidAmount = Math.max(0, Math.round(Number(order?.paidAmount || 0)));
+  const remainingAmount = Math.max(0, orderFinalAmount - paidAmount);
+  const isPartiallyPaid =
+    order?.paymentMethod === "BANK_TRANSFER" &&
+    normalizedOrderStatus === "PENDING" &&
+    normalizedPaymentStatus !== "PAID" &&
+    paidAmount > 0 &&
+    remainingAmount > 0;
+  const qrTransferAmount = isPartiallyPaid ? remainingAmount : orderFinalAmount;
+  const partialProgressPercent =
+    orderFinalAmount > 0 ? Math.min(100, Math.round((paidAmount / orderFinalAmount) * 100)) : 0;
+
   const sepayQrUrl = useMemo(
     () =>
       generateSePayQrUrl({
         bankName,
         accountNumber: bankAccountNumber,
-        amount: Math.round(Number(order?.finalAmount || 0)),
+        amount: qrTransferAmount,
         memo: transferMemo
       }),
-    [bankName, bankAccountNumber, order?.finalAmount, transferMemo]
+    [bankName, bankAccountNumber, qrTransferAmount, transferMemo]
   );
   const vietQrUrl = useMemo(
     () =>
@@ -682,10 +741,10 @@ export function OrderDetailPage() {
         bankName,
         accountNumber: bankAccountNumber,
         accountHolder: bankAccountHolder,
-        amount: Math.round(Number(order?.finalAmount || 0)),
+        amount: qrTransferAmount,
         memo: transferMemo
       }),
-    [bankName, bankAccountNumber, bankAccountHolder, order?.finalAmount, transferMemo]
+    [bankName, bankAccountNumber, bankAccountHolder, qrTransferAmount, transferMemo]
   );
   const showVietQrBox =
     order?.paymentMethod === "BANK_TRANSFER" &&
@@ -693,9 +752,14 @@ export function OrderDetailPage() {
     normalizedPaymentStatus !== "PAID" &&
     normalizedPaymentStatus !== "EXPIRED";
   const canConfirmReceived = canCustomerConfirmReceived(order);
-  const canCancel = canCustomerCancelOrder(order);
+  const canCancel = canCustomerCancelOrder(order) && paidAmount <= 0;
   const canPayVietQr = canCustomerPayVietQr(order);
   const canPayVnpay = canCustomerPayOrder(order);
+  const canSwitchPaymentMethod =
+    Boolean(order) &&
+    normalizedOrderStatus === "PENDING" &&
+    ["PENDING_GATEWAY", "UNPAID", "FAILED", "PAYMENT_CANCELLED", "REJECTED", ""].includes(normalizedPaymentStatus) &&
+    paidAmount <= 0;
   const heroSummary = useMemo(() => getOrderHeroSummary(order), [order]);
   const timeline = useMemo(() => buildOrderSteps(order), [order]);
 
@@ -2060,6 +2124,77 @@ export function OrderDetailPage() {
             </section>
           ) : null}
 
+          {/* 2b. Refund / Overpayment Status Card */}
+          {normalizedPaymentStatus === "REFUND_PENDING" ||
+          normalizedPaymentStatus === "REFUNDED" ||
+          (normalizedPaymentStatus === "PAID" && Number(order.overpaidAmount || 0) > 0) ? (
+            <section
+              className="od-card"
+              style={{
+                borderColor:
+                  normalizedPaymentStatus === "REFUNDED"
+                    ? "#99f6e4"
+                    : normalizedPaymentStatus === "REFUND_PENDING"
+                      ? "#fca5a5"
+                      : "#fcd34d",
+                background:
+                  normalizedPaymentStatus === "REFUNDED"
+                    ? "#f0fdfa"
+                    : normalizedPaymentStatus === "REFUND_PENDING"
+                      ? "#fef2f2"
+                      : "#fffbeb",
+                padding: "18px 22px",
+                display: "grid",
+                gap: 8
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  flexWrap: "wrap"
+                }}
+              >
+                <strong
+                  style={{
+                    fontSize: 15,
+                    color:
+                      normalizedPaymentStatus === "REFUNDED"
+                        ? "#0f766e"
+                        : normalizedPaymentStatus === "REFUND_PENDING"
+                          ? "#991b1b"
+                          : "#92400e"
+                  }}
+                >
+                  {normalizedPaymentStatus === "REFUNDED"
+                    ? "Đã hoàn tiền thành công"
+                    : normalizedPaymentStatus === "REFUND_PENDING"
+                      ? `Đang chờ hoàn tiền ${formatCurrency(order.refundDueAmount || paidAmount)} đ`
+                      : `Ghi nhận chuyển dư ${formatCurrency(order.overpaidAmount)} đ`}
+                </strong>
+                {order.transactionCode ? (
+                  <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 12, fontWeight: 700, color: "#475569" }}>
+                    Mã GD: {order.transactionCode}
+                  </span>
+                ) : null}
+              </div>
+              <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55, color: "#334155" }}>
+                {normalizedPaymentStatus === "REFUNDED"
+                  ? "Khoản thanh toán của đơn hàng này đã được PC Mall đối soát và hoàn trả về tài khoản ngân hàng của bạn."
+                  : normalizedPaymentStatus === "REFUND_PENDING"
+                    ? "Hệ thống nhận được chuyển khoản sau khi đơn đã hủy/hết hạn. Bộ phận kế toán PC Mall đã tiếp nhận vào hàng đợi hoàn tiền và sẽ hoàn trả sớm nhất."
+                    : `Đơn hàng đã được duyệt thanh toán đầy đủ. Phần tiền chuyển dư (${formatCurrency(order.overpaidAmount)} đ) đã được đưa vào hàng đợi đối soát hoàn trả cho bạn.`}
+              </p>
+              {order.paymentNote ? (
+                <div style={{ fontSize: 12.5, color: "#475569", background: "rgba(255,255,255,0.7)", padding: "8px 12px", borderRadius: 10, border: "1px solid rgba(15,23,42,0.08)" }}>
+                  <strong>Ghi chú đối soát:</strong> {order.paymentNote}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
           {/* 3. Live VietQR Payment Box (When Unpaid via VietQR) */}
           {showVietQrBox ? (
             <section className="od-vietqr-pay no-print">
@@ -2084,6 +2219,21 @@ export function OrderDetailPage() {
               </div>
 
               <div className="od-vietqr-pay__body">
+                {isPartiallyPaid ? (
+                  <div style={{ gridColumn: "1 / -1", padding: "12px 14px", borderRadius: 14, background: "#fffbeb", border: "1.5px solid #f59e0b", display: "grid", gap: 8 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, fontWeight: 800, color: "#92400e" }}>
+                      <span>⏳ Đã nhận một phần: {formatCurrency(paidAmount)} đ / {formatCurrency(orderFinalAmount)} đ</span>
+                      <span>Còn thiếu: {formatCurrency(remainingAmount)} đ ({partialProgressPercent}%)</span>
+                    </div>
+                    <div style={{ height: 7, borderRadius: 999, background: "#fde68a", overflow: "hidden" }}>
+                      <div style={{ height: "100%", width: `${partialProgressPercent}%`, background: "linear-gradient(90deg, #f59e0b, #10b981)", borderRadius: 999 }} />
+                    </div>
+                    <div style={{ fontSize: 12, color: "#78350f" }}>
+                      Mã QR bên dưới đã tự động cập nhật sang đúng số tiền còn thiếu. Chuyển bổ sung với cùng nội dung <strong>{transferMemo}</strong> để đơn tự động duyệt.
+                    </div>
+                  </div>
+                ) : null}
+
                 <div className="od-qr-frame">
                   <img
                     src={sepayQrUrl}
@@ -2128,9 +2278,11 @@ export function OrderDetailPage() {
                     <strong style={{ color: "#0f172a" }}>{bankAccountHolder}</strong>
                   </div>
                   <div className="od-transfer-row">
-                    <span style={{ color: "#64748b", fontWeight: 600 }}>Số tiền chuyển</span>
+                    <span style={{ color: "#64748b", fontWeight: 600 }}>
+                      {isPartiallyPaid ? "Số tiền chuyển bổ sung" : "Số tiền chuyển"}
+                    </span>
                     <strong style={{ color: "#dc2626", fontSize: 15.5, fontVariantNumeric: "tabular-nums" }}>
-                      {formatCurrency(order.finalAmount)} đ
+                      {formatCurrency(qrTransferAmount)} đ
                     </strong>
                   </div>
                   <div className="od-transfer-row" style={{ background: "#fffbeb", borderColor: "#fde68a" }}>
@@ -2205,9 +2357,44 @@ export function OrderDetailPage() {
                 <span className="od-recipient-phone">{recipient.phone}</span>
               </div>
               <div className="od-address-text">{recipient.address}</div>
-              {order.note ? (
+              {orderExtras.isShowroomPickup || orderExtras.requiresPcAssembly ? (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+                  {orderExtras.isShowroomPickup ? (
+                    <span style={{ fontSize: 11.5, fontWeight: 800, color: "#047857", background: "#ecfdf5", border: "1px solid #a7f3d0", padding: "3px 9px", borderRadius: 999 }}>
+                      Nhận tại Showroom PC Mall
+                    </span>
+                  ) : null}
+                  {orderExtras.requiresPcAssembly ? (
+                    <span style={{ fontSize: 11.5, fontWeight: 800, color: "#1d4ed8", background: "#eff6ff", border: "1px solid #bfdbfe", padding: "3px 9px", borderRadius: 999 }}>
+                      Yêu cầu lắp ráp PC &amp; Test Stress miễn phí
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              {orderExtras.vatInvoice ? (
+                <div style={{ marginTop: 6, padding: "11px 13px", borderRadius: 12, background: "#f8fafc", border: "1px solid #cbd5e1", display: "grid", gap: 4, fontSize: 12.5 }}>
+                  <strong style={{ color: "#0f172a", fontSize: 12.5 }}>Thông tin xuất hóa đơn VAT điện tử</strong>
+                  <div style={{ color: "#334155" }}>
+                    <strong>Đơn vị:</strong> {orderExtras.vatInvoice.companyName}
+                  </div>
+                  <div style={{ color: "#334155" }}>
+                    <strong>MST:</strong> <span style={{ fontFamily: "ui-monospace, monospace" }}>{orderExtras.vatInvoice.taxId}</span>
+                  </div>
+                  {orderExtras.vatInvoice.email ? (
+                    <div style={{ color: "#334155" }}>
+                      <strong>Email HĐĐT:</strong> {orderExtras.vatInvoice.email}
+                    </div>
+                  ) : null}
+                  {orderExtras.vatInvoice.address ? (
+                    <div style={{ color: "#334155" }}>
+                      <strong>Địa chỉ:</strong> {orderExtras.vatInvoice.address}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {orderExtras.customerNote ? (
                 <div className="od-note-box">
-                  <strong>Ghi chú giao hàng:</strong> {order.note}
+                  <strong>Ghi chú giao hàng:</strong> {orderExtras.customerNote}
                 </div>
               ) : null}
             </div>
@@ -2245,7 +2432,55 @@ export function OrderDetailPage() {
                   {paymentStatusMeta.label}
                 </span>
               </div>
+              {isPartiallyPaid ? (
+                <div className="od-meta-row">
+                  <span className="od-meta-key">Đã chuyển</span>
+                  <span className="od-meta-val" style={{ color: "#047857" }}>
+                    {formatCurrency(paidAmount)} đ / {formatCurrency(orderFinalAmount)} đ
+                  </span>
+                </div>
+              ) : null}
             </div>
+
+            {canSwitchPaymentMethod ? (
+              <div className="no-print" style={{ padding: "14px 20px 18px", borderTop: "1px dashed #e2e8f0", display: "grid", gap: 8 }}>
+                <div style={{ fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                  Đổi phương thức thanh toán
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {order.paymentMethod !== "BANK_TRANSFER" ? (
+                    <button
+                      type="button"
+                      disabled={actionLoading}
+                      onClick={() => handleSwitchPaymentMethod("BANK_TRANSFER")}
+                      style={{ flex: "1 1 auto", padding: "9px 12px", borderRadius: 10, border: "1px solid #bfdbfe", background: "#eff6ff", color: "#1d4ed8", fontSize: 12.5, fontWeight: 750, cursor: "pointer" }}
+                    >
+                      Đổi sang VietQR
+                    </button>
+                  ) : null}
+                  {order.paymentMethod !== "VNPAY" ? (
+                    <button
+                      type="button"
+                      disabled={actionLoading}
+                      onClick={() => handleSwitchPaymentMethod("VNPAY")}
+                      style={{ flex: "1 1 auto", padding: "9px 12px", borderRadius: 10, border: "1px solid #c7d2fe", background: "#eef2ff", color: "#4338ca", fontSize: 12.5, fontWeight: 750, cursor: "pointer" }}
+                    >
+                      Đổi sang VNPay
+                    </button>
+                  ) : null}
+                  {order.paymentMethod !== "COD" ? (
+                    <button
+                      type="button"
+                      disabled={actionLoading}
+                      onClick={() => handleSwitchPaymentMethod("COD")}
+                      style={{ flex: "1 1 auto", padding: "9px 12px", borderRadius: 10, border: "1px solid #cbd5e1", background: "#f8fafc", color: "#0f172a", fontSize: 12.5, fontWeight: 750, cursor: "pointer" }}
+                    >
+                      Đổi sang COD
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
           </section>
 
           {/* 3. Quick Actions & Support Panel */}

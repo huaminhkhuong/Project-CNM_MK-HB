@@ -32,6 +32,28 @@ export function isMomoConfigured(): boolean {
   return Boolean(partnerCode && accessKey && secretKey);
 }
 
+export function resolveMomoProvider(endpoint?: string | null): "MOMO_SANDBOX" | "MOMO" {
+  const resolved = String(endpoint || getMomoConfig().endpoint || DEFAULT_MOMO_ENDPOINT).toLowerCase();
+  return resolved.includes("test-payment") || resolved.includes("sandbox") ? "MOMO_SANDBOX" : "MOMO";
+}
+
+export function parseMomoOrderId(rawOrderId: string | number | null | undefined): number | null {
+  const raw = String(rawOrderId ?? "").trim();
+  if (!raw) return null;
+  const match = raw.match(/^(\d+)(?:[T_-][A-Za-z0-9]+)?$/);
+  if (!match || !match[1]) return null;
+  const parsed = parseInt(match[1], 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function normalizeBackendOrigin(raw?: string | null): string {
+  const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return "";
+  }
+  return trimmed.replace(/\/api$/i, "").replace(/\/+$/, "");
+}
+
 /**
  * Tạo yêu cầu thanh toán tới cổng MoMo (API v2 - HMAC SHA256)
  */
@@ -45,8 +67,13 @@ export async function generateMomoUrl(
     throw new AppError("Cổng thanh toán MoMo chưa được cấu hình đầy đủ (thiếu MOMO_PARTNER_CODE/ACCESS_KEY/SECRET_KEY)", 503);
   }
   const requestId = `MOMO_${orderId}_${Date.now()}`;
-  const redirectUrl = `${env.frontendUrl || process.env.FRONTEND_URL || "http://localhost:5173"}/payment/result`;
-  const backendBase = (env.backendUrl || process.env.BACKEND_URL || process.env.API_BASE_URL || `http://localhost:${env.port || 4000}`).replace(/\/+$/, "");
+  const redirectUrl = `${(env.frontendUrl || process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "")}/payment/result`;
+  const backendBase =
+    normalizeBackendOrigin(process.env.BACKEND_URL) ||
+    normalizeBackendOrigin(env.backendUrl) ||
+    normalizeBackendOrigin(process.env.API_BASE_URL) ||
+    normalizeBackendOrigin(env.apiBaseUrl) ||
+    `http://localhost:${env.port || 4000}`;
   const ipnUrl = `${backendBase}/api/orders/momo/ipn`;
   const requestType = "captureWallet";
   const extraData = ""; // base64 encoded strings if needed

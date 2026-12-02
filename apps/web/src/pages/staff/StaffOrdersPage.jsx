@@ -13,7 +13,8 @@ import {
   assignStaffOrderSerials,
   autoGenerateStaffOrderSerials
 } from "../../services/staff.service";
-import { approvePaymentProof } from "../../services/order.service";
+import { approvePaymentProof, refundOrderPayment } from "../../services/order.service";
+import { parseOrderExtras } from "../../utils/orderExtras";
 import "../../styles/admin-ai-studio.css";
 import "../../styles/admin-catalog-studio.css";
 
@@ -153,10 +154,11 @@ function getItemThumbnail(item) {
 function getPaymentTone(paymentStatus) {
   const normalized = String(paymentStatus || "").toUpperCase();
   if (normalized === "PAID") return "success";
+  if (normalized === "REFUNDED") return "info";
   if (["PENDING", "PENDING_GATEWAY", "AWAITING_ADMIN_CONFIRMATION", "PENDING_VERIFICATION"].includes(normalized)) {
     return "warning";
   }
-  if (["REJECTED", "EXPIRED", "PAYMENT_CANCELLED", "FAILED"].includes(normalized)) {
+  if (["REJECTED", "EXPIRED", "PAYMENT_CANCELLED", "FAILED", "REFUND_PENDING"].includes(normalized)) {
     return "danger";
   }
   return "neutral";
@@ -165,10 +167,13 @@ function getPaymentTone(paymentStatus) {
 function getPaymentLabel(paymentStatus) {
   const normalized = String(paymentStatus || "").toUpperCase();
   if (normalized === "PAID") return "Đã thanh toán";
+  if (normalized === "REFUND_PENDING") return "Chờ hoàn tiền";
+  if (normalized === "REFUNDED") return "Đã hoàn tiền";
   if (normalized === "AWAITING_ADMIN_CONFIRMATION" || normalized === "PENDING_VERIFICATION") {
     return "Chờ duyệt minh chứng";
   }
   if (normalized === "PENDING_GATEWAY" || normalized === "PENDING") return "Chờ thanh toán";
+  if (normalized === "FAILED") return "Thanh toán thất bại";
   if (normalized === "REJECTED") return "Từ chối minh chứng";
   if (normalized === "EXPIRED") return "Hết hạn TT";
   if (normalized === "PAYMENT_CANCELLED") return "Đã hủy TT";
@@ -608,7 +613,8 @@ function StaffSerialNumbersManager({
   );
 }
 
-function StaffPaymentPanel({ selectedOrder, onApprovePaymentProof, actionLoading, onZoomProof }) {
+function StaffPaymentPanel({ selectedOrder, onApprovePaymentProof, onConfirmRefund, actionLoading, onZoomProof }) {
+  const [refundRefInput, setRefundRefInput] = useState("");
   const paymentProofRaw =
     selectedOrder.paymentProof ||
     selectedOrder.payment_proof ||
@@ -617,10 +623,24 @@ function StaffPaymentPanel({ selectedOrder, onApprovePaymentProof, actionLoading
     "";
   const paymentProofUrl = resolveUploadUrl(paymentProofRaw);
   const normalizedPaymentStatus = String(selectedOrder.paymentStatus || selectedOrder.payment_status || "").toUpperCase();
+  const normalizedOrderStatus = String(selectedOrder.status || "").toUpperCase();
   const isBankTransfer = String(selectedOrder.paymentMethod || selectedOrder.payment_method || "").toUpperCase() === "BANK_TRANSFER";
+  const orderExtras = parseOrderExtras(selectedOrder.note);
+  const expectedAmount = Math.round(Number(getOrderAmount(selectedOrder) || 0));
+  const paidAmount = Math.max(0, Math.round(Number(selectedOrder.paidAmount ?? selectedOrder.paid_amount ?? 0)));
+  const overpaidAmount = Math.max(0, Math.round(Number(selectedOrder.overpaidAmount ?? selectedOrder.overpaid_amount ?? Math.max(0, paidAmount - expectedAmount))));
+  const refundDueAmount =
+    selectedOrder.refundDueAmount !== undefined && selectedOrder.refundDueAmount !== null
+      ? Math.max(0, Math.round(Number(selectedOrder.refundDueAmount)))
+      : normalizedPaymentStatus === "REFUND_PENDING" || (normalizedOrderStatus === "CANCELED" && paidAmount > 0 && normalizedPaymentStatus !== "REFUNDED")
+        ? paidAmount
+        : normalizedPaymentStatus === "PAID" && overpaidAmount > 0
+          ? overpaidAmount
+          : 0;
+  const isPartiallyPaid = normalizedOrderStatus === "PENDING" && normalizedPaymentStatus !== "PAID" && paidAmount > 0 && paidAmount < expectedAmount;
   const canVerifyProof =
     isBankTransfer &&
-    selectedOrder.status !== "CANCELED" &&
+    normalizedOrderStatus !== "CANCELED" &&
     (normalizedPaymentStatus === "AWAITING_ADMIN_CONFIRMATION" ||
       normalizedPaymentStatus === "PENDING_VERIFICATION" ||
       Boolean(paymentProofUrl && normalizedPaymentStatus !== "PAID"));
@@ -646,20 +666,101 @@ function StaffPaymentPanel({ selectedOrder, onApprovePaymentProof, actionLoading
     });
   }
 
-  rows.push(
-    { label: "Tổng thanh toán", value: `${formatCurrency(getOrderAmount(selectedOrder))} đ` },
-    { label: "Mã giao dịch", value: selectedOrder.transactionCode || selectedOrder.paymentTransactionId || "—", wrap: true, full: true }
-  );
+  rows.push({ label: "Tổng thanh toán", value: `${formatCurrency(expectedAmount)} đ` });
+
+  if (paidAmount > 0 && (isPartiallyPaid || overpaidAmount > 0 || refundDueAmount > 0 || normalizedPaymentStatus === "REFUNDED")) {
+    rows.push({
+      label: "Số tiền thực nhận",
+      value: isPartiallyPaid
+        ? `${formatCurrency(paidAmount)} đ (còn thiếu ${formatCurrency(expectedAmount - paidAmount)} đ)`
+        : overpaidAmount > 0
+          ? `${formatCurrency(paidAmount)} đ (chuyển dư +${formatCurrency(overpaidAmount)} đ)`
+          : `${formatCurrency(paidAmount)} đ`
+    });
+  }
+
+  rows.push({
+    label: "Mã giao dịch",
+    value: selectedOrder.transactionCode || selectedOrder.paymentTransactionId || "—",
+    wrap: true,
+    full: true
+  });
+
+  if (selectedOrder.paymentNote) {
+    rows.push({
+      label: "Ghi chú đối soát",
+      value: selectedOrder.paymentNote,
+      wrap: true,
+      full: true
+    });
+  }
 
   return (
     <section className="oms-card">
       <div className="oms-section-head">
         <div>
-          <h3>Thanh Toán &amp; Minh Chứng</h3>
-          <p>Chi tiết công nợ, mã giảm giá và kiểm duyệt biên lai chuyển khoản.</p>
+          <h3>Thanh Toán &amp; Đối Soát</h3>
+          <p>Chi tiết công nợ, mã giảm giá, đối soát VietQR/VNPay và xử lý hoàn tiền.</p>
         </div>
       </div>
       <InfoGrid rows={rows} />
+
+      {orderExtras.isShowroomPickup || orderExtras.requiresPcAssembly || orderExtras.vatInvoice ? (
+        <div style={{ padding: 13, borderRadius: 12, background: "#f8fafc", border: "1px solid #cbd5e1", display: "grid", gap: 8 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {orderExtras.isShowroomPickup ? (
+              <span className="staff-badge staff-badge--success">Nhận tại Showroom PC Mall</span>
+            ) : null}
+            {orderExtras.requiresPcAssembly ? (
+              <span className="staff-badge staff-badge--info">Yêu cầu lắp ráp PC &amp; Test Stress</span>
+            ) : null}
+            {orderExtras.vatInvoice ? (
+              <span className="staff-badge staff-badge--warning">Xuất hóa đơn VAT công ty</span>
+            ) : null}
+          </div>
+          {orderExtras.vatInvoice ? (
+            <div style={{ fontSize: 12.5, color: "#334155", lineHeight: 1.55 }}>
+              <strong>VAT:</strong> {orderExtras.vatInvoice.companyName} · <strong>MST:</strong>{" "}
+              <span style={{ fontFamily: "ui-monospace, monospace" }}>{orderExtras.vatInvoice.taxId}</span>
+              {orderExtras.vatInvoice.email ? ` · Email: ${orderExtras.vatInvoice.email}` : ""}
+              {orderExtras.vatInvoice.address ? ` · ĐC: ${orderExtras.vatInvoice.address}` : ""}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {refundDueAmount > 0 ? (
+        <div style={{ padding: 14, borderRadius: 12, background: "#fef2f2", border: "1.5px solid #fca5a5", display: "grid", gap: 10 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 800, color: "#991b1b" }}>
+            {normalizedPaymentStatus === "PAID" && overpaidAmount > 0
+              ? `Đơn hàng chuyển dư +${formatCurrency(overpaidAmount)} đ — Cần xác nhận hoàn phần dư`
+              : `Chuyển khoản muộn sau khi hủy/hết hạn — Cần hoàn ${formatCurrency(refundDueAmount)} đ`}
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input
+              type="text"
+              className="cat-input"
+              value={refundRefInput}
+              onChange={(e) => setRefundRefInput(e.target.value)}
+              placeholder="Mã GD hoàn tiền (tuỳ chọn, VD: FT2611...)"
+              style={{ flex: "1 1 220px" }}
+            />
+            <button
+              type="button"
+              className="oms-btn oms-btn--success"
+              disabled={Boolean(actionLoading)}
+              onClick={async () => {
+                const ok = await onConfirmRefund?.(refundDueAmount, refundRefInput.trim());
+                if (ok) setRefundRefInput("");
+              }}
+            >
+              {actionLoading === "refund_payment"
+                ? "Đang ghi nhận..."
+                : `✓ Xác nhận hoàn ${formatCurrency(refundDueAmount)} đ`}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {isBankTransfer ? (
         <div style={{ padding: 14, borderRadius: 12, background: "#f8fafc", border: "1px solid #e2e8f0", display: "grid", gap: 12 }}>
@@ -699,8 +800,8 @@ function StaffPaymentPanel({ selectedOrder, onApprovePaymentProof, actionLoading
               />
             </div>
           ) : (
-            <div style={{ fontSize: 12.5, color: "#92400e", background: "#fffbeb", border: "1px solid #fde68a", padding: "10px 14px", borderRadius: 10 }}>
-              Khách hàng chưa tải lên ảnh biên lai chuyển khoản cho đơn hàng này.
+            <div style={{ fontSize: 12.5, color: "#475569", background: "#ffffff", border: "1px solid #e2e8f0", padding: "10px 14px", borderRadius: 10 }}>
+              Giao dịch SePay Auto-VietQR đối soát tự động qua sao kê ngân hàng (không yêu cầu khách tải ảnh biên lai trừ khi cần xác minh thủ công).
             </div>
           )}
 
@@ -1226,6 +1327,29 @@ export function StaffOrdersPage() {
     }
   }
 
+  async function handleConfirmRefund(refundAmount, refundReference) {
+    if (!selectedOrder?.id) return false;
+    const confirmMsg = `Xác nhận đã hoàn tiền ${formatCurrency(refundAmount)} đ cho đơn #${selectedOrder.id}?`;
+    if (!window.confirm(confirmMsg)) return false;
+
+    try {
+      setActionLoading("refund_payment");
+      setErrorMessage("");
+      const res = await refundOrderPayment(selectedOrder.id, {
+        refundAmount: refundAmount > 0 ? refundAmount : undefined,
+        refundReference: refundReference || undefined
+      });
+      setSuccessMessage(res?.message || `Đã xác nhận hoàn tiền cho đơn #${selectedOrder.id}.`);
+      await Promise.all([loadOrderDetail(selectedOrder.id), loadOrders(), loadStatsOrders()]);
+      return true;
+    } catch (error) {
+      setErrorMessage(getErrorMessage(error, "Không thể xác nhận hoàn tiền cho đơn hàng."));
+      return false;
+    } finally {
+      setActionLoading("");
+    }
+  }
+
   async function handleCancelOrder() {
     if (!selectedOrder) return;
 
@@ -1623,6 +1747,7 @@ export function StaffOrdersPage() {
               <StaffPaymentPanel
                 selectedOrder={selectedOrder}
                 onApprovePaymentProof={handleApprovePaymentProof}
+                onConfirmRefund={handleConfirmRefund}
                 actionLoading={actionLoading}
                 onZoomProof={setZoomProofUrl}
               />

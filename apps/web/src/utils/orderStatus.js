@@ -17,6 +17,8 @@ export const PAYMENT_STATUS_META = {
   REJECTED: { label: "Thanh toán bị từ chối", tone: "#b91c1c" },
   FAILED: { label: "Thanh toán thất bại", tone: "#b91c1c" },
   EXPIRED: { label: "Hết hạn thanh toán (Đã hoàn kho)", tone: "#dc2626" },
+  REFUND_PENDING: { label: "Chờ hoàn tiền", tone: "#dc2626" },
+  REFUNDED: { label: "Đã hoàn tiền", tone: "#0f766e" },
   CANCELED: { label: "Đã hủy thanh toán", tone: "#64748b" },
   PAYMENT_CANCELLED: { label: "Đã hủy thanh toán", tone: "#64748b" }
 };

@@ -207,11 +207,38 @@ export async function normalizeOrderRecord<T extends Record<string, any> | null>
       }))
     : rest.OrderItem;
 
+  const expectedFinalAmount = Math.round(Number(rest.final_amount ?? rest.total_amount ?? 0));
+  const isPaidOrder = String(rest.payment_status || "").toUpperCase() === "PAID";
+  const payStatusUpper = String(rest.payment_status || "").toUpperCase();
+  const isCanceledOrder = String(rest.status || "").toUpperCase() === "CANCELED";
+  const rawPaidAmount =
+    latestPayment?.paid_amount !== undefined && latestPayment?.paid_amount !== null
+      ? Math.round(Number(latestPayment.paid_amount))
+      : 0;
+  const paidAmount = isPaidOrder ? Math.max(rawPaidAmount, expectedFinalAmount) : Math.max(0, rawPaidAmount);
+  const remainingAmount = Math.max(0, expectedFinalAmount - paidAmount);
+  const overpaidAmount = Math.max(0, paidAmount - expectedFinalAmount);
+  const refundDueAmount =
+    payStatusUpper === "REFUND_PENDING" || (isCanceledOrder && paidAmount > 0 && payStatusUpper !== "REFUNDED")
+      ? paidAmount
+      : isPaidOrder && overpaidAmount > 0
+        ? overpaidAmount
+        : 0;
+
   return {
     ...rest,
     ...(normalizedItems ? { OrderItem: normalizedItems } : {}),
     payment_proof: paymentProof,
     paymentProof,
+    paid_amount: paidAmount,
+    paidAmount,
+    remaining_amount: remainingAmount,
+    remainingAmount,
+    overpaid_amount: overpaidAmount,
+    overpaidAmount,
+    refund_due_amount: refundDueAmount,
+    refundDueAmount,
+    paymentNote: latestPayment?.note || null,
     transactionCode: latestPayment?.transaction_code || null,
     shipment: normalizeShipment(latestShipment),
     customer
@@ -295,16 +322,260 @@ export function listOrders() {
   });
 }
 
+export function getOrderByIdempotencyKey(userId: number, idempotencyKey: string) {
+  return prisma.order.findFirst({
+    where: {
+      user_id: userId,
+      idempotency_key: idempotencyKey
+    },
+    include: {
+      Shipment: {
+        orderBy: { id: "desc" },
+        take: 1
+      },
+      Payment: {
+        orderBy: { id: "desc" },
+        take: 1
+      },
+      OrderItem: {
+        include: {
+          ProductSku: true,
+          OrderItemSerial: {
+            select: { id: true, serial_number: true, status: true },
+            orderBy: { id: "asc" }
+          }
+        }
+      }
+    }
+  });
+}
+
+export interface PaginatedOrdersFilter {
+  page?: number;
+  limit?: number;
+  paymentMethod?: string;
+  paymentStatus?: string;
+  status?: string;
+  reconciliation?: string;
+  search?: string;
+}
+
+export async function listOrdersPaginated(filter: PaginatedOrdersFilter = {}) {
+  const safePage = Math.max(1, Math.floor(Number(filter.page || 1)));
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(filter.limit || 15))));
+  const offset = (safePage - 1) * safeLimit;
+
+  const paymentMethod = String(filter.paymentMethod || "").trim().toUpperCase();
+  const paymentStatus = String(filter.paymentStatus || "").trim().toUpperCase();
+  const orderStatus = String(filter.status || "").trim().toUpperCase();
+  const reconciliation = String(filter.reconciliation || "ALL").trim().toUpperCase();
+  const rawSearch = String(filter.search || "").trim();
+
+  const latestPaymentJoin = `
+    LEFT JOIN (
+      SELECT p1.order_id, p1.paid_amount, p1.transaction_code, p1.status AS payment_row_status
+      FROM payments p1
+      INNER JOIN (
+        SELECT order_id, MAX(id) AS max_id
+        FROM payments
+        GROUP BY order_id
+      ) pmax ON p1.id = pmax.max_id
+    ) lp ON lp.order_id = o.id
+    LEFT JOIN users u ON u.id = o.user_id
+  `;
+
+  const expectedExpr = "COALESCE(o.final_amount, o.total_amount, 0)";
+  const paidExpr = "COALESCE(lp.paid_amount, 0)";
+  const payStatusExpr = "UPPER(COALESCE(o.payment_status, ''))";
+  const orderStatusExpr = "UPPER(COALESCE(o.status, ''))";
+
+  // Base conditions (scoped for KPI summary across tabs)
+  const summaryConditions: string[] = [];
+  const summaryParams: any[] = [];
+  if (paymentMethod && paymentMethod !== "ALL") {
+    summaryConditions.push("UPPER(COALESCE(o.payment_method, '')) = ?");
+    summaryParams.push(paymentMethod);
+  }
+  const summaryWhereSql = summaryConditions.length > 0 ? `WHERE ${summaryConditions.join(" AND ")}` : "";
+
+  const summaryRows = (await prisma.$queryRawUnsafe(
+    `
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN ${payStatusExpr} IN ('AWAITING_ADMIN_CONFIRMATION', 'PENDING_VERIFICATION') THEN 1 ELSE 0 END) AS awaitingApprovalCount,
+        SUM(CASE WHEN ${orderStatusExpr} = 'PENDING' AND ${payStatusExpr} <> 'PAID' AND ${paidExpr} > 0 AND ${paidExpr} < ${expectedExpr} THEN 1 ELSE 0 END) AS partialCount,
+        SUM(CASE WHEN ${payStatusExpr} = 'PAID' AND ${paidExpr} > ${expectedExpr} THEN 1 ELSE 0 END) AS overpaidCount,
+        SUM(CASE WHEN ${payStatusExpr} = 'REFUND_PENDING' OR (${orderStatusExpr} = 'CANCELED' AND ${paidExpr} > 0 AND ${payStatusExpr} <> 'REFUNDED') THEN 1 ELSE 0 END) AS refundPendingCount,
+        SUM(CASE WHEN ${payStatusExpr} = 'REFUNDED' THEN 1 ELSE 0 END) AS refundedCount,
+        SUM(CASE WHEN ${payStatusExpr} = 'PAID' THEN 1 ELSE 0 END) AS paidCount,
+        SUM(CASE WHEN ${payStatusExpr} = 'REJECTED' THEN 1 ELSE 0 END) AS rejectedCount,
+        SUM(CASE WHEN ${payStatusExpr} NOT IN ('AWAITING_ADMIN_CONFIRMATION', 'PENDING_VERIFICATION', 'PAID', 'REJECTED', 'REFUND_PENDING', 'REFUNDED') AND NOT (${orderStatusExpr} = 'PENDING' AND ${paidExpr} > 0) THEN 1 ELSE 0 END) AS otherCount,
+        COALESCE(SUM(CASE WHEN ${payStatusExpr} = 'PAID' THEN ${expectedExpr} ELSE 0 END), 0) AS totalCollectedAmount,
+        COALESCE(SUM(
+          CASE
+            WHEN ${payStatusExpr} = 'REFUND_PENDING' OR (${orderStatusExpr} = 'CANCELED' AND ${paidExpr} > 0 AND ${payStatusExpr} <> 'REFUNDED') THEN ${paidExpr}
+            WHEN ${payStatusExpr} = 'PAID' AND ${paidExpr} > ${expectedExpr} THEN (${paidExpr} - ${expectedExpr})
+            ELSE 0
+          END
+        ), 0) AS totalRefundDueAmount
+      FROM orders o
+      ${latestPaymentJoin}
+      ${summaryWhereSql}
+    `,
+    ...summaryParams
+  )) as Array<Record<string, any>>;
+
+  const s = summaryRows[0] || {};
+  const refundPendingCount = Number(s.refundPendingCount || 0);
+  const overpaidCount = Number(s.overpaidCount || 0);
+  const summary = {
+    total: Number(s.total || 0),
+    awaitingApprovalCount: Number(s.awaitingApprovalCount || 0),
+    partialCount: Number(s.partialCount || 0),
+    overpaidCount,
+    refundPendingCount,
+    refundQueueCount: refundPendingCount + overpaidCount,
+    refundedCount: Number(s.refundedCount || 0),
+    paidCount: Number(s.paidCount || 0),
+    rejectedCount: Number(s.rejectedCount || 0),
+    otherCount: Number(s.otherCount || 0),
+    totalCollectedAmount: Math.round(Number(s.totalCollectedAmount || 0)),
+    totalRefundDueAmount: Math.round(Number(s.totalRefundDueAmount || 0))
+  };
+
+  // Detailed page query conditions
+  const whereConditions: string[] = [...summaryConditions];
+  const whereParams: any[] = [...summaryParams];
+
+  if (orderStatus && orderStatus !== "ALL") {
+    whereConditions.push(`${orderStatusExpr} = ?`);
+    whereParams.push(orderStatus);
+  }
+
+  if (paymentStatus && paymentStatus !== "ALL") {
+    whereConditions.push(`${payStatusExpr} = ?`);
+    whereParams.push(paymentStatus);
+  }
+
+  if (reconciliation === "AWAITING_APPROVAL" || reconciliation === "PENDING") {
+    whereConditions.push(`${payStatusExpr} IN ('AWAITING_ADMIN_CONFIRMATION', 'PENDING_VERIFICATION')`);
+  } else if (reconciliation === "PARTIAL") {
+    whereConditions.push(`${orderStatusExpr} = 'PENDING' AND ${payStatusExpr} <> 'PAID' AND ${paidExpr} > 0 AND ${paidExpr} < ${expectedExpr}`);
+  } else if (reconciliation === "REFUND_PENDING") {
+    whereConditions.push(`(${payStatusExpr} = 'REFUND_PENDING' OR (${orderStatusExpr} = 'CANCELED' AND ${paidExpr} > 0 AND ${payStatusExpr} <> 'REFUNDED'))`);
+  } else if (reconciliation === "OVERPAID") {
+    whereConditions.push(`${payStatusExpr} = 'PAID' AND ${paidExpr} > ${expectedExpr}`);
+  } else if (reconciliation === "REFUND_QUEUE") {
+    whereConditions.push(`(${payStatusExpr} = 'REFUND_PENDING' OR (${orderStatusExpr} = 'CANCELED' AND ${paidExpr} > 0 AND ${payStatusExpr} <> 'REFUNDED') OR (${payStatusExpr} = 'PAID' AND ${paidExpr} > ${expectedExpr}))`);
+  } else if (reconciliation === "REFUNDED") {
+    whereConditions.push(`${payStatusExpr} = 'REFUNDED'`);
+  } else if (reconciliation === "PAID") {
+    whereConditions.push(`${payStatusExpr} = 'PAID'`);
+  } else if (reconciliation === "REJECTED") {
+    whereConditions.push(`${payStatusExpr} = 'REJECTED'`);
+  } else if (reconciliation === "OTHER") {
+    whereConditions.push(`${payStatusExpr} NOT IN ('AWAITING_ADMIN_CONFIRMATION', 'PENDING_VERIFICATION', 'PAID', 'REJECTED', 'REFUND_PENDING', 'REFUNDED') AND NOT (${orderStatusExpr} = 'PENDING' AND ${paidExpr} > 0)`);
+  }
+
+  if (rawSearch) {
+    const cleanId = rawSearch.replace(/^#+/, "").trim();
+    const likePattern = `%${rawSearch.toLowerCase()}%`;
+    const idPattern = `%${cleanId.toLowerCase()}%`;
+    whereConditions.push(
+      `(CAST(o.id AS CHAR) LIKE ? OR LOWER(COALESCE(u.full_name, '')) LIKE ? OR LOWER(COALESCE(u.email, '')) LIKE ? OR LOWER(COALESCE(lp.transaction_code, '')) LIKE ?)`
+    );
+    whereParams.push(idPattern, likePattern, likePattern, likePattern);
+  }
+
+  const whereSql = whereConditions.length > 0 ? `WHERE ${whereConditions.join(" AND ")}` : "";
+
+  const countRows = (await prisma.$queryRawUnsafe(
+    `SELECT COUNT(*) AS cnt FROM orders o ${latestPaymentJoin} ${whereSql}`,
+    ...whereParams
+  )) as Array<{ cnt: number | bigint }>;
+  const total = Number(countRows[0]?.cnt || 0);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+
+  const idRows = (await prisma.$queryRawUnsafe(
+    `
+      SELECT o.id
+      FROM orders o
+      ${latestPaymentJoin}
+      ${whereSql}
+      ORDER BY o.created_at DESC, o.id DESC
+      LIMIT ${safeLimit} OFFSET ${offset}
+    `,
+    ...whereParams
+  )) as Array<{ id: number }>;
+
+  const pageIds = idRows.map((r) => Number(r.id));
+  if (pageIds.length === 0) {
+    return {
+      orders: [],
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages
+      },
+      summary
+    };
+  }
+
+  const hydrated = await prisma.order.findMany({
+    where: { id: { in: pageIds } },
+    include: {
+      Shipment: {
+        orderBy: { id: "desc" },
+        take: 1
+      },
+      Payment: {
+        orderBy: { id: "desc" },
+        take: 1
+      },
+      OrderItem: {
+        include: {
+          ProductSku: true,
+          OrderItemSerial: {
+            select: { id: true, serial_number: true, status: true },
+            orderBy: { id: "asc" }
+          }
+        }
+      }
+    }
+  });
+
+  const orderMap = new Map<number, any>(hydrated.map((o: any) => [Number(o.id), o]));
+  const ordered = pageIds.map((id) => orderMap.get(id)).filter(Boolean);
+
+  return {
+    orders: ordered,
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages
+    },
+    summary
+  };
+}
+
 export async function updateOrderStatus(orderId: string | number, status: string) {
   const numericId = typeof orderId === "string" ? parseInt(orderId, 10) : Number(orderId);
+  const nextStatus = String(status || "").trim().toUpperCase();
   return prisma.$transaction(async (tx: any) => {
-    if (status === "CANCELED") {
-      const order = await tx.order.findUnique({
-        where: { id: numericId },
-        include: { OrderItem: true }
-      });
-      if (order && order.status !== "CANCELED") {
-        for (const item of order.OrderItem || []) {
+    if (nextStatus === "CANCELED") {
+      const lockedRows = (await tx.$queryRawUnsafe(
+        `SELECT id, status, coupon_id FROM orders WHERE id = ? FOR UPDATE`,
+        numericId
+      )) as Array<{ id: number; status: string; coupon_id: number | null }>;
+      const lockedOrder = lockedRows[0];
+      if (lockedOrder && String(lockedOrder.status || "").toUpperCase() !== "CANCELED") {
+        const orderItems = await tx.orderItem.findMany({
+          where: { order_id: numericId },
+          select: { product_variant_id: true, quantity: true }
+        });
+        for (const item of orderItems) {
           const variantId = item.product_variant_id;
           const quantity = Number(item.quantity || 0);
           if (variantId && quantity > 0) {
@@ -320,11 +591,29 @@ export async function updateOrderStatus(orderId: string | number, status: string
           where: { order_id: numericId },
           data: { status: "CANCELED" }
         });
+        await tx.orderItemSerial.deleteMany({ where: { order_id: numericId } }).catch(() => {});
+        await tx.orderItem.updateMany({ where: { order_id: numericId }, data: { serial_numbers: null } }).catch(() => {});
+        if (lockedOrder.coupon_id) {
+          const deletedUsage = await tx.couponUsage.deleteMany({ where: { order_id: numericId } });
+          if (deletedUsage.count > 0) {
+            await tx.$executeRawUnsafe(
+              `UPDATE coupons SET used_count = GREATEST(used_count - 1, 0) WHERE id = ?`,
+              lockedOrder.coupon_id
+            );
+          }
+        }
+        await tx.payment.updateMany({
+          where: {
+            order_id: numericId,
+            status: { in: ["PENDING_GATEWAY", "UNPAID", "AWAITING_ADMIN_CONFIRMATION", "FAILED"] }
+          },
+          data: { status: "CANCELED", updated_at: new Date() }
+        }).catch(() => {});
       }
     }
     return tx.order.update({
       where: { id: numericId },
-      data: { status, updated_at: new Date() }
+      data: { status: nextStatus, updated_at: new Date() }
     });
   });
 }
@@ -343,7 +632,8 @@ export function completeDeliveredOrder(orderId: string | number, userId: string 
   });
 }
 
-export async function markOrderPaid(
+export async function markOrderPaidInTx(
+  tx: any,
   orderId: string | number,
   options?: {
     transactionCode?: string | null;
@@ -352,59 +642,135 @@ export async function markOrderPaid(
   }
 ) {
   const numericId = typeof orderId === "string" ? parseInt(orderId, 10) : Number(orderId);
-  return prisma.$transaction(async (tx: any) => {
-    const updatedOrder = await tx.order.update({
-      where: { id: numericId },
+  const updatedOrder = await tx.order.update({
+    where: { id: numericId },
+    data: {
+      status: "PROCESSING",
+      payment_status: "PAID",
+      updated_at: new Date()
+    }
+  });
+
+  const latestPayment = await tx.payment.findFirst({
+    where: { order_id: numericId },
+    orderBy: { id: "desc" }
+  });
+
+  const method = String(updatedOrder.payment_method || "VNPAY").trim().toUpperCase();
+  const expectedAmount = Number(updatedOrder.final_amount ?? updatedOrder.total_amount ?? 0);
+  const resolvedProvider = options?.provider || latestPayment?.provider || getPaymentProviderForMethod(method);
+  const resolvedTxnCode =
+    options?.transactionCode ||
+    latestPayment?.transaction_code ||
+    `${resolvedProvider}-${numericId}-${Date.now()}`;
+
+  if (latestPayment) {
+    const nextPaidAmount = Math.max(Number(latestPayment.paid_amount || 0), expectedAmount);
+    await tx.payment.update({
+      where: { id: latestPayment.id },
       data: {
-        status: "PROCESSING",
-        payment_status: "PAID",
+        status: "PAID",
+        paid_amount: nextPaidAmount,
+        provider: resolvedProvider,
+        transaction_code: resolvedTxnCode,
+        note: options?.note ?? latestPayment.note ?? "Payment confirmed",
         updated_at: new Date()
       }
     });
-
-    const latestPayment = await tx.payment.findFirst({
-      where: { order_id: numericId },
-      orderBy: { id: "desc" }
+  } else {
+    await tx.payment.create({
+      data: {
+        order_id: numericId,
+        user_id: updatedOrder.user_id || null,
+        provider: resolvedProvider,
+        payment_method: method,
+        amount: expectedAmount,
+        paid_amount: expectedAmount,
+        status: "PAID",
+        transaction_code: resolvedTxnCode,
+        note: options?.note || "Payment confirmed",
+        proof_image_url: updatedOrder.payment_proof || null,
+        created_at: new Date(),
+        updated_at: new Date()
+      }
     });
+  }
 
-    const method = String(updatedOrder.payment_method || "VNPAY").trim().toUpperCase();
-    const resolvedProvider = options?.provider || latestPayment?.provider || getPaymentProviderForMethod(method);
-    const resolvedTxnCode =
-      options?.transactionCode ||
-      latestPayment?.transaction_code ||
-      `${resolvedProvider}-${numericId}-${Date.now()}`;
+  return updatedOrder;
+}
 
-    if (latestPayment) {
-      await tx.payment.update({
-        where: { id: latestPayment.id },
-        data: {
-          status: "PAID",
-          provider: resolvedProvider,
-          transaction_code: resolvedTxnCode,
-          note: options?.note ?? latestPayment.note ?? "Payment confirmed",
-          updated_at: new Date()
-        }
-      });
-    } else {
-      await tx.payment.create({
-        data: {
-          order_id: numericId,
-          user_id: updatedOrder.user_id || null,
-          provider: resolvedProvider,
-          payment_method: method,
-          amount: Number(updatedOrder.final_amount ?? updatedOrder.total_amount ?? 0),
-          status: "PAID",
-          transaction_code: resolvedTxnCode,
-          note: options?.note || "Payment confirmed",
-          proof_image_url: updatedOrder.payment_proof || null,
-          created_at: new Date(),
-          updated_at: new Date()
-        }
-      });
-    }
+export async function markOrderPaid(
+  orderId: string | number,
+  options?: {
+    transactionCode?: string | null;
+    provider?: string | null;
+    note?: string | null;
+  }
+) {
+  return prisma.$transaction((tx: any) => markOrderPaidInTx(tx, orderId, options));
+}
 
-    return updatedOrder;
+export async function markOrderPaymentFailedInTx(
+  tx: any,
+  orderId: string | number,
+  options?: {
+    transactionCode?: string | null;
+    provider?: string | null;
+    note?: string | null;
+  }
+) {
+  const numericId = typeof orderId === "string" ? parseInt(orderId, 10) : Number(orderId);
+  const order = await tx.order.findUnique({ where: { id: numericId } });
+  if (!order) return null;
+
+  const updatedOrder =
+    String(order.payment_status || "").toUpperCase() !== "PAID"
+      ? await tx.order.update({
+          where: { id: numericId },
+          data: {
+            payment_status: "FAILED",
+            updated_at: new Date()
+          }
+        })
+      : order;
+
+  const latestPayment = await tx.payment.findFirst({
+    where: { order_id: numericId },
+    orderBy: { id: "desc" }
   });
+
+  const method = String(updatedOrder.payment_method || "VNPAY").trim().toUpperCase();
+  const resolvedProvider = options?.provider || latestPayment?.provider || getPaymentProviderForMethod(method);
+
+  if (latestPayment) {
+    await tx.payment.update({
+      where: { id: latestPayment.id },
+      data: {
+        status: "FAILED",
+        provider: resolvedProvider,
+        transaction_code: options?.transactionCode || latestPayment.transaction_code,
+        note: options?.note || latestPayment.note || "Gateway payment failed",
+        updated_at: new Date()
+      }
+    });
+  } else {
+    await tx.payment.create({
+      data: {
+        order_id: numericId,
+        user_id: updatedOrder.user_id || null,
+        provider: resolvedProvider,
+        payment_method: method,
+        amount: Number(updatedOrder.final_amount ?? updatedOrder.total_amount ?? 0),
+        status: "FAILED",
+        transaction_code: options?.transactionCode || null,
+        note: options?.note || "Gateway payment failed",
+        created_at: new Date(),
+        updated_at: new Date()
+      }
+    });
+  }
+
+  return updatedOrder;
 }
 
 export async function markOrderPaymentFailed(
@@ -415,60 +781,7 @@ export async function markOrderPaymentFailed(
     note?: string | null;
   }
 ) {
-  const numericId = typeof orderId === "string" ? parseInt(orderId, 10) : Number(orderId);
-  return prisma.$transaction(async (tx: any) => {
-    const order = await tx.order.findUnique({ where: { id: numericId } });
-    if (!order) return null;
-
-    const updatedOrder =
-      String(order.payment_status || "").toUpperCase() !== "PAID"
-        ? await tx.order.update({
-            where: { id: numericId },
-            data: {
-              payment_status: "FAILED",
-              updated_at: new Date()
-            }
-          })
-        : order;
-
-    const latestPayment = await tx.payment.findFirst({
-      where: { order_id: numericId },
-      orderBy: { id: "desc" }
-    });
-
-    const method = String(updatedOrder.payment_method || "VNPAY").trim().toUpperCase();
-    const resolvedProvider = options?.provider || latestPayment?.provider || getPaymentProviderForMethod(method);
-
-    if (latestPayment) {
-      await tx.payment.update({
-        where: { id: latestPayment.id },
-        data: {
-          status: "FAILED",
-          provider: resolvedProvider,
-          transaction_code: options?.transactionCode || latestPayment.transaction_code,
-          note: options?.note || latestPayment.note || "Gateway payment failed",
-          updated_at: new Date()
-        }
-      });
-    } else {
-      await tx.payment.create({
-        data: {
-          order_id: numericId,
-          user_id: updatedOrder.user_id || null,
-          provider: resolvedProvider,
-          payment_method: method,
-          amount: Number(updatedOrder.final_amount ?? updatedOrder.total_amount ?? 0),
-          status: "FAILED",
-          transaction_code: options?.transactionCode || null,
-          note: options?.note || "Gateway payment failed",
-          created_at: new Date(),
-          updated_at: new Date()
-        }
-      });
-    }
-
-    return updatedOrder;
-  });
+  return prisma.$transaction((tx: any) => markOrderPaymentFailedInTx(tx, orderId, options));
 }
 
 export async function markOrderPaymentCancelled(orderId: string | number, note?: string) {

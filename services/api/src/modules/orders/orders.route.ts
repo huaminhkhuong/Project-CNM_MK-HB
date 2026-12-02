@@ -19,10 +19,12 @@ import {
   vnpayIpn,
   momoIpn,
   cancelMyOrder,
+  switchOrderPaymentMethod,
   confirmMockPayment,
   cancelMockPayment,
   uploadPaymentProof,
   approvePaymentProof,
+  refundOrderPayment,
   confirmOrderReceived,
   createOrderEventsTicket,
   streamOrderEvents,
@@ -102,11 +104,13 @@ ordersRouter.post("/:id/payment-proof", (req: Request, res: Response, next: Next
   });
 }, uploadPaymentProof);
 ordersRouter.post("/:id/confirm-received", confirmOrderReceived);
+ordersRouter.patch("/:id/payment-method", switchOrderPaymentMethod);
 ordersRouter.post("/:id/cancel", cancelMyOrder);
 
 ordersRouter.get("/", authorize([ROLES.ADMIN, ROLES.SALES]), getAllOrders);
 ordersRouter.post("/cleanup-expired", authorize([ROLES.ADMIN, ROLES.SALES]), cleanupExpiredOrders);
 ordersRouter.patch("/:id/status", authorize([ROLES.ADMIN, ROLES.SALES]), patchOrderStatus);
 ordersRouter.patch("/:id/payment-proof/approve", authorize([ROLES.ADMIN, ROLES.SALES]), approvePaymentProof);
+ordersRouter.patch("/:id/refund", authorize([ROLES.ADMIN, ROLES.SALES]), refundOrderPayment);
 ordersRouter.post("/:id/pay", authorize([ROLES.ADMIN, ROLES.SALES]), payOrderMock);
 

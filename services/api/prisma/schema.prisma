@@ -211,6 +211,7 @@ model Order {
   coupon_id        Int?
   coupon_code      String?       @db.VarChar(50)
   discount_amount  Decimal?      @default(0.00) @db.Decimal(12, 2)
+  idempotency_key  String?       @db.VarChar(128)
   User             User?         @relation(fields: [user_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "fk_orders_user")
   Coupon           Coupon?       @relation(fields: [coupon_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "fk_orders_coupon")
   OrderItem        OrderItem[]
@@ -220,6 +221,7 @@ model Order {
   OrderItemSerial  OrderItemSerial[]
   Payment          Payment[]
   ProductReview    ProductReview[]
+  @@unique([user_id, idempotency_key], map: "uq_orders_user_idempotency")
   @@index([user_id], map: "user_id")
   @@index([coupon_id], map: "coupon_id")
   @@index([status, payment_status, created_at], map: "idx_orders_status_payment_created")
@@ -630,8 +632,10 @@ model Payment {
   provider         String?   @default("VNPAY_SANDBOX_MOCK") @db.VarChar(50)
   payment_method   String?   @default("VNPAY") @db.VarChar(50)
   amount           Decimal   @db.Decimal(12, 2)
+  paid_amount      Decimal   @default(0.00) @db.Decimal(12, 2)
   status           String    @default("PENDING_GATEWAY") @db.VarChar(50)
   transaction_code String?   @db.VarChar(255)
+  received_tx_ids  String?   @db.Text
   redirect_url     String?   @db.Text
   note             String?   @db.Text
   proof_image_url  String?   @db.VarChar(500)

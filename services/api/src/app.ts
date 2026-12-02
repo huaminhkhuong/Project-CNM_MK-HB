@@ -89,7 +89,7 @@ export function createApp() {
       },
       credentials: true,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept"]
+      allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept", "Idempotency-Key", "X-Idempotency-Key"]
     })
   );
 
@@ -100,9 +100,11 @@ export function createApp() {
   // 3. Input Sanitization against XSS & script injection
   app.use(sanitizeInputMiddleware);
 
-  // Swagger API Documentation Page
-  app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
-  app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+  // Swagger API Documentation Page (disabled in production to prevent public schema & credential exposure)
+  if (!isProd) {
+    app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+    app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+  }
 
   app.use("/api", (_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");

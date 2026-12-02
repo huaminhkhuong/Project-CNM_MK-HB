@@ -26,8 +26,9 @@ services:
       start_period: 15s
 
   phpmyadmin:
-    image: phpmyadmin/phpmyadmin:latest
+    image: phpmyadmin/phpmyadmin:5.2
     container_name: cnm_phpmyadmin_prod
+    profiles: ["debug"]
     restart: unless-stopped
     environment:
       PMA_HOST: mysql
@@ -50,6 +51,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      ai-service:
+        condition: service_started
     environment:
       NODE_ENV: production
       DATABASE_URL: mysql://${DB_USER:-cnm_user}:${DB_PASSWORD:-password}@mysql:3306/${DB_NAME:-cnm_mk_hb}
@@ -60,29 +63,57 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-password}
       PORT: 4000
       NODE_OPTIONS: "--max-old-space-size=512 --enable-source-maps"
-      FRONTEND_URL: ${FRONTEND_URL:-https://yourdomain.com}
+      FRONTEND_URL: ${FRONTEND_URL:-https://yourdomain.vn}
+      BACKEND_URL: ${BACKEND_URL:-${FRONTEND_URL:-https://yourdomain.vn}}
+      API_BASE_URL: ${API_BASE_URL:-/api}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
       JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
       JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
-      VNPAY_TMN_CODE: ${VNPAY_TMN_CODE}
-      VNPAY_HASH_SECRET: ${VNPAY_HASH_SECRET}
-      VNPAY_URL: ${VNPAY_URL}
+      ENABLE_MOCK_GOOGLE_AUTH: ${ENABLE_MOCK_GOOGLE_AUTH:-false}
       PAYMENT_MOCK_MODE: ${PAYMENT_MOCK_MODE:-false}
+      PAYMENT_TIMEOUT_MINUTES: ${PAYMENT_TIMEOUT_MINUTES:-30}
+      VNPAY_TMN_CODE: ${VNPAY_TMN_CODE:-}
+      VNPAY_HASH_SECRET: ${VNPAY_HASH_SECRET:-}
+      VNPAY_URL: ${VNPAY_URL:-https://pay.vnpayment.vn/vpcpay.html}
+      SEPAY_WEBHOOK_API_KEY: ${SEPAY_WEBHOOK_API_KEY:-}
+      SEPAY_API_TOKEN: ${SEPAY_API_TOKEN:-}
+      SEPAY_API_URL: ${SEPAY_API_URL:-https://my.sepay.vn/userapi/transactions/list}
+      SEPAY_SYNC_INTERVAL_MS: ${SEPAY_SYNC_INTERVAL_MS:-10000}
+      SEPAY_BANK_CODE: ${SEPAY_BANK_CODE:-}
+      SEPAY_ACCOUNT_NUMBER: ${SEPAY_ACCOUNT_NUMBER:-}
+      SEPAY_ACCOUNT_NAME: ${SEPAY_ACCOUNT_NAME:-}
+      SEPAY_TRANSFER_PREFIX: ${SEPAY_TRANSFER_PREFIX:-PCMALL}
+      MOMO_PARTNER_CODE: ${MOMO_PARTNER_CODE:-}
+      MOMO_ACCESS_KEY: ${MOMO_ACCESS_KEY:-}
+      MOMO_SECRET_KEY: ${MOMO_SECRET_KEY:-}
+      MOMO_API_URL: ${MOMO_API_URL:-}
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASS: ${MAIL_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       SHIPPING_MOCK_MODE: ${SHIPPING_MOCK_MODE:-false}
-      SHIPPING_PROVIDER: ${SHIPPING_PROVIDER:-ghtk}
+      SHIPPING_PROVIDER: ${SHIPPING_PROVIDER:-manual}
       CHAT_STORAGE_PATH: /app/data/chat-sessions.json
       LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
       LLM_API_KEY: ${LLM_API_KEY:-${GEMINI_API_KEY:-}}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-${LLM_API_KEY:-}}
+      GEMINI_MODEL: ${GEMINI_MODEL:-${LLM_MODEL:-gemini-2.5-flash}}
       LLM_MODEL: ${LLM_MODEL:-gemini-2.5-flash}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      LLM_TEMPERATURE: ${LLM_TEMPERATURE:-0.4}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-4096}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      LLM_FALLBACK_PROVIDER: ${LLM_FALLBACK_PROVIDER:-groq}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-llama-3.3-70b-versatile}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
       DATA_IMAGES_DIR: /app/data/images
       UPLOADS_DIR: /app/services/api/uploads
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      AI_CONFIG_ENCRYPTION_KEY: ${AI_CONFIG_ENCRYPTION_KEY:-}
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-service:5001}
       AI_SERVICE_INTERNAL_KEY: ${AI_SERVICE_INTERNAL_KEY:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
     volumes:
       # Persistent storage for product images and uploads
       - ./services/api/data:/app/data
@@ -90,33 +121,8 @@ services:
       - ./services/api/uploads:/app/services/api/uploads
       # Persistent AI rules store so hitCounts and new rules persist across deployments
       - ./services/api/src/data:/app/services/api/src/data
-    depends_on:
-      mysql:
-        condition: service_healthy
     networks:
       - cnm_network
-
-  ai-service:
-    build:
-      context: ./services/ai-service
-      dockerfile: Dockerfile
-    container_name: cnm_ai_service_prod
-    restart: always
-    environment:
-      - PORT=5001
-      - RAG_DOCUMENT_DIR=/app/rag-documents
-      - RAG_WORKSPACE_ROOT=/app
-    volumes:
-      - ./services/ai-service/data_store:/app/data_store
-      - ./services/ai-service/data/docs:/app/rag-documents
-      - ./data:/app/data:ro
-      - ./services/api/src/data:/app/services/api/src/data:ro
-    networks:
-      - cnm_network
-    deploy:
-      resources:
-        limits:
-          memory: 500M
 
   ai-service:
     build:
@@ -125,15 +131,31 @@ services:
     container_name: cnm_ai_service_prod
     restart: unless-stopped
     environment:
+      APP_ENV: production
+      NODE_ENV: production
       PORT: 5001
       GEMINI_API_KEY: ${GEMINI_API_KEY:-${LLM_API_KEY:-}}
+      LLM_API_KEY: ${LLM_API_KEY:-${GEMINI_API_KEY:-}}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gemini-2.5-flash}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-gemini-2.0-flash}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-gemini}
+      AI_RAG_EMBEDDING_MODEL: ${AI_RAG_EMBEDDING_MODEL:-models/gemini-embedding-001}
       AI_SERVICE_INTERNAL_KEY: ${AI_SERVICE_INTERNAL_KEY:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
     volumes:
       - ./services/ai-service/data_store:/app/data_store
       - ./data:/app/data:ro
       - ./services/api/src/data:/app/services/api/src/data:ro
+      - ai_onnx_cache:/root/.cache
     networks:
       - cnm_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:5001/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
 
   web:
     build:
@@ -160,18 +182,24 @@ services:
     restart: always
     ports:
       - "80:80"
+      - "443:443"
     volumes:
-      - ./nginx/nginx.http.conf:/etc/nginx/nginx.conf:ro
-      - ./data/images:/var/www/data/images:ro
-      - ./services/api/uploads:/var/www/uploads:ro
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+      - ./logs/nginx:/var/log/nginx
+      - certbot_www:/var/www/certbot:ro
     depends_on:
-      - api
-      - web
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
     networks:
       - cnm_network
 
 volumes:
   mysql_prod_data:
+  ai_onnx_cache:
+  certbot_www:
 
 networks:
   cnm_network:

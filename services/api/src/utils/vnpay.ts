@@ -53,6 +53,29 @@ function serializeSortedVnpayParams(sorted: Record<string, string>) {
     .join("&");
 }
 
+function normalizeBackendOrigin(raw?: string | null): string {
+  const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return "";
+  }
+  return trimmed.replace(/\/api$/i, "").replace(/\/+$/, "");
+}
+
+export function parseVnpayOrderId(txnRef: string | number | null | undefined): number | null {
+  const raw = String(txnRef ?? "").trim();
+  if (!raw) return null;
+  // Supports both retry-safe format "<orderId>T<timestamp><rand>" / "<orderId>_<suffix>" and legacy "<orderId>"
+  const match = raw.match(/^(\d+)(?:[T_-][A-Za-z0-9]+)?$/);
+  if (!match || !match[1]) return null;
+  const parsed = parseInt(match[1], 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function resolveVnpayProvider(vnpayUrl?: string | null): "VNPAY_SANDBOX" | "VNPAY" {
+  const url = String(vnpayUrl || env.vnpayUrl || process.env.VNPAY_URL || "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html").toLowerCase();
+  return url.includes("sandbox") ? "VNPAY_SANDBOX" : "VNPAY";
+}
+
 export function generateVnpayUrl(
   ipAddr: string,
   orderId: string,
@@ -62,13 +85,12 @@ export function generateVnpayUrl(
   const tmnCode = process.env.VNPAY_TMN_CODE || env.vnpayTmnCode;
   const secretKey = process.env.VNPAY_HASH_SECRET || env.vnpayHashSecret;
   let vnpUrl = env.vnpayUrl || process.env.VNPAY_URL || "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html";
-  const backendBase = (
-    env.backendUrl ||
-    env.apiBaseUrl ||
-    process.env.BACKEND_URL ||
-    process.env.API_BASE_URL ||
-    `http://localhost:${env.port || 4000}`
-  ).replace(/\/+$/, "");
+  const backendBase =
+    normalizeBackendOrigin(process.env.BACKEND_URL) ||
+    normalizeBackendOrigin(env.backendUrl) ||
+    normalizeBackendOrigin(process.env.API_BASE_URL) ||
+    normalizeBackendOrigin(env.apiBaseUrl) ||
+    `http://localhost:${env.port || 4000}`;
   const returnUrl = `${backendBase}/api/orders/vnpay/return`;
 
   if (!tmnCode || !secretKey) {
@@ -80,6 +102,9 @@ export function generateVnpayUrl(
   const expireDate = getVnTime(15, nowMs);
   const cleanOrderInfo = sanitizeVnpayOrderInfo(orderInfo, orderId);
   const cleanIpAddr = normalizeVnpayIpAddr(ipAddr);
+  const cleanOrderId = String(orderId).trim();
+  const retrySuffix = `${nowMs.toString().slice(-8)}${crypto.randomBytes(2).toString("hex")}`;
+  const uniqueTxnRef = /^\d+$/.test(cleanOrderId) ? `${cleanOrderId}T${retrySuffix}` : cleanOrderId;
 
   let vnp_Params: Record<string, string | number> = {};
   vnp_Params["vnp_Version"] = "2.1.0";
@@ -87,7 +112,7 @@ export function generateVnpayUrl(
   vnp_Params["vnp_TmnCode"] = tmnCode;
   vnp_Params["vnp_Locale"] = "vn";
   vnp_Params["vnp_CurrCode"] = "VND";
-  vnp_Params["vnp_TxnRef"] = orderId;
+  vnp_Params["vnp_TxnRef"] = uniqueTxnRef;
   vnp_Params["vnp_OrderInfo"] = cleanOrderInfo;
   vnp_Params["vnp_OrderType"] = "other";
   vnp_Params["vnp_Amount"] = Math.round(amountInVnd * 100);

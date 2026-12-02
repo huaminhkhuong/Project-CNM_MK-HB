@@ -26,6 +26,7 @@ Sau khi Certbot cấp chứng chỉ tại `/etc/letsencrypt/live/yourdomain.com/
 ```bash
 sudo cp /etc/letsencrypt/live/yourdomain.com/fullchain.pem nginx/ssl/fullchain.pem
 sudo cp /etc/letsencrypt/live/yourdomain.com/privkey.pem nginx/ssl/privkey.pem
-sudo chmod 644 nginx/ssl/*.pem
+sudo chmod 644 nginx/ssl/fullchain.pem
+sudo chmod 600 nginx/ssl/privkey.pem
 ```
 

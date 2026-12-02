@@ -76,7 +76,10 @@ if (!fs.existsSync(envPath)) {
 
 const env = parseEnv(fs.readFileSync(envPath, "utf8"));
 const frontendUrl = env.FRONTEND_URL;
-const apiBaseUrl = env.API_BASE_URL;
+const rawApiBaseUrl = env.API_BASE_URL || "/api";
+const apiBaseUrl = rawApiBaseUrl.startsWith("/") && frontendUrl
+  ? new URL(rawApiBaseUrl, frontendUrl).toString()
+  : rawApiBaseUrl;
 
 if (!frontendUrl || !apiBaseUrl) {
   console.error("FRONTEND_URL and API_BASE_URL are required for smoke test.");

@@ -19,3 +19,13 @@ export const checkoutSchema = z.object({
 export const updateOrderStatusSchema = z.object({
   status: z.enum(["PENDING", "PAID", "PROCESSING", "SHIPPED", "DELIVERED", "COMPLETED", "CANCELED"])
 });
+
+export const switchPaymentMethodSchema = z.object({
+  paymentMethod: z.enum(["COD", "VNPAY", "BANK_TRANSFER"])
+});
+
+export const refundOrderPaymentSchema = z.object({
+  refundReference: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(500).optional(),
+  refundAmount: z.coerce.number().positive().optional()
+});

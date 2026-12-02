@@ -184,7 +184,7 @@ async function cancelExpiredPendingOrders(options = {}) {
     try {
       await connection.beginTransaction();
 
-      // Row-level lock to prevent race conditions with incoming payment IPN/webhooks
+      // Row-level lock to prevent race conditions with incoming payment IPN/webhooks or payment-method switches
       const [lockedRows] = await connection.execute(
         `
           SELECT
@@ -192,6 +192,7 @@ async function cancelExpiredPendingOrders(options = {}) {
             o.${config.orders.status} AS status,
             o.${config.orders.userId} AS userId,
             ${config.orders.paymentStatus ? `o.${config.orders.paymentStatus}` : "NULL"} AS paymentStatus,
+            ${config.orders.paymentMethod ? `o.${config.orders.paymentMethod}` : "NULL"} AS paymentMethod,
             ${config.orders.note ? `o.${config.orders.note}` : "NULL"} AS note
           FROM ${config.orders.table} o
           WHERE o.${config.orders.id} = ?
@@ -209,15 +210,29 @@ async function cancelExpiredPendingOrders(options = {}) {
       // Check if order is still PENDING and unpaid
       const isPending = String(currentOrder.status || "").toUpperCase() === "PENDING";
       const currentPaymentStatus = String(currentOrder.paymentStatus || "").toUpperCase();
-      const candidateMethod = String(candidate.paymentMethod || "").toUpperCase();
+      const currentMethod = String(currentOrder.paymentMethod || candidate.paymentMethod || "").toUpperCase();
       const isGatewayPending = !config.orders.paymentStatus ||
         ["PENDING_GATEWAY", "PAYMENT_CANCELLED", "FAILED"].includes(currentPaymentStatus) ||
-        (currentPaymentStatus === "UNPAID" && candidateMethod !== "COD");
+        (currentPaymentStatus === "UNPAID" && currentMethod !== "COD");
 
-      if (!isPending || !isGatewayPending) {
-        // Order was paid or updated concurrently, skip rollback
+      if (!isPending || !isGatewayPending || currentMethod === "COD") {
+        // Order was paid, switched to COD, or updated concurrently, skip rollback
         await connection.rollback();
         continue;
+      }
+
+      // Never auto-expire an order that already received a partial bank transfer (paid_amount > 0)
+      try {
+        const [paidRows] = await connection.execute(
+          `SELECT COALESCE(MAX(paid_amount), 0) AS maxPaid FROM payments WHERE order_id = ?`,
+          [candidate.id]
+        );
+        if (Number(paidRows?.[0]?.maxPaid || 0) > 0) {
+          await connection.rollback();
+          continue;
+        }
+      } catch (_partialErr) {
+        // Ignore if payments.paid_amount column does not exist yet
       }
 
       // Atomically restore product SKU stock in product_skus
