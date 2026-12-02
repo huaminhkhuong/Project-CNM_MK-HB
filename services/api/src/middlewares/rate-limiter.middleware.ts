@@ -2,8 +2,9 @@ import { NextFunction, Request, Response } from "express";
 
 interface RateLimitOptions {
   windowMs: number; // Time window in ms
-  max: number; // Max requests allowed per IP in windowMs
+  max: number; // Max requests allowed per key in windowMs
   message?: string;
+  keyGenerator?: (req: Request) => string;
 }
 
 interface ClientRecord {
@@ -15,15 +16,15 @@ interface ClientRecord {
  * Lightweight, zero-dependency sliding window rate limiter middleware
  */
 export function createRateLimiter(options: RateLimitOptions) {
-  const { windowMs, max, message = "Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau ít phút." } = options;
+  const { windowMs, max, message = "Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.", keyGenerator } = options;
   const clients = new Map<string, ClientRecord>();
 
   // Periodically clean up expired entries every 5 minutes to prevent memory leak
   setInterval(() => {
     const now = Date.now();
-    for (const [ip, record] of clients.entries()) {
+    for (const [key, record] of clients.entries()) {
       if (now > record.resetTime) {
-        clients.delete(ip);
+        clients.delete(key);
       }
     }
   }, 5 * 60 * 1000).unref();
@@ -32,17 +33,17 @@ export function createRateLimiter(options: RateLimitOptions) {
     if (process.env.NODE_ENV === "test" || process.env.DISABLE_RATE_LIMIT === "true") {
       return next();
     }
-    const ip = req.ip || req.socket.remoteAddress || "127.0.0.1";
+    const key = keyGenerator ? keyGenerator(req) : (req.ip || req.socket.remoteAddress || "127.0.0.1");
     const now = Date.now();
 
-    let record = clients.get(ip);
+    let record = clients.get(key);
 
     if (!record || now > record.resetTime) {
       record = {
         count: 1,
         resetTime: now + windowMs
       };
-      clients.set(ip, record);
+      clients.set(key, record);
       res.setHeader("X-RateLimit-Limit", max);
       res.setHeader("X-RateLimit-Remaining", max - 1);
       return next();
@@ -87,4 +88,25 @@ export const generalApiLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: process.env.NODE_ENV === "production" ? 200 : 5000,
   message: "⚠️ Thao tác quá nhanh. Vui lòng giãn cách các yêu cầu."
+});
+
+function chatUserKeyGenerator(req: Request): string {
+  const uid = (req as any).user?.userId ?? (req as any).user?.id;
+  if (uid) return `user:${uid}`;
+  return `ip:${req.ip || req.socket.remoteAddress || "127.0.0.1"}`;
+}
+
+// 4. Chat Rate Limiters (keyed by authenticated account)
+export const chatCreateSessionRateLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: process.env.NODE_ENV === "production" ? 10 : 200,
+  keyGenerator: chatUserKeyGenerator,
+  message: "⛔ Bạn đã tạo quá nhiều phiên tư vấn liên tiếp. Vui lòng thử lại sau ít phút."
+});
+
+export const chatSendMessageRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: process.env.NODE_ENV === "production" ? 60 : 500,
+  keyGenerator: chatUserKeyGenerator,
+  message: "⛔ Bạn đang gửi tin nhắn quá nhanh. Vui lòng chậm lại một chút."
 });

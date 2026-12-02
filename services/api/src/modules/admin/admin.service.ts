@@ -660,6 +660,15 @@ async function changeUserStatus(userId, status, actorUserId = null) {
     if (typeof invalidateUserAuthCache === "function") invalidateUserAuthCache(parsedUserId);
   } catch {}
 
+  if (String(status || "").toUpperCase() !== "ACTIVE") {
+    try {
+      const { revokeUserSocketAccess } = require("../../socket/socket.service");
+      if (typeof revokeUserSocketAccess === "function") {
+        await revokeUserSocketAccess(parsedUserId, "Tài khoản của bạn đã bị khóa hoặc tạm ngưng");
+      }
+    } catch {}
+  }
+
   return formatUser(await findUserById(parsedUserId));
 }
 
@@ -698,6 +707,15 @@ async function changeUserRole(userId, role, actorUserId = null) {
     const { invalidateUserAuthCache } = require("../../middlewares/auth.middleware");
     if (typeof invalidateUserAuthCache === "function") invalidateUserAuthCache(parsedUserId);
   } catch {}
+
+  if (normalizedRole !== String(existingUser.role || "").toUpperCase()) {
+    try {
+      const { revokeUserSocketAccess } = require("../../socket/socket.service");
+      if (typeof revokeUserSocketAccess === "function") {
+        await revokeUserSocketAccess(parsedUserId, "Vai trò tài khoản của bạn đã thay đổi");
+      }
+    } catch {}
+  }
 
   return formatUser(await findUserById(parsedUserId));
 }

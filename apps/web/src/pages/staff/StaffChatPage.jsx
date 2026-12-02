@@ -306,6 +306,7 @@ export default function StaffChatPage() {
         await loadQueue();
       } catch (error) {
         setErrorMessage(getErrorMessage(error, "Không thể nhận phiên tư vấn."));
+        await loadQueue();
       } finally {
         setActionLoading("");
       }
@@ -315,8 +316,8 @@ export default function StaffChatPage() {
     try {
       const response = await getChatSession(session.sessionId);
       setActiveSession(getEnvelopeData(response, session));
-    } catch {
-      setActiveSession(session);
+    } catch (error) {
+      setErrorMessage(getErrorMessage(error, "Bạn không có quyền xem chi tiết phiên tư vấn này."));
     }
   }
 

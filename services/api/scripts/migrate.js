@@ -487,6 +487,9 @@ async function runCanonicalMigrations() {
     // 8. Auto-heal / Ensure Essential Seed Data (Coupons & Hardware Specs)
     await ensureEssentialSeedData(connection);
 
+    // 11. Chat session ownership, idempotency columns, indexes & safe legacy backfill
+    await migrateChatOwnershipSchema(connection);
+
     console.log("🎉 [Migration] Database migration completed successfully!");
   } catch (err) {
     console.error("❌ [Migration] Error during migration:", err);
@@ -533,8 +536,107 @@ async function ensureEssentialSeedData(connection) {
   }
 }
 
+async function migrateChatOwnershipSchema(connection) {
+  if (await hasTable(connection, "chat_sessions")) {
+    if (!(await hasColumn(connection, "chat_sessions", "source"))) {
+      await connection.query(`ALTER TABLE chat_sessions ADD COLUMN source VARCHAR(50) NOT NULL DEFAULT 'DIRECT' AFTER status`);
+    }
+    if (!(await hasColumn(connection, "chat_sessions", "customer_id"))) {
+      await connection.query(`ALTER TABLE chat_sessions ADD COLUMN customer_id INT NULL AFTER source`);
+    }
+    if (!(await hasColumn(connection, "chat_sessions", "assigned_staff_id"))) {
+      await connection.query(`ALTER TABLE chat_sessions ADD COLUMN assigned_staff_id INT NULL AFTER customer_id`);
+    }
+    if (!(await hasColumn(connection, "chat_sessions", "client_request_id"))) {
+      await connection.query(`ALTER TABLE chat_sessions ADD COLUMN client_request_id VARCHAR(100) NULL AFTER assigned_staff_id`);
+    }
+    if (!(await hasColumn(connection, "chat_sessions", "accepted_at"))) {
+      await connection.query(`ALTER TABLE chat_sessions ADD COLUMN accepted_at TIMESTAMP(0) NULL AFTER linked_order_id`);
+    }
+    if (!(await hasColumn(connection, "chat_sessions", "closed_at"))) {
+      await connection.query(`ALTER TABLE chat_sessions ADD COLUMN closed_at TIMESTAMP(0) NULL AFTER accepted_at`);
+    }
+
+    if (!(await hasIndex(connection, "chat_sessions", "idx_chat_sessions_status_created"))) {
+      await connection.query(`ALTER TABLE chat_sessions ADD INDEX idx_chat_sessions_status_created (status, created_at)`);
+    }
+    if (!(await hasIndex(connection, "chat_sessions", "idx_chat_sessions_customer"))) {
+      await connection.query(`ALTER TABLE chat_sessions ADD INDEX idx_chat_sessions_customer (customer_id)`);
+    }
+    if (!(await hasIndex(connection, "chat_sessions", "idx_chat_sessions_assigned_staff"))) {
+      await connection.query(`ALTER TABLE chat_sessions ADD INDEX idx_chat_sessions_assigned_staff (assigned_staff_id)`);
+    }
+    if (!(await hasIndex(connection, "chat_sessions", "uq_chat_sessions_customer_client_req"))) {
+      await connection.query(`ALTER TABLE chat_sessions ADD UNIQUE INDEX uq_chat_sessions_customer_client_req (customer_id, client_request_id)`);
+    }
+
+    if (await hasTable(connection, "users")) {
+      await connection.query(`UPDATE chat_sessions SET customer_id = NULL WHERE customer_id IS NOT NULL AND customer_id NOT IN (SELECT id FROM users)`);
+      await connection.query(`UPDATE chat_sessions SET assigned_staff_id = NULL WHERE assigned_staff_id IS NOT NULL AND assigned_staff_id NOT IN (SELECT id FROM users)`);
+
+      if (!(await hasConstraint(connection, "chat_sessions", "fk_chat_sessions_customer"))) {
+        await connection.query(`ALTER TABLE chat_sessions ADD CONSTRAINT fk_chat_sessions_customer FOREIGN KEY (customer_id) REFERENCES users(id) ON DELETE SET NULL ON UPDATE RESTRICT`);
+      }
+      if (!(await hasConstraint(connection, "chat_sessions", "fk_chat_sessions_assigned_staff"))) {
+        await connection.query(`ALTER TABLE chat_sessions ADD CONSTRAINT fk_chat_sessions_assigned_staff FOREIGN KEY (assigned_staff_id) REFERENCES users(id) ON DELETE SET NULL ON UPDATE RESTRICT`);
+      }
+
+      // Note: Do NOT auto-backfill customer_id from linked_order_id or assigned_staff_id from staff_name.
+      // Legacy flows accepted those values from the client without ownership verification; unlinked legacy
+      // sessions remain NULL so Admin can audit/reconcile them safely.
+    }
+  }
+
+  if (await hasTable(connection, "chat_messages")) {
+    if (!(await hasColumn(connection, "chat_messages", "author_id"))) {
+      await connection.query(`ALTER TABLE chat_messages ADD COLUMN author_id INT NULL AFTER session_id`);
+    }
+    if (!(await hasColumn(connection, "chat_messages", "client_message_id"))) {
+      await connection.query(`ALTER TABLE chat_messages ADD COLUMN client_message_id VARCHAR(100) NULL AFTER author_id`);
+    }
+
+    if (!(await hasIndex(connection, "chat_messages", "idx_chat_messages_author"))) {
+      await connection.query(`ALTER TABLE chat_messages ADD INDEX idx_chat_messages_author (author_id)`);
+    }
+    if (!(await hasIndex(connection, "chat_messages", "uq_chat_messages_session_client_msg"))) {
+      await connection.query(`ALTER TABLE chat_messages ADD UNIQUE INDEX uq_chat_messages_session_client_msg (session_id, client_message_id)`);
+    }
+
+    if (await hasTable(connection, "users")) {
+      await connection.query(`UPDATE chat_messages SET author_id = NULL WHERE author_id IS NOT NULL AND author_id NOT IN (SELECT id FROM users)`);
+      if (!(await hasConstraint(connection, "chat_messages", "fk_chat_messages_author"))) {
+        await connection.query(`ALTER TABLE chat_messages ADD CONSTRAINT fk_chat_messages_author FOREIGN KEY (author_id) REFERENCES users(id) ON DELETE SET NULL ON UPDATE RESTRICT`);
+      }
+    }
+  }
+
+  if (!(await hasTable(connection, "chat_session_transfers"))) {
+    await connection.query(`
+      CREATE TABLE chat_session_transfers (
+        id INT NOT NULL AUTO_INCREMENT,
+        session_id INT NOT NULL,
+        actor_id INT NOT NULL,
+        from_staff_id INT NULL,
+        to_staff_id INT NOT NULL,
+        reason VARCHAR(500) NULL,
+        created_at TIMESTAMP(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        INDEX idx_chat_transfers_session_created (session_id, created_at),
+        INDEX idx_chat_transfers_actor (actor_id),
+        INDEX idx_chat_transfers_to_staff (to_staff_id),
+        CONSTRAINT fk_chat_transfers_session FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE ON UPDATE RESTRICT,
+        CONSTRAINT fk_chat_transfers_actor FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+        CONSTRAINT fk_chat_transfers_from_staff FOREIGN KEY (from_staff_id) REFERENCES users(id) ON DELETE SET NULL ON UPDATE RESTRICT,
+        CONSTRAINT fk_chat_transfers_to_staff FOREIGN KEY (to_staff_id) REFERENCES users(id) ON DELETE RESTRICT ON UPDATE RESTRICT
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+  }
+
+  console.log("✅ [Migration] Ensured chat_sessions & chat_messages ownership, idempotency columns, and legacy backfill.");
+}
+
 if (require.main === module) {
   runCanonicalMigrations();
 }
 
-module.exports = { runCanonicalMigrations };
+module.exports = { runCanonicalMigrations, migrateChatOwnershipSchema };

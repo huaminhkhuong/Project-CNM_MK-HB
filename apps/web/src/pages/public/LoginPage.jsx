@@ -15,6 +15,27 @@ const inputStyle = {
   color: "var(--text)"
 };
 
+function resolveSafeInternalPath(candidate) {
+  if (!candidate) return "";
+  let raw = "";
+  if (typeof candidate === "string") {
+    raw = candidate.trim();
+  } else if (typeof candidate === "object" && typeof candidate.pathname === "string") {
+    raw = `${candidate.pathname}${candidate.search || ""}${candidate.hash || ""}`.trim();
+  }
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) {
+    return "";
+  }
+  try {
+    const parsed = new URL(raw, window.location.origin);
+    if (parsed.origin !== window.location.origin) return "";
+    if (parsed.pathname === "/login" || parsed.pathname === "/login/") return "";
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return "";
+  }
+}
+
 function validateForm(values) {
   const errors = {};
 
@@ -82,8 +103,9 @@ export function LoginPage() {
         password: formValues.password
       });
 
-      const redirectParam = new URLSearchParams(location.search).get("redirect");
-      const returnPath = location.state?.from?.pathname || redirectParam || result.redirectPath;
+      const redirectParam = resolveSafeInternalPath(new URLSearchParams(location.search).get("redirect"));
+      const fromPath = resolveSafeInternalPath(location.state?.from);
+      const returnPath = fromPath || redirectParam || result.redirectPath;
       const preservedFromState =
         location.state?.from?.state && typeof location.state.from.state === "object"
           ? location.state.from.state

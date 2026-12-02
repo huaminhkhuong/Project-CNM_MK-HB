@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { clearAiChatHistory, getAiChatHistory, sendAiChat } from "../../services/ai.service";
+import { CustomerHumanChatPanel } from "../../components/chat/CustomerHumanChatPanel";
 import { useAuth } from "../../hooks/useAuth";
 import { routeConfig } from "../../routes/routeConfig";
 import { addStoredCompareId, buildCompareUrl } from "../../utils/compare";
@@ -115,6 +116,9 @@ function getBuildComponents(build) {
 
 export function AiChatPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isHumanMode = searchParams.get("mode") === "human";
+  const entrySource = searchParams.get("source") === "ai" ? "AI_HANDOFF" : "DIRECT";
   const { user: directUser, authState, isAuthenticated } = useAuth();
   const user = directUser || authState?.user || null;
 
@@ -304,24 +308,49 @@ export function AiChatPage() {
           </div>
           <div className="ai-header-meta">
             <div className="ai-title-row">
-              <h1 className="ai-title">Khung Tư Vấn Trợ Lý AI</h1>
-              <span className="ai-pill-status">● Trực Tuyến 24/7</span>
-              <span className="ai-pill-model">Trợ Lý Kỹ Thuật</span>
+              <h1 className="ai-title">
+                {isHumanMode ? "Chat Trực Tiếp Với Nhân Viên" : "Khung Tư Vấn Trợ Lý AI"}
+              </h1>
+              <span className="ai-pill-status">
+                {isHumanMode ? "● Hỗ Trợ 1-1" : "● Trực Tuyến 24/7"}
+              </span>
+              <span className="ai-pill-model">
+                {isHumanMode ? "Nhân Viên Bán Hàng" : "Trợ Lý Kỹ Thuật"}
+              </span>
             </div>
-            <p className="ai-subtitle">Tư vấn cấu hình phần cứng • Dữ liệu kho & giá thật PC Mall</p>
+            <p className="ai-subtitle">
+              {isHumanMode
+                ? "Trao đổi trực tiếp với nhân viên tư vấn PC Mall • Lịch sử được lưu theo tài khoản"
+                : "Tư vấn cấu hình phần cứng • Dữ liệu kho & giá thật PC Mall"}
+            </p>
           </div>
         </div>
 
         <div className="ai-header-actions">
+          <button
+            type="button"
+            className="ai-btn-nav ai-btn-nav--builder"
+            onClick={() => setSearchParams(isHumanMode ? {} : { mode: "human", source: "ai" })}
+            title={isHumanMode ? "Quay lại Trợ lý AI" : "Gặp nhân viên bán hàng"}
+          >
+            <span>{isHumanMode ? "🤖" : "🎧"}</span>
+            {isHumanMode ? "Trợ lý AI" : "Gặp Nhân Viên Sale"}
+          </button>
           <Link to={routeConfig.public.pcBuilder} className="ai-btn-nav ai-btn-nav--builder" title="Mở không gian lắp ráp">
             <span>🚀</span> PC Builder
           </Link>
-          <button type="button" className="ai-btn-nav ai-btn-nav--clear" onClick={handleClearChatHistory} title="Làm mới phiên chat">
-            <span>🔄</span> Làm mới
-          </button>
+          {!isHumanMode && (
+            <button type="button" className="ai-btn-nav ai-btn-nav--clear" onClick={handleClearChatHistory} title="Làm mới phiên chat">
+              <span>🔄</span> Làm mới
+            </button>
+          )}
         </div>
       </header>
 
+      {isHumanMode ? (
+        <CustomerHumanChatPanel aiMessages={aiMessages} entrySource={entrySource} />
+      ) : (
+        <>
       {/* 2. Thân Khung Chat: Danh sách tin nhắn cuộn nội bộ mượt mà */}
       <main className="ai-window-feed" ref={chatMessagesRef}>
         <div className="ai-feed-inner">
@@ -511,6 +540,8 @@ export function AiChatPage() {
           <span>⚡ Kết nối trực tiếp kho hàng thực tế PC Mall</span>
         </div>
       </footer>
+        </>
+      )}
     </div>
   );
 }

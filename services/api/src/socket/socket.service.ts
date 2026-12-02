@@ -5,6 +5,7 @@ import { env } from "../config/env";
 import { prisma } from "../config/prisma";
 import { isTokenBlacklisted } from "../services/token-blacklist.service";
 import { getLiveUserAuthState } from "../middlewares/auth.middleware";
+import { canJoinChatRoom, extractChatActor } from "../modules/chat/chat.policy";
 
 let io: SocketIOServer | null = null;
 
@@ -207,21 +208,33 @@ export function initSocketIO(httpServer: HttpServer, frontendUrl: string): Socke
     console.log(`[Socket.io] Client connected: ${socket.id} (${authUser ? `${authUser.role}#${authUser.userId}` : "guest"})`);
 
     // ── CHAT ──────────────────────────────────────────────
-    // Nhân viên / Khách hàng tham gia room của 1 chat session (chỉ cho phép session UUID tồn tại thật)
+    // Nhân viên phụ trách / Khách sở hữu / Admin tham gia room của 1 chat session
     socket.on("join_chat", async (sessionId: string) => {
       const cleanId = typeof sessionId === "string" ? sessionId.trim() : "";
       if (!cleanId || cleanId.length < 8 || cleanId.length > 80) return;
+
+      const actor = extractChatActor(authUser);
+      if (!actor) {
+        socket.emit("socket:error", { code: "UNAUTHORIZED", message: "Authentication required to join chat room" });
+        return;
+      }
+
       try {
         const existingSession = await prisma.chatSession.findUnique({
           where: { session_id: cleanId },
-          select: { id: true }
+          select: { id: true, customer_id: true, assigned_staff_id: true }
         });
         if (!existingSession) {
           socket.emit("socket:error", { code: "NOT_FOUND", message: "Chat session not found" });
           return;
         }
+        if (!canJoinChatRoom(actor, existingSession)) {
+          socket.emit("socket:error", { code: "FORBIDDEN", message: "Forbidden: cannot join another user's chat room" });
+          return;
+        }
         const room = `chat:${cleanId}`;
         socket.join(room);
+        socket.emit("chat:joined", { sessionId: cleanId });
         console.log(`[Socket.io] ${socket.id} joined room ${room}`);
       } catch {
         socket.emit("socket:error", { code: "INTERNAL_ERROR", message: "Unable to verify chat session" });
@@ -342,6 +355,63 @@ export function emitToChatRoom(sessionId: string, event: string, data: unknown):
     getIO().to(`chat:${sessionId}`).emit(event, data);
   } catch {
     // Socket not initialized (e.g. during tests) — silently ignore
+  }
+}
+
+/**
+ * Remove all sockets belonging to a specific user from a chat room (e.g. after staff transfer or access revocation).
+ */
+export async function evictUserFromChatRoom(
+  sessionId: string,
+  userId: number | string,
+  reason = "Quyền truy cập phiên chat đã thay đổi"
+): Promise<number> {
+  try {
+    const room = `chat:${sessionId}`;
+    const targetId = String(userId);
+    const sockets = await getIO().in(room).fetchSockets();
+    let evicted = 0;
+    for (const s of sockets) {
+      if (String((s.data as any)?.user?.userId || "") === targetId) {
+        s.emit("chat:access_revoked", { sessionId, reason });
+        s.leave(room);
+        evicted += 1;
+      }
+    }
+    return evicted;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Revoke all active Socket.IO access for a user (e.g. account locked, disabled, or role downgraded).
+ */
+export async function revokeUserSocketAccess(
+  userId: number | string,
+  reason = "Quyền truy cập tài khoản đã bị thu hồi"
+): Promise<number> {
+  try {
+    const targetId = String(userId);
+    const sockets = await getIO().fetchSockets();
+    let revoked = 0;
+    for (const s of sockets) {
+      if (String((s.data as any)?.user?.userId || "") === targetId) {
+        unregisterOnlineStaff(s.id);
+        s.emit("chat:access_revoked", { reason });
+        s.emit("socket:error", { code: "FORBIDDEN", message: reason });
+        for (const room of s.rooms) {
+          if (room !== s.id) {
+            s.leave(room);
+          }
+        }
+        s.disconnect(true);
+        revoked += 1;
+      }
+    }
+    return revoked;
+  } catch {
+    return 0;
   }
 }
 

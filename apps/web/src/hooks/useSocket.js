@@ -8,7 +8,7 @@
  *   joinRoom("join_staff_queue", { staffId, staffName, role });
  *   on("queue:new_session", (data) => setSessions(prev => [data, ...prev]));
  */
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import {
   getSocket,
   registerRoomSubscription,
@@ -16,12 +16,25 @@ import {
 } from "../services/socket.service";
 
 /**
- * @returns {{ joinRoom, leaveRoom, emit, on, socket }}
+ * @returns {{ joinRoom, leaveRoom, emit, on, socket, isConnected }}
  */
 export function useSocket() {
   const socket = getSocket();
+  const [isConnected, setIsConnected] = useState(() => Boolean(socket.connected));
   const listenersRef = useRef([]);
   const joinedRoomsRef = useRef([]);
+
+  useEffect(() => {
+    setIsConnected(Boolean(socket.connected));
+    const handleConnect = () => setIsConnected(true);
+    const handleDisconnect = () => setIsConnected(false);
+    socket.on("connect", handleConnect);
+    socket.on("disconnect", handleDisconnect);
+    return () => {
+      socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDisconnect);
+    };
+  }, [socket]);
 
   /**
    * Tham gia 1 Socket.io room và lưu vào registry để tự re-join khi reconnect
@@ -121,7 +134,7 @@ export function useSocket() {
     };
   }, [socket]);
 
-  return { socket, joinRoom, leaveRoom, on, emit };
+  return { socket, joinRoom, leaveRoom, on, emit, isConnected };
 }
 
 export default useSocket;

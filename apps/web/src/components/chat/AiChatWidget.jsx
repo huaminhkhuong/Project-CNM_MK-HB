@@ -570,7 +570,7 @@ export function AiChatWidget() {
                   type="button"
                   onClick={() => {
                     setIsOpen(false);
-                    navigate("/ai-chat?mode=human");
+                    navigate("/ai-chat?mode=human&source=ai");
                   }}
                   style={{ background: "#ecfdf5", borderColor: "#6ee7b7", color: "#047857", fontWeight: 700 }}
                 >
