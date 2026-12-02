@@ -25,6 +25,11 @@ export const getCurrentBuild = asyncHandler(async (req: Request, res: Response) 
   return sendSuccess(res, "Current PC build fetched successfully", result);
 });
 
+export const applyProposal = asyncHandler(async (req: Request, res: Response) => {
+  const build = await pcBuilderService.applyProposal(getAuthUserId(req), String(req.params.buildId), req.body);
+  return sendSuccess(res, "Đã lưu cấu hình đề xuất", build);
+});
+
 export const addBuildItem = asyncHandler(async (req: Request, res: Response) => {
   const result = await pcBuilderService.upsertBuildItem(getAuthUserId(req), req.params.buildId, req.body || {});
   return sendSuccess(res, "PC build item added successfully", result, 201);
@@ -221,6 +226,7 @@ export default {
   createBuild,
   getCurrentBuild,
   addBuildItem,
+  applyProposal,
   getBuildDetail,
   removeBuildItem,
   saveBuild,

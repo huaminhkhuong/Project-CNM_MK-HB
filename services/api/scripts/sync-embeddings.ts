@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { prisma } from "../src/config/prisma";
+import { getProductTagsMap } from "../src/modules/admin/admin-tags.service";
 import { EmbeddingService } from "../src/modules/ai/embedding.service";
 import { VectorStoreService, VectorDocument } from "../src/modules/ai/vector-store.service";
 
@@ -19,6 +20,7 @@ interface ProductSyncMetadata {
   tdp?: number;
   ramType?: string;
   formFactor?: string;
+  tags: string[];
 }
 
 interface KnowledgeSyncMetadata {
@@ -63,7 +65,7 @@ function extractAttributes(skuAttributes: any[] = []): Record<string, string> {
 /**
  * Chuẩn hóa một sản phẩm thành văn bản mô tả giàu ngữ nghĩa phục vụ Vector Embedding
  */
-function buildProductChunkText(prod: any, sku: any, attrs: Record<string, string>): string {
+function buildProductChunkText(prod: any, sku: any, attrs: Record<string, string>, tags: string[] = []): string {
   const categoryName = prod.Category?.name || "Linh kiện PC";
   const brandName = prod.Brand?.name || "Chính hãng";
   const price = Number(sku?.price || prod.price || 0);
@@ -88,6 +90,9 @@ function buildProductChunkText(prod: any, sku: any, attrs: Record<string, string
   const lines = [
     `[Mã sản phẩm: ${prod.id}] [Danh mục: ${categoryName}] [Hãng: ${brandName}] ${prod.name}`,
     `- Giá bán: ${priceFormatted} | Tồn kho: ${stock > 0 ? `Còn hàng (${stock} cái)` : "Tạm hết hàng"}`,
+    tags.length > 0
+      ? `- Phù hợp nhu cầu (Tags): ${tags.join(", ")}`
+      : `- Phù hợp nhu cầu (Tags): da_dung (dùng chung nhiều nhu cầu)`,
     specParts.length > 0 ? `- Thông số kỹ thuật: ${specParts.join(", ")}` : "",
     prod.description ? `- Đặc điểm: ${prod.description.trim()}` : ""
   ].filter(Boolean);
@@ -180,12 +185,15 @@ async function syncEmbeddings() {
 
     // 2. CHUẨN BỊ PRODUCT CHUNKS
     console.log("\n⚙️ [2/4] Chuẩn hóa văn bản thông số kỹ thuật (Chunking)...");
+    const productIds = products.map((p) => p.id);
+    const productTagsMap = await getProductTagsMap(productIds);
     const productDocs: { id: string | number; text: string; metadata: ProductSyncMetadata }[] = [];
 
     for (const prod of products) {
       const activeSku = prod.ProductSku?.[0];
       const attrs = extractAttributes(activeSku?.SkuAttribute || []);
-      const chunkText = buildProductChunkText(prod, activeSku, attrs);
+      const tags = productTagsMap.get(prod.id) || [];
+      const chunkText = buildProductChunkText(prod, activeSku, attrs, tags);
 
       // Trích xuất số TDP và Socket cho metadata filter
       let numericTdp: number | undefined = undefined;
@@ -211,7 +219,8 @@ async function syncEmbeddings() {
           socket: attrs.socket,
           tdp: numericTdp,
           ramType: attrs.ramType,
-          formFactor: attrs.formFactor
+          formFactor: attrs.formFactor,
+          tags
         }
       });
     }

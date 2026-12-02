@@ -11,6 +11,7 @@ export interface ProductFilters {
   socket?: string;
   ramType?: string;
   formFactor?: string;
+  tags?: string[];
 }
 
 export interface RetrievedProduct {
@@ -26,6 +27,7 @@ export interface RetrievedProduct {
   tdp?: number;
   ramType?: string;
   formFactor?: string;
+  tags?: string[];
   score: number;
   snippet: string;
 }
@@ -156,6 +158,14 @@ export class RetrieverService {
           }
         }
 
+        // 9. Lọc theo Tag nhu cầu (0 tag = dùng chung cho nhiều nhu cầu)
+        if (filters.tags && filters.tags.length > 0) {
+          const itemTags: string[] = Array.isArray(meta.tags) ? meta.tags : [];
+          if (itemTags.length > 0 && !itemTags.some((t) => filters.tags!.includes(t))) {
+            return false;
+          }
+        }
+
         return true;
       }
     });
@@ -173,6 +183,7 @@ export class RetrieverService {
       tdp: res.document.metadata.tdp,
       ramType: res.document.metadata.ramType,
       formFactor: res.document.metadata.formFactor,
+      tags: Array.isArray(res.document.metadata.tags) ? res.document.metadata.tags : [],
       score: res.score,
       snippet: res.document.text
     }));
@@ -266,5 +277,96 @@ export class RetrieverService {
       rawProducts: productList,
       rawKnowledge: knowledgeList
     };
+  }
+
+  /**
+   * Truy vấn tuần tự theo 2 nhánh phụ thuộc phần cứng (tối đa 4 sản phẩm / mỗi loại linh kiện):
+   * - Nhánh GPU-First (Game nặng AAA / AI / Đồ họa): GPU -> CPU -> Mainboard -> RAM/SSD -> PSU -> Case/Cooling
+   * - Nhánh CPU-First (Phổ thông / Đa dụng / Văn phòng): CPU -> Mainboard -> RAM/SSD -> GPU -> PSU -> Case/Cooling
+   */
+  public static async retrieveSequentialCandidates(options: {
+    queryText: string;
+    useCase?: string;
+    budget: number;
+    ratios?: Record<string, number>;
+    tags?: string[];
+    maxPerComponent?: number;
+  }): Promise<{
+    strategy: "gpu_first" | "cpu_first";
+    candidates: Record<string, RetrievedProduct[]>;
+  }> {
+    this.ensureLoaded();
+
+    const maxPerComponent = Math.min(4, Math.max(1, options.maxPerComponent ?? 4));
+    const useCaseLower = String(options.useCase || "gaming").toLowerCase();
+    const isGpuFirst = /(aaa|do_hoa|render|edit|ai|deep|workstation|4k)/i.test(useCaseLower);
+    const strategy: "gpu_first" | "cpu_first" = isGpuFirst ? "gpu_first" : "cpu_first";
+
+    const ratios = options.ratios || {
+      cpu: isGpuFirst ? 0.18 : 0.2,
+      mainboard: 0.12,
+      ram: 0.1,
+      gpu: isGpuFirst ? 0.44 : 0.35,
+      storage: 0.08,
+      psu: 0.07,
+      case: 0.05,
+      cooling: 0.04
+    };
+
+    const candidates: Record<string, RetrievedProduct[]> = {};
+    const baseTags = options.tags && options.tags.length > 0 ? options.tags : undefined;
+
+    const queryType = async (
+      category: string,
+      ratioKey: string,
+      extraFilters: Partial<ProductFilters> = {}
+    ): Promise<RetrievedProduct[]> => {
+      const ratio = ratios[ratioKey] ?? 0.15;
+      const maxPrice = ratio > 0 ? Math.round(options.budget * ratio * 1.25) : undefined;
+      const res = await this.searchSimilarProducts(
+        options.queryText,
+        {
+          category,
+          maxPrice,
+          inStockOnly: true,
+          tags: baseTags,
+          ...extraFilters
+        },
+        maxPerComponent
+      );
+      return res.slice(0, maxPerComponent);
+    };
+
+    if (isGpuFirst) {
+      // Nhánh Game nặng / AI / Đồ họa: GPU -> CPU -> Mainboard -> RAM/SSD -> PSU -> Case/Cooling
+      candidates.gpu = (ratios.gpu ?? 0) > 0 ? await queryType("gpu", "gpu") : [];
+      candidates.cpu = await queryType("cpu", "cpu");
+
+      const anchorSocket = candidates.cpu.find((c) => c.socket)?.socket;
+      candidates.mainboard = await queryType("mainboard", "mainboard", anchorSocket ? { socket: anchorSocket } : {});
+
+      const anchorRam = candidates.mainboard.find((m) => m.ramType)?.ramType;
+      candidates.ram = await queryType("ram", "ram", anchorRam ? { ramType: anchorRam } : {});
+      candidates.storage = await queryType("ssd", "storage");
+      candidates.psu = await queryType("psu", "psu");
+      candidates.case = await queryType("case", "case");
+      candidates.cooling = await queryType("cooling", "cooling");
+    } else {
+      // Nhánh Phổ thông / Đa dụng: CPU -> Mainboard -> RAM/SSD -> GPU -> PSU -> Case/Cooling
+      candidates.cpu = await queryType("cpu", "cpu");
+
+      const anchorSocket = candidates.cpu.find((c) => c.socket)?.socket;
+      candidates.mainboard = await queryType("mainboard", "mainboard", anchorSocket ? { socket: anchorSocket } : {});
+
+      const anchorRam = candidates.mainboard.find((m) => m.ramType)?.ramType;
+      candidates.ram = await queryType("ram", "ram", anchorRam ? { ramType: anchorRam } : {});
+      candidates.storage = await queryType("ssd", "storage");
+      candidates.gpu = (ratios.gpu ?? 0) > 0 ? await queryType("gpu", "gpu") : [];
+      candidates.psu = await queryType("psu", "psu");
+      candidates.case = await queryType("case", "case");
+      candidates.cooling = await queryType("cooling", "cooling");
+    }
+
+    return { strategy, candidates };
   }
 }

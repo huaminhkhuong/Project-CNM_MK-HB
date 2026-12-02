@@ -38,7 +38,7 @@ describe("Compatibility Engine & XAI Rules (COMP-001 -> COMP-010)", () => {
   });
 
   // Test 3: COMP-005 Insufficient Cooling Capacity (CPU 125W + Cooler 65W)
-  it("[COMP-005] CPU 125W + Cooler 65W TDP capacity triggers WARNING severity", () => {
+  it("[COMP-005] CPU 125W + Cooler 65W has the same blocking severity in its explanation and summary", () => {
     const rawCheck = {
       key: "cooling_tdp",
       ok: false,
@@ -47,8 +47,8 @@ describe("Compatibility Engine & XAI Rules (COMP-001 -> COMP-010)", () => {
 
     const explanation = xaiExplanationService.generateCheckExplanation(rawCheck);
     assert.equal(explanation.ruleId, "COMP-005");
-    assert.equal(explanation.severity, "WARNING");
-    assert.equal(explanation.level, "warning");
+    assert.equal(explanation.severity, "BLOCKER");
+    assert.equal(explanation.level, "error");
     assert.ok(explanation.short.includes("COMP-005"));
   });
 
@@ -136,13 +136,14 @@ describe("Compatibility Engine & XAI Rules (COMP-001 -> COMP-010)", () => {
     const rawChecks = [
       { key: "socket", ok: false, detail: "AM5 / AM4" },
       { key: "cooling_tdp", ok: false, detail: "65W cooler / 125W CPU" },
+      { key: "psu_connectors", ok: false, detail: "Missing connector specification", meta: { ruleId: "COMP-008", severity: "WARNING" } },
       { key: "ram", ok: true, detail: "DDR5 / DDR5" }
     ];
 
     const report = xaiExplanationService.buildCompleteReport(rawChecks);
 
     assert.equal(report.buildReadiness, "BLOCKED");
-    assert.equal(report.summary.blockerCount, 1);
+    assert.equal(report.summary.blockerCount, 2);
     assert.equal(report.summary.warningCount, 1);
     assert.equal(report.summary.passedChecks, 1);
     assert.ok(report.checks.some((c: any) => c.severity === "BLOCKER"));

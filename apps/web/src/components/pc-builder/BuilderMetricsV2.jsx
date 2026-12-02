@@ -261,7 +261,7 @@ export function CostTicker({ totalPrice = 0, budget = 0, componentCount = 0 }) {
   return (
     <div className="v2-cost-ticker">
       <div className="v2-cost-ticker__label">
-        🛒 Tổng chi phí — {componentCount}/8 linh kiện
+        🛒 Tổng chi phí — {componentCount} linh kiện đã chọn
       </div>
       <div
         className="v2-cost-ticker__amount"

@@ -49,7 +49,7 @@ export function BuilderBatchOverlay({ isAutoBuilding }) {
         </div>
 
         <h3 style={{ margin: 0, fontSize: "19px", fontWeight: "800", color: "#f8fafc", letterSpacing: "-0.01em" }}>
-          {isAutoBuilding ? "⚡ System AI Auto-Build Engine" : "⚡ Đang Nạp Phương Án AI Vào Workspace..."}
+          {isAutoBuilding ? "Đang chuẩn bị cấu hình" : "Đang áp dụng cấu hình…"}
         </h3>
 
         <p style={{ margin: "10px 0 20px 0", fontSize: "13px", color: "#94a3b8", lineHeight: "1.5" }}>

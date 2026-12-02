@@ -7,11 +7,8 @@ from .gemini_embedding import GeminiEmbeddingFunction
 
 def load_ai_env():
     """Tự động nạp cấu hình từ .env của ai-service hoặc api."""
-    resolved_parents = Path(__file__).resolve().parents
-    paths = [resolved_parents[2] / ".env"]
-    if len(resolved_parents) > 4:
-        paths.append(resolved_parents[4] / "services" / "api" / ".env")
-        paths.append(resolved_parents[4] / ".env")
+    base = Path(__file__).resolve().parents[2]
+    paths = [base / ".env", base.parent / "api" / ".env", base.parent.parent / ".env"]
     for p in paths:
         if p.exists():
             with open(p, "r", encoding="utf-8") as f:
@@ -77,8 +74,24 @@ class ChromaKnowledgeStore:
                 self.collection_name = "pcmall_knowledge"
 
     def is_indexed(self) -> bool:
-        """Kiểm tra xem Collection đang hoạt động (active primary) đã có dữ liệu vector chưa."""
-        return self.collection.count() > 0
+        """Kiểm tra xem Vector Database đã có dữ liệu chưa."""
+        return self.collection.count() > 0 or self.local_collection.count() > 0
+
+    def writable_collection(self):
+        if self.is_using_gemini and not self.collection.count() and self.local_collection.count():
+            return self.local_collection
+        return self.collection
+
+    def delete_chunks_by_file(self, file_name, keep=()):
+        keep = set(keep)
+        collections = [self.collection]
+        if self.collection.name != self.local_collection.name:
+            collections.append(self.local_collection)
+        for collection in collections:
+            ids = collection.get(where={"file_name": file_name}, include=[])["ids"]
+            stale = [key for key in ids if key not in keep]
+            for i in range(0, len(stale), 200):
+                collection.delete(ids=stale[i:i+200])
 
     def get_status(self) -> Dict[str, Any]:
         """Trả về trạng thái thực tế của các ChromaDB collections."""
@@ -211,19 +224,6 @@ class ChromaKnowledgeStore:
                     metadatas=[d.get("metadata", {}) for d in batch]
                 )
             return total
-
-    def delete_chunks_by_file(self, file_name: str):
-        """Xóa toàn bộ các chunk thuộc file_name chỉ định trong ChromaDB."""
-        try:
-            self.collection.delete(where={"file_name": file_name})
-            if self.is_using_gemini:
-                try:
-                    self.local_collection.delete(where={"file_name": file_name})
-                except Exception:
-                    pass
-            print(f"🗑️ Đã xóa các chunks của file '{file_name}' khỏi ChromaDB.")
-        except Exception as e:
-            print(f"⚠️ [ChromaDB delete_chunks_by_file] Lỗi: {e}")
 
     def search(self, query: str, top_k: int = 5, where: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """Tìm kiếm ngữ nghĩa Dense Vector Search bằng Cosine Similarity."""

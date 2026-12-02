@@ -6,9 +6,7 @@ import { usePcBuilder } from "../../hooks/usePcBuilder";
 import { useBuilderModals } from "../../hooks/useBuilderModals";
 import { useBuilderFilters } from "../../hooks/useBuilderFilters";
 import { routeConfig } from "../../routes/routeConfig";
-import { usePageSeo } from "../../hooks/usePageSeo";
 import { addItemToCart } from "../../services/cart.service";
-import { refreshCart } from "../../store/cartStore";
 import { getCategories, getProductDetail, getProducts, clearCatalogCache } from "../../services/catalog.service";
 import { resolveProductImage } from "../../utils/productImage";
 import { XAIExplanationDrawer } from "../../components/pc-builder/XAIExplanationDrawer";
@@ -24,7 +22,6 @@ import { CompareDrawer } from "../../components/pc-builder/CompareDrawer";
 import { BuilderSummaryPanel } from "../../components/pc-builder/BuilderSummaryPanel";
 import { ComponentSectionList } from "../../components/pc-builder/ComponentSectionList";
 import { InsightsPanel } from "../../components/pc-builder/InsightsPanel";
-import { AIControlPanel } from "../../components/pc-builder/AIControlPanel";
 import { ProductFilterBar } from "../../components/pc-builder/ProductFilterBar";
 import { exportBuildToPdf } from "../../components/pc-builder/BuildExportService";
 import { CompatibilityToast } from "../../components/pc-builder/CompatibilityToast";
@@ -121,7 +118,7 @@ export function calculateBuilderInsights(selectedItems = {}, selectedCount = 0, 
   const boardSocket = findSpec(mainboard, SPEC_ALIASES.socket);
   const ramType    = findSpec(ram, SPEC_ALIASES.ramType);
   const boardRam   = findSpec(mainboard, SPEC_ALIASES.ramType);
-  const psuWatt    = s.psu ? getPsuWattageValue(psu) : 0;
+  const psuWatt    = parseNumber(findSpec(psu, SPEC_ALIASES.psuWattage) || getProductName(psu), 0);
   
   // ── Tính toán Power / Thermal thực tế từ dữ liệu TDP trong DB ──
   const actualCpuTdp = parseNumber(findSpec(cpu, SPEC_ALIASES.tdp), 0);
@@ -139,18 +136,7 @@ export function calculateBuilderInsights(selectedItems = {}, selectedCount = 0, 
 
   const recommendedPsuWatt = Math.round(power * 1.25);
   const psuMarginPercent = psuWatt > 0 ? Math.round(((psuWatt - power) / psuWatt) * 100) : 0;
-  const isPsuSufficient = !s.psu || psuWatt === 0 || psuWatt >= power;
-  const isPsuMarginWarning = Boolean(s.psu && psuWatt > 0 && psuWatt >= power && psuMarginPercent < 20);
-
-  const normalizeSocket = (raw) => {
-    const str = String(raw || "").toUpperCase().replace(/[-\s]/g, "");
-    if (str.includes("AM5")) return "AM5";
-    if (str.includes("AM4")) return "AM4";
-    if (str.includes("1851")) return "LGA1851";
-    if (str.includes("1700")) return "LGA1700";
-    if (str.includes("1200")) return "LGA1200";
-    return normalizeText(raw);
-  };
+  const isPsuMarginWarning = s.psu && psuWatt >= power && psuMarginPercent < 20;
 
   const coolingSelected = Boolean(s.cooling);
   const coolingDiag = getCoolingDiagnostics(cpu, cooling, caseProduct, coolingSelected);
@@ -187,7 +173,7 @@ export function calculateBuilderInsights(selectedItems = {}, selectedCount = 0, 
   const checks = [
     {
       label: "Socket CPU ↔ Mainboard [COMP-001]", icon: "🔌",
-      ok: !cpuSocket || !boardSocket || normalizeSocket(cpuSocket) === normalizeSocket(boardSocket),
+      ok: !cpuSocket || !boardSocket || normalizeText(cpuSocket) === normalizeText(boardSocket),
       detail: cpuSocket && boardSocket ? `${cpuSocket} / ${boardSocket}` : "Cần dữ liệu socket từ sản phẩm."
     },
     {
@@ -231,14 +217,12 @@ export function calculateBuilderInsights(selectedItems = {}, selectedCount = 0, 
     },
     {
       label: "Nguồn đủ công suất Watt [COMP-007]", icon: "⚡",
-      ok: isPsuSufficient,
-      severity: !s.psu || psuWatt === 0 ? undefined : psuWatt < power ? "BLOCKER" : isPsuMarginWarning ? "WARNING" : undefined,
+      ok: !s.psu || psuWatt === 0 || isPsuMarginWarning || psuWatt >= power,
+      severity: !s.psu || psuWatt === 0 ? undefined : isPsuMarginWarning ? "WARNING" : psuWatt < power ? "BLOCKER" : undefined,
       detail: s.psu
-        ? psuWatt < power
-          ? `⛔ THIẾU CÔNG SUẤT: Nguồn ${psuWatt}W nhỏ hơn công suất tải ${power}W (Khuyên dùng ≥ ${recommendedPsuWatt}W)`
-          : isPsuMarginWarning
-            ? `⚠️ PSU ${psuWatt}W chỉ dư ${psuMarginPercent}% dư địa (Nên dư ≥ 20% dự phòng tụt áp)`
-            : `${psuWatt}W PSU / Công suất thực tế ${power}W (Khuyên dùng ≥ ${recommendedPsuWatt}W)`
+        ? isPsuMarginWarning
+          ? `⚠️ PSU ${psuWatt}W chỉ dư ${psuMarginPercent}% dư địa (Nên dư ≥ 20% dự phòng tụt áp)`
+          : `${psuWatt}W PSU / Công suất thực tế ${power}W (Khuyên dùng ≥ ${recommendedPsuWatt}W)`
         : "Chưa chọn PSU."
     },
     {
@@ -282,10 +266,12 @@ export function calculateBuilderInsights(selectedItems = {}, selectedCount = 0, 
   ];
 
   const hardFails = checks.filter((c) => c.ok === false && c.severity !== "WARNING").length;
-  // storage_2 là optional, cooling có thể optional nếu CPU có stock cooler
-  const optionalCount = (getProductId(cpu) && !coolingDiag.required ? 1 : 0) + 1; // +1 cho storage_2 optional
-  const requiredCount = Math.max(1, COMPONENT_SECTIONS.length - optionalCount);
-  const completionRatio = requiredCount > 0 ? Math.min(selectedCount, requiredCount) / requiredCount : 0;
+  const requiredSections = COMPONENT_SECTIONS.filter(section =>
+    !section.optional && (section.componentType !== "cooling" || !getProductId(cpu) || coolingDiag.required)
+  );
+  const requiredCount = requiredSections.length;
+  const requiredSelected = requiredSections.filter(section => s[section.componentType]).length;
+  const completionRatio = requiredSelected / requiredCount;
   const compatibilityScore = Math.max(0, Math.round(completionRatio * 65 + ((checks.length - hardFails) / checks.length) * 35));
   const cpuScore = s.cpu ? estimateProductPerformance(cpu, "cpu") : 45;
   const gpuScore = s.gpu ? estimateProductPerformance(gpu, "gpu") : 40;
@@ -307,7 +293,7 @@ export function calculateBuilderInsights(selectedItems = {}, selectedCount = 0, 
   let buildReadiness = "READY";
   if (hasBlockerCheck || isOverBudget) {
     buildReadiness = "BLOCKED";
-  } else if (selectedCount < requiredCount || isPsuMarginWarning) {
+  } else if (requiredSelected < requiredCount || isPsuMarginWarning) {
     buildReadiness = "WARNINGS_ACKNOWLEDGED";
   }
 
@@ -360,11 +346,11 @@ export function calculateBuilderInsights(selectedItems = {}, selectedCount = 0, 
   };
 
   return {
-    checks, compatibilityScore, requiredCount, fps, power, temp, buildReadiness, scores,
+    checks, compatibilityScore, requiredCount, requiredSelected, fps, power, temp, buildReadiness, scores,
     warningCount: checks.filter((c) => !c.ok).length,
     recommendation: hardFails
       ? "Cần xử lý các cảnh báo tương thích nghiêm trọng trước khi mua."
-      : selectedCount < requiredCount
+      : requiredSelected < requiredCount
         ? "Tiếp tục bổ sung các linh kiện còn thiếu để đạt trạng thái READY."
         : "Cấu hình đạt trạng thái BUILD READY và sẵn sàng để đặt hàng!",
     coolingState: {
@@ -467,14 +453,8 @@ export function PcBuilderPage() {
   const locationHandledRef = useRef(false);
   const {
     buildName, setBuildName, totalPrice, selectedItems, selectedCount, activeBuildId,
-    loading, error, success, compatibility, suggestion, guestBuildList, actions
+    loading, error, success, suggestion, guestBuildList, actions
   } = usePcBuilder();
-
-  usePageSeo({
-    title: buildName ? `PC Builder - ${buildName}` : "Xây Dựng Cấu Hình PC Thông Minh",
-    description: "Công cụ tự ráp máy tính PC Builder chuyên nghiệp với hệ thống kiểm tra tương thích phần cứng tự động, AI Advisor thẩm định hiệu năng và cân bằng linh kiện số 1 tại PC Mall.",
-    type: "website"
-  });
 
   useEffect(() => {
     if (locationHandledRef.current) return;
@@ -483,32 +463,7 @@ export function PcBuilderPage() {
 
     if (state.loadBuild) {
       locationHandledRef.current = true;
-      const comps = state.loadBuild.components || [];
-      const itemsList = (Array.isArray(comps) ? comps : Object.values(comps))
-        .map((item) => ({
-          componentType: item.componentType || (item.categoryName || "").toLowerCase(),
-          product: {
-            id: item.id || item.productId,
-            name: item.name || item.productName,
-            slug: item.slug,
-            price: item.price,
-            categoryName: item.categoryName,
-            brandName: item.brandName
-          },
-          variant: {
-            variant_id: item.skuId || item.id,
-            sku: item.sku || "",
-            price: Number(item.price || 0),
-            image_url: item.imageUrl || ""
-          },
-          quantity: Math.max(1, Number(item.quantity || 1))
-        }))
-        .filter((x) => x.componentType && x.product.id);
-
-      if (itemsList.length > 0) {
-        actions.batchApplyComponents(itemsList);
-        setLocalMessage(`🤖 Đã tự động nạp cấu hình đề xuất (${itemsList.length} linh kiện) từ AI vào Workspace!`);
-      }
+      void handleApplyCandidateBuild(state.loadBuild);
     } else if (state.loadItem || state.productId) {
       locationHandledRef.current = true;
       const p = state.loadItem || {
@@ -516,27 +471,7 @@ export function PcBuilderPage() {
         name: state.productName,
         skuId: state.skuId
       };
-      const rawCat = String(p.componentType || p.categoryName || "").toLowerCase();
-      let cType = "";
-      if (["cpu", "mainboard", "ram", "gpu", "storage", "psu", "case", "cooling"].includes(rawCat)) {
-        cType = rawCat;
-      } else if (rawCat.includes("cpu") || rawCat.includes("vi xử lý")) {
-        cType = "cpu";
-      } else if (rawCat.includes("main") || rawCat.includes("bo mạch")) {
-        cType = "mainboard";
-      } else if (rawCat.includes("ram") || rawCat.includes("bộ nhớ")) {
-        cType = "ram";
-      } else if (rawCat.includes("gpu") || rawCat.includes("vga") || rawCat.includes("card")) {
-        cType = "gpu";
-      } else if (rawCat.includes("ssd") || rawCat.includes("hdd") || rawCat.includes("storage") || rawCat.includes("ổ cứng")) {
-        cType = "storage";
-      } else if (rawCat.includes("psu") || rawCat.includes("nguồn")) {
-        cType = "psu";
-      } else if (rawCat.includes("case") || rawCat.includes("vỏ")) {
-        cType = "case";
-      } else if (rawCat.includes("cool") || rawCat.includes("tản") || rawCat.includes("fan")) {
-        cType = "cooling";
-      }
+      const cType = p.componentType || (p.categoryName || "").toLowerCase();
       if (cType && (p.id || p.productId)) {
         actions.applyComponent(
           cType,
@@ -625,7 +560,7 @@ export function PcBuilderPage() {
     isMobileSummaryOpen, setIsMobileSummaryOpen
   } = modals;
 
-  const [backendXaiReport, setBackendXaiReport] = useState(null);
+  const [compatibilitySnapshot, setCompatibilitySnapshot] = useState(null);
   const [isXaiLoading, setIsXaiLoading] = useState(false);
   const [candidateBuilds, setCandidateBuilds] = useState(null);
   const [activeTradeoffs, setActiveTradeoffs] = useState([]);
@@ -640,6 +575,7 @@ export function PcBuilderPage() {
   const [userBuildsHistory, setUserBuildsHistory] = useState([]);
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
   const autoBuildAbortControllerRef = useRef(null);
+  const proposalRequestIdRef = useRef(0);
   const sessionSaveTimerRef = useRef(null);
 
   /* ── AI BUILD AUTH GUARD MODAL STATE ──────────────────────── */
@@ -654,45 +590,32 @@ export function PcBuilderPage() {
   }, []);
 
   const handleAuthModalSuccess = useCallback(() => {
-    setLocalMessage("✅ Đăng nhập thành công! Đang tự động tiếp tục AI Build...");
+    setLocalMessage("Đã đăng nhập. Bạn có thể tiếp tục lên cấu hình.");
     if (typeof pendingAiAction === "function") {
       const act = pendingAiAction;
       setPendingAiAction(null);
-      setTimeout(() => {
-        act();
-      }, 300);
+      act();
     }
   }, [pendingAiAction]);
 
-  /* ── 🚀 KIỂM TRA ĐĂNG NHẬP SỚM KHI MỞ WIZARD (FAIL-FAST AUTH CHECK) ── */
-  const handleOpenWizardWithAuth = useCallback((initialTemplate = null) => {
-    if (!isAuthenticated) {
-      handleRequireLogin({
-        pendingPrompt: initialTemplate?.title || initialTemplate?.name || "Khảo sát và xây dựng cấu hình tối ưu với AI",
-        action: () => {
-          if (initialTemplate) {
-            setSuggestionForm((prev) => ({
-              ...prev,
-              purpose: initialTemplate.purpose || initialTemplate.id || "gaming",
-              budget: String(initialTemplate.budget || initialTemplate.defaultBudget || 20000000),
-              subPurpose: initialTemplate.id || ""
-            }));
-          }
-          setIsReqWizardOpen(true);
-        }
-      });
-      return;
+  const openRequirements = useCallback((initialTemplate = null) => {
+    function showRequirements() {
+      if (initialTemplate) {
+        setSelectedPresetId(initialTemplate.id);
+        setSuggestionForm((prev) => ({
+          ...prev,
+          customPrompt: "",
+          survey: null,
+          purpose: initialTemplate.purpose || initialTemplate.id || "gaming",
+          budget: String(initialTemplate.budget || initialTemplate.defaultBudget || 20000000),
+          subPurpose: initialTemplate.id || ""
+        }));
+      }
+      setIsReqWizardOpen(true);
     }
-    if (initialTemplate) {
-      setSuggestionForm((prev) => ({
-        ...prev,
-        purpose: initialTemplate.purpose || initialTemplate.id || "gaming",
-        budget: String(initialTemplate.budget || initialTemplate.defaultBudget || 20000000),
-        subPurpose: initialTemplate.id || ""
-      }));
-    }
-    setIsReqWizardOpen(true);
-  }, [isAuthenticated, handleRequireLogin]);
+    if (isAuthenticated) showRequirements();
+    else handleRequireLogin({ pendingPrompt: initialTemplate?.title, action: showRequirements });
+  }, [isAuthenticated, handleRequireLogin, setIsReqWizardOpen]);
 
   /* ── ADVANCED FILTER STATE ──────────────────────────────── */
   const [showFilters, setShowFilters] = useState(false);
@@ -702,7 +625,7 @@ export function PcBuilderPage() {
 
   /* ── COMPATIBILITY CHANGE TOAST DETECTOR ────────────────────── */
   const [activeCompatToast, setActiveCompatToast] = useState(null);
-  const prevChecksRef = useRef(null);
+  const compatibilityRequest = useRef(null);
 
   /* ── SESSION SAVE — Debounced 800ms sau mỗi thay đổi quan trọng ─
    * Ghi activeComponent, searchTerm, suggestionForm, selectedPresetId
@@ -746,73 +669,7 @@ export function PcBuilderPage() {
   const activeSection = COMPONENT_SECTIONS.find((s) => s.componentType === activeComponent) || COMPONENT_SECTIONS[0];
   const activeIndex   = COMPONENT_SECTIONS.findIndex((s) => s.componentType === activeComponent);
   const insights = useMemo(() => calculateBuilderInsights(selectedItems, selectedCount, suggestionForm), [selectedItems, selectedCount, suggestionForm]);
-  const completionPercent = Math.round((Math.min(selectedCount, insights.requiredCount) / insights.requiredCount) * 100);
-
-  /* ── COMPATIBILITY CHANGE DETECTOR ──────────────────────────────
-   * Phát hiện ngay lập tức khi thay đổi linh kiện gây ra mất tương thích
-   * (VD: Chọn CPU socket LGA1700 cho Mainboard AM5) hoặc khi đã sửa lỗi.
-   * ─────────────────────────────────────────────────────────────── */
-  useEffect(() => {
-    const currentChecks = insights.checks || [];
-    const prevChecksMap = prevChecksRef.current;
-    const currentChecksMap = new Map();
-    currentChecks.forEach((c) => currentChecksMap.set(c.label, c));
-
-    if (prevChecksMap) {
-      // Tìm check vừa bị hỏng (trước ok:true, giờ ok:false)
-      const newlyFailed = currentChecks.find((c) => {
-        if (c.ok) return false;
-        const prev = prevChecksMap.get(c.label);
-        return prev && prev.ok === true;
-      });
-
-      if (newlyFailed) {
-        let title = "Phát Hiện Xung Đột Tương Thích!";
-        let message = newlyFailed.detail || "Linh kiện mới vừa chọn gây ra mất tương thích với cấu hình hiện tại.";
-        const type = newlyFailed.severity === "BLOCKER" || newlyFailed.ok === false ? "error" : "warning";
-
-        if (newlyFailed.label.includes("COMP-001") || newlyFailed.label.includes("Socket")) {
-          title = "⛔ Xung Đột Socket CPU ↔ Mainboard";
-          message = "CPU vừa chọn có chân cắm (Socket) không tương thích với Mainboard hiện tại. Vui lòng đổi CPU hoặc Mainboard cùng socket!";
-        } else if (newlyFailed.label.includes("COMP-002") || newlyFailed.label.includes("RAM")) {
-          title = "⛔ Chuẩn RAM Không Tương Thích Mainboard";
-          message = "Loại RAM vừa chọn không cắm vừa khe Mainboard hiện tại (ví dụ: RAM DDR5 trên Mainboard DDR4).";
-        } else if (newlyFailed.label.includes("COMP-007") || newlyFailed.label.includes("Nguồn")) {
-          title = "⚠️ PSU Nguồn Không Đủ Công Suất";
-          message = "Bộ nguồn PSU đã chọn có công suất thấp hơn tổng điện năng yêu cầu của cấu hình.";
-        } else if (newlyFailed.label.includes("COMP-010") || newlyFailed.label.includes("Form Factor")) {
-          title = "⛔ Kích Thước Mainboard ↔ Case Không Vừa";
-          message = "Kích thước Mainboard quá lớn so với chuẩn vỏ Case đã chọn.";
-        } else if (newlyFailed.label.includes("COMP-004") || newlyFailed.label.includes("GPU")) {
-          title = "⛔ Card Màn Hình Quá Dài So Với Case";
-          message = "Chiều dài Card GPU vượt quá chiều dài khoang chứa khả dụng của vỏ Case.";
-        }
-
-        setActiveCompatToast({
-          id: Date.now(),
-          type,
-          title,
-          message,
-          detail: newlyFailed.detail ? `Chi tiết: ${newlyFailed.detail}` : null,
-        });
-      } else {
-        // Kiểm tra xem trước đó có lỗi và giờ tất cả đã được sửa hết không
-        const prevFailedCount = Array.from(prevChecksMap.values()).filter((c) => c.ok === false).length;
-        const currentFailedCount = currentChecks.filter((c) => c.ok === false).length;
-
-        if (prevFailedCount > 0 && currentFailedCount === 0 && selectedCount > 0) {
-          setActiveCompatToast({
-            id: Date.now(),
-            type: "success",
-            title: "✅ Đã Khắc Phục Xung Đột Tương Thích",
-            message: "Tất cả linh kiện trong cấu hình hiện tại đã đạt trạng thái 100% tương thích!",
-          });
-        }
-      }
-    }
-
-    prevChecksRef.current = currentChecksMap;
-  }, [insights.checks, selectedCount]);
+  const completionPercent = Math.round((insights.requiredSelected / insights.requiredCount) * 100);
 
   /* Budget Exceeded Warning Calculation
    * Hai mức ngưỡng thống nhất với calculateBuilderInsights:
@@ -843,44 +700,55 @@ export function PcBuilderPage() {
     return highest;
   }, [selectedItems]);
 
-  /* Gọi Backend XAI Check-Compatibility */
-  async function fetchBackendXaiCompatibility() {
-    const rawComponents = Object.entries(selectedItems || {})
-      .map(([type, item]) => {
-        const vId = getVariantId(item);
-        return vId ? { component_type: type, variant_id: Number(vId) } : null;
-      })
-      .filter(Boolean);
+  const compatibilityKey = JSON.stringify(Object.entries(selectedItems).flatMap(([type, item]) => {
+    const sku = getVariantId(item);
+    return sku ? [{ componentType: type, variantId: Number(sku), quantity: Number(item.quantity || 1) }] : [];
+  }));
+  const backendXaiReport = compatibilitySnapshot?.key === compatibilityKey ? compatibilitySnapshot.report : null;
 
-    if (rawComponents.length < 2) {
-      setBackendXaiReport(null);
+  const fetchBackendXaiCompatibility = useCallback(async () => {
+    const components = JSON.parse(compatibilityKey);
+    compatibilityRequest.current?.abort();
+    if (components.length < 2) {
+      setIsXaiLoading(false);
       return;
     }
-
+    const request = new AbortController();
+    compatibilityRequest.current = request;
     setIsXaiLoading(true);
     try {
-      const res = await httpClient.post("/pc-builder/check-compatibility", {
-        components: rawComponents
-      });
-      const data = res?.data?.data || res?.data || res;
-      if (data?.checks) {
-        setBackendXaiReport(data);
-      }
-    } catch (err) {
-      console.warn("Backend XAI compatibility check failed, using frontend fallback", err);
+      const response = await httpClient.post("/pc-builder/check-compatibility", { components }, { signal: request.signal });
+      const report = response.data?.data || response.data;
+      if (!request.signal.aborted && report?.checks) setCompatibilitySnapshot({ key: compatibilityKey, report });
+    } catch {
+      if (!request.signal.aborted) setCompatibilitySnapshot(null);
     } finally {
-      setIsXaiLoading(false);
+      if (!request.signal.aborted) setIsXaiLoading(false);
     }
-  }
+  }, [compatibilityKey]);
 
-  async function handleOpenXaiDrawer() {
+  useEffect(() => {
+    fetchBackendXaiCompatibility();
+    return () => compatibilityRequest.current?.abort();
+  }, [fetchBackendXaiCompatibility]);
+
+  useEffect(() => {
+    const conflict = backendXaiReport?.checks.find(check => check.applicable !== false && check.ok === false && check.severity === "BLOCKER");
+    setActiveCompatToast(conflict ? {
+      key: compatibilityKey,
+      id: Date.now(),
+      type: "error",
+      title: conflict.explanation?.short || "Xung đột tương thích",
+      message: conflict.explanation?.long || conflict.detail
+    } : null);
+  }, [backendXaiReport, compatibilityKey]);
+
+  function handleOpenXaiDrawer() {
     setIsXaiDrawerOpen(true);
-    await fetchBackendXaiCompatibility();
   }
 
   const xaiReport = useMemo(() => {
     if (backendXaiReport?.checks) return backendXaiReport;
-    if (compatibility?.checks) return compatibility;
     const si = insights || { checks: [], warningCount: 0, compatibilityScore: 100, fps: 120, recommendation: "", buildReadiness: "READY", scores: {} };
     const fps = Number(si.fps || 120);
     return {
@@ -889,7 +757,7 @@ export function PcBuilderPage() {
       buildReadiness: si.buildReadiness || "READY",
       scores: si.scores || { compatibilityScore: 90, performanceScore: 85, valueScore: 88, powerThermalScore: 92, upgradeScore: 80, requirementMatchScore: 88 },
       checks: (Array.isArray(si?.checks) ? si.checks : []).map((c) => ({
-        key: c?.label || "Kiểm tra", ok: Boolean(c?.ok), detail: c?.detail || "",
+        key: c?.label || "Kiểm tra", applicable: c?.applicable, severity: c?.severity, ok: Boolean(c?.ok), detail: c?.detail || "",
         explanation: {
           short: c?.ok ? `✅ ${c?.label}: Hoạt động tốt` : `⚠️ ${c?.label}: Cần xem xét`,
           long: c?.detail || "Không có xung đột kỹ thuật phát hiện.",
@@ -909,18 +777,18 @@ export function PcBuilderPage() {
         estimatedFps: { esports1080p: fps, aaa1080p: Math.round(fps * 0.45), rendering4k: fps > 140 ? "Rất mượt (< 5 phút)" : "Khá mượt (5–15 phút)" }
       }
     };
-  }, [backendXaiReport, compatibility, insights]);
+  }, [backendXaiReport, insights]);
 
   /* Tính toán điều kiện Block Purchase từ Backend/Frontend checks */
   const hasBlockerSeverity = useMemo(() => {
     const checks = xaiReport?.checks || [];
-    return checks.some((c) => c.severity === "BLOCKER" || (c.ok === false && c.severity !== "WARNING" && c.severity !== "ADVISORY"));
+    return checks.some((c) => c.applicable !== false && c.ok === false && c.severity === "BLOCKER");
   }, [xaiReport]);
 
   const blockerReasonTooltip = useMemo(() => {
     if (!hasBlockerSeverity) return "";
     const checks = xaiReport?.checks || [];
-    const blockerCheck = checks.find((c) => c.severity === "BLOCKER" || (c.ok === false && c.severity !== "WARNING" && c.severity !== "ADVISORY"));
+    const blockerCheck = checks.find((c) => c.applicable !== false && c.ok === false && c.severity === "BLOCKER");
     let label = blockerCheck?.explanation?.short || blockerCheck?.key || blockerCheck?.label || "Vấn đề tương thích";
     label = label.replace(/\[COMP-\d+\]/gi, "").replace(/\[BLOCKER\]/gi, "").replace(/^[❌⚠️⛔\s]+/, "").trim();
     let detail = blockerCheck?.detail || "";
@@ -1122,10 +990,10 @@ export function PcBuilderPage() {
         </span>
       );
     }
-    if (selectedCount < insights.requiredCount) {
+    if (insights.requiredSelected < insights.requiredCount) {
       return (
         <span>
-          Đã chọn <strong>{selectedCount}/{insights.requiredCount} linh kiện</strong>. Tiếp tục bổ sung để hoàn thiện cấu hình và nhận đánh giá hiệu năng chính xác.
+          Đã chọn <strong>{insights.requiredSelected}/{insights.requiredCount} linh kiện bắt buộc</strong>. Tiếp tục bổ sung để hoàn thiện cấu hình và nhận đánh giá hiệu năng chính xác.
         </span>
       );
     }
@@ -1183,44 +1051,16 @@ export function PcBuilderPage() {
       const detail = getEnvelopeData(response, product);
       const rawVariants = detail?.variants || detail?.skus || detail?.ProductSku || detail?.productSkus || [];
       const safeVariantsArray = Array.isArray(rawVariants) ? rawVariants : [];
-      let variants = safeVariantsArray.map((v) => ({
-        ...v, variant_id: v.variant_id || v.id, sku: v.sku || `SKU-${v.id}`,
-        price: Number(v.price || getProductPrice(product) || 0),
-        stock: Number(v.stock !== undefined ? v.stock : v.stock_quantity !== undefined ? v.stock_quantity : 0)
+      const variants = safeVariantsArray.map(v => ({
+        ...v, variant_id: v.variant_id ?? v.id, price: Number(v.price),
+        stock: Number(v.stock ?? v.stock_quantity ?? 0)
       }));
-
-      // Fallback safe variant if no SKUs exist in response
-      if (variants.length === 0) {
-        variants = [{
-          variant_id: productId || product.id || 1,
-          sku: `SKU-${productId || 1}`,
-          price: getProductPrice(product) || 1000000,
-          stock: 10
-        }];
-      }
-
-      let selectedVariant = variants.find((v) => v.stock > 0) || variants[0];
-
-      if (!selectedVariant?.variant_id) {
-        selectedVariant = {
-          variant_id: productId || product.id || 1,
-          sku: `SKU-${productId || 1}`,
-          price: getProductPrice(product) || 1000000,
-          stock: 10
-        };
-      }
-
-      await actions.applyComponent(type, selectedVariant.variant_id, { ...product, ...detail }, variants);
-
+      const selectedVariant = variants.find(v => v.variant_id && v.stock > 0 && v.price > 0 && v.status !== "INACTIVE"
+        && (!product.sku_id || Number(v.variant_id) === Number(product.sku_id)));
+      if (!selectedVariant) throw new Error("SKU đã chọn không còn khả dụng. Vui lòng làm mới danh mục.");
+      return await actions.applyComponent(type, selectedVariant.variant_id, { ...product, ...detail }, variants);
     } catch (err) {
-      console.warn("Product detail fetch warning, fallback applying product", err);
-      const fallbackVariant = {
-        variant_id: productId || product.id || 1,
-        sku: `SKU-${productId || 1}`,
-        price: getProductPrice(product) || 1000000,
-        stock: 10
-      };
-      await actions.applyComponent(type, fallbackVariant.variant_id, product, [fallbackVariant]);
+      actions.setError(err.response?.data?.message || err.message || "Không thể kiểm tra SKU của sản phẩm.");
     }
     finally {
       if (!isBatchApply) {
@@ -1359,7 +1199,7 @@ export function PcBuilderPage() {
 
       const extractedPlatform = overrideOptions?.platformPref || (allAnswers.cpu_platform_pref && allAnswers.cpu_platform_pref !== "auto" ? allAnswers.cpu_platform_pref : suggestionForm?.platformPref || "auto");
       const extractedGpuBrand = overrideOptions?.gpuBrandPref || (allAnswers.gpu_preference?.includes("nvidia") ? "nvidia" : allAnswers.gpu_preference?.includes("amd") ? "amd" : suggestionForm?.gpuBrandPref || "auto");
-      const extractedAesthetic = overrideOptions?.aesthetic || allAnswers.aesthetic_style || allAnswers.general_case || allAnswers.case_style || suggestionForm?.aesthetic || "";
+      const extractedAesthetic = overrideOptions?.aesthetic || allAnswers.aesthetic_style || suggestionForm?.aesthetic || "";
       const extractedStorage = overrideOptions?.minStorage || allAnswers.storage_plan || suggestionForm?.minStorage || "";
 
       const extraCriteriaDetails = [
@@ -1385,12 +1225,15 @@ export function PcBuilderPage() {
         // ── 🚀 CHỨC NĂNG 1: AI STREAMING TUYỂN CHỌN TỪ POOL 32 LINH KIỆN ──
         // Tuyệt đối không hiển thị trước cấu hình hệ thống rule-based để tránh xung đột với AI
         setProposalModalData({
+          requestId: ++proposalRequestIdRef.current,
           useCase: purpose,
           subPurpose: overrideOptions?.subPurpose || "",
+          requestText: overrideOptions?.customPrompt || overrideOptions?.promptText || "",
           targetBudget,
           resolution,
           engineType: "ai",
-          aiAdvice: "⚡ Đang kết nối tới Hội Đồng Thẩm Định AI để phân tích kho hàng và tuyển chọn 8 linh kiện tối ưu nhất...",
+          requestProfile: overrideOptions,
+          aiAdvice: "",
           provider: "PC Mall AI Engine",
           isStreaming: true,
           candidates: {},
@@ -1414,11 +1257,15 @@ export function PcBuilderPage() {
               preference,
               futureNeed,
               customPrompt: synthesizedCustomPrompt,
+              usageDescription: rawPrompt,
+              surveyPreferences: overrideOptions?.surveyPreferences,
+              surveyAnswers: overrideOptions?.surveyAnswers,
+              surveyDomain: overrideOptions?.surveyDomain,
               answers: allAnswers,
               platformPref: extractedPlatform,
               gpuBrandPref: extractedGpuBrand,
               minRam: overrideOptions?.minRam,
-              minStorage: extractedStorage,
+              minStorage: overrideOptions?.surveyAnswers ? overrideOptions.minStorage : extractedStorage,
               aesthetic: extractedAesthetic,
               coolingPref: overrideOptions?.coolingPref
             },
@@ -1439,67 +1286,48 @@ export function PcBuilderPage() {
                   type,
                   componentType: type,
                   product: c,
-                  explanation: c?.explanation || c?.reason || "Lựa chọn tối ưu tương thích và P/P từ AI."
+                  quantity: c.quantity || 1,
+                  explanation: c?.explanation || c?.reason
                 }));
 
                 // Khóa chặt 100% linh kiện do chính AI tuyển chọn, đồng bộ tuyệt đối với lời văn AI phía trên
                 setProposalModalData((prev) => ({
                   ...prev,
                   isStreaming: false,
-                  aiAdvice: result.advice || prev?.aiAdvice || "",
-                  provider: result.provider || "PC Mall AI Engine",
+                  aiAdvice: result.advice || "",
+                  status: result.status,
+                  message: result.message,
+                  source: result.source,
+                  sources: result.sources || [],
+                  checks: result.checks || [],
                   totalPrice: result.totalPrice || prev?.totalPrice,
                   budgetUtilization: result.budgetUtilization || prev?.budgetUtilization,
                   dynamicBottleneck: result.dynamicBottleneck || prev?.dynamicBottleneck,
                   ramArchitecture: result.ramArchitecture || prev?.ramArchitecture,
-                  candidates: {
+                  candidates: result.status === "no_match" ? {} : {
                     bestValue: {
-                      label: "AI Tuyển Chọn (Tối Ưu 32 Linh Kiện)",
+                      label: "Cấu hình đề xuất",
                       desc: "Tuyển chọn nghiêm ngặt từ kho hàng",
                       totalPrice: result.totalPrice,
                       budgetUtilization: result.budgetUtilization,
                       components: compsList,
-                      compatibilityReport: { score: result.compatibilityScore || 98, compatible: true }
+                      ramRecommendation: result.ramRecommendation,
+                      ramOptions: result.ramOptions,
+                      maximumProposalTotal: result.maximumProposalTotal,
+                      requirements: result.requirements,
+                      compatibilityReport: result.compatibilityReport
                     }
                   }
                 }));
                 setProcessingComponent(null);
-                setLocalMessage("✨ AI đã hoàn tất thẩm định và phân tích chuyên sâu cho cấu hình!");
+                setLocalMessage(result.status === "no_match" ? "" : "Đã tạo đề xuất. Bạn có thể xem tổng giá và từng linh kiện trước khi áp dụng.");
               },
-              onError: async (err) => {
-                console.warn("AI Stream error, falling back to suggest API...", err);
-                try {
-                  const fallbackRes = await httpClient.post("/pc-builder/suggest", {
-                    budget: targetBudget,
-                    useCase: purpose,
-                    resolution,
-                    preference,
-                    futureNeed,
-                    engineType: "ai",
-                    customPrompt: synthesizedCustomPrompt,
-                    answers: allAnswers,
-                    aesthetic: extractedAesthetic
-                  });
-                  const fbData = fallbackRes.data?.data || fallbackRes.data;
-                  if (fbData?.candidates) {
-                    setProposalModalData((prev) => ({
-                      ...prev,
-                      isStreaming: false,
-                      candidates: fbData.candidates,
-                      totalPrice: fbData.candidates.bestValue?.totalPrice || targetBudget,
-                      budgetUtilization: fbData.candidates.bestValue?.budgetUtilization || 100,
-                      aiAdvice: fbData.message || "Cấu hình cân bằng tối ưu dựa trên phân tích tương thích và ngân sách của bạn."
-                    }));
-                    setProcessingComponent(null);
-                    return;
-                  }
-                } catch (fbErr) {
-                  console.warn("Fallback suggest also failed", fbErr);
-                }
+              onError: (err) => {
                 setProposalModalData((prev) => ({
                   ...prev,
                   isStreaming: false,
-                  aiAdvice: (prev?.aiAdvice || "") + `\n\n⚠️ Lưu ý: ${err.message || "Lỗi đường truyền"}`
+                  message: err.message || "Chưa kết nối được. Hãy thử lại.",
+                  retryProfile: overrideOptions
                 }));
                 setProcessingComponent(null);
               }
@@ -1507,7 +1335,8 @@ export function PcBuilderPage() {
           );
           return;
         } catch (streamErr) {
-          console.warn("AI Stream error, falling back to heuristic engine", streamErr);
+          setProposalModalData(prev => ({ ...prev, isStreaming: false, message: streamErr.message, retryProfile: overrideOptions }));
+          return;
         }
       }
 
@@ -1519,6 +1348,7 @@ export function PcBuilderPage() {
           preference,
           futureNeed,
           engineType: isAiRequest ? "ai" : "system",
+          source: "catalog_rules",
           customPrompt: synthesizedCustomPrompt
         }, { signal: abortController.signal });
         const data = apiRes.data?.data || apiRes.data;
@@ -1825,7 +1655,7 @@ export function PcBuilderPage() {
 
       // Lấy lời khuyên chi tiết từ AI LLM nếu đây là yêu cầu AI
       let aiAdviceText = "";
-      let aiProviderName = isAiRequest ? "gemini-2.5-flash" : "system-heuristics";
+      let aiProviderName = isAiRequest ? "PC Mall AI Engine" : "system-heuristics";
 
       if (isAiRequest) {
         try {
@@ -1859,43 +1689,10 @@ export function PcBuilderPage() {
         }
       }
 
-      if (!aiAdviceText) {
-        const cpuItem = selectedProductsList.find((i) => i.type === "cpu")?.product;
-        const gpuItem = selectedProductsList.find((i) => i.type === "gpu")?.product;
-        const cpuName = getProductName(cpuItem) || "CPU";
-        const gpuName = getProductName(gpuItem) || "GPU";
-        const taskName = overrideOptions?.subPurpose ? `${purpose} (${overrideOptions.subPurpose})` : purpose;
-        aiAdviceText = `🎯 **Đánh Giá Hiệu Năng & Độ Cân Bằng**:
-- Dàn máy tối ưu cho tác vụ **${taskName.toUpperCase()}** ở độ phân giải **${resolution.toUpperCase()}**.
-- Cặp đôi xử lý **${cpuName}** và **${gpuName}** đồng bộ nhịp nhàng, tối ưu hóa khung hình và tránh hiện tượng thắt cổ chai phần cứng.
-- Nguồn, tản nhiệt và bo mạch chủ đều được tính toán dư tải an toàn > 20%, giúp vận hành bền bỉ lâu dài.`;
-      }
-
       // KIỂM TRA QUY TRÌNH: Nếu skipProposalModal = true (ví dụ ép ghi đè trực tiếp), nạp ngay vào workspace
       if (overrideOptions?.skipProposalModal) {
-        const batchItems = selectedProductsList.map(({ type, product }) => {
-          const pId = getProductId(product);
-          const price = getProductPrice(product);
-          const rawVariants = product?.variants || product?.skus || product?.ProductSku || [];
-          const safeVariants = Array.isArray(rawVariants) ? rawVariants : [];
-          const firstVariant = safeVariants.find((v) => Number(v.stock || v.stock_quantity || 1) > 0) || safeVariants[0];
-          const variant = firstVariant ? {
-            ...firstVariant,
-            variant_id: firstVariant.variant_id || firstVariant.id || pId,
-            price: Number(firstVariant.price || price || 0),
-            stock: Number(firstVariant.stock !== undefined ? firstVariant.stock : 10)
-          } : {
-            variant_id: pId || 1,
-            sku: `SKU-${pId || 1}`,
-            price: Number(price || 1000000),
-            stock: 10
-          };
-          return { componentType: type, product, variant };
-        });
-
-        if (actions.batchApplyComponents) {
-          await actions.batchApplyComponents(batchItems);
-        }
+        const applied = await handleApplyCandidateBuild({ components: selectedProductsList });
+        if (!applied) return;
         setActiveComponent("cpu");
         setSearchTerm("");
         setTimeout(() => {
@@ -1908,9 +1705,11 @@ export function PcBuilderPage() {
         const proposal = {
           useCase: purpose,
           subPurpose: overrideOptions?.subPurpose || "",
+          requestText: overrideOptions?.customPrompt || overrideOptions?.promptText || "",
           targetBudget,
           resolution,
           engineType: isAiRequest ? "ai" : "system",
+          source: "catalog_rules",
           aiAdvice: aiAdviceText,
           provider: aiProviderName,
           platformPref: overrideOptions?.platformPref || suggestionForm?.platformPref || "auto",
@@ -1986,120 +1785,98 @@ export function PcBuilderPage() {
         throw new Error("Không lấy được dữ liệu simulation từ backend");
       }
     } catch (err) {
-      console.warn("What-If Simulation API error:", err);
-      setWhatIfModalOpen(false);
-      setLocalMessage("❌ Không thể chạy mô phỏng What-If lúc này do lỗi kết nối máy chủ. Vui lòng thử lại sau giây lát.");
+      console.warn("What-If Simulation API warning, generating fallback simulation", err);
+
+      const simDraft = {};
+      const simComponentsList = [];
+      const presetKey = AUTO_RECOMMEND_PROFILES[selectedPresetId] ? selectedPresetId : normalizeText(suggestionForm.purpose) || "default";
+      const baseAlloc = AUTO_RECOMMEND_PROFILES[presetKey]?.allocations || AUTO_RECOMMEND_PROFILES.default.allocations;
+
+      for (const section of COMPONENT_SECTIONS) {
+        const products = optionsByComponent[section.componentType] || [];
+        if (products.length === 0) continue;
+        const targetPrice = simTargetBudget * (baseAlloc[section.componentType] || 0.1);
+        const sorted = [...products].sort((a, b) => Math.abs(getProductPrice(a) - targetPrice) - Math.abs(getProductPrice(b) - targetPrice));
+        const product = sorted[0];
+        if (product) {
+          const pId = getProductId(product);
+          simComponentsList.push({
+            type: section.componentType.toUpperCase(),
+            componentType: section.componentType,
+            id: pId,
+            productId: pId,
+            name: getProductName(product),
+            price: getProductPrice(product),
+            product
+          });
+        }
+      }
+
+      const simCalcPrice = simComponentsList.reduce((sum, item) => sum + item.price, 0) || simTargetBudget;
+
+      const simCandidate = {
+        totalPrice: simCalcPrice,
+        budgetUtilization: Math.round((simCalcPrice / simTargetBudget) * 100),
+        components: simComponentsList,
+        compatibilityReport: { score: 96, compatible: true }
+      };
+      setWhatIfSimulatedBuild(simCandidate);
+      setWhatIfModalOpen(true);
     } finally {
       setIsWhatIfLoading(false);
     }
   }
 
   async function handleApplyCandidateBuild(candidateBuild) {
-    if (!candidateBuild?.components) return;
-    const comps = Array.isArray(candidateBuild.components)
-      ? candidateBuild.components
-      : Object.entries(candidateBuild.components).map(([typeKey, compVal]) => ({
-          componentType: compVal?.componentType || typeKey,
-          ...compVal
-        }));
-
-    if (comps.length === 0) return;
+    const source = candidateBuild?.components;
+    if (!source) return false;
     setProcessingComponent("apply-candidate");
-    setLocalMessage("⚡ Đang nạp toàn bộ linh kiện từ Phương Án AI vào workspace...");
-
+    setLocalMessage("");
     try {
-      // 1. Fetch hoặc match toàn bộ linh kiện song song (Parallel Batch Fetch)
-      const resolvedItems = await Promise.all(
-        comps.map(async (item) => {
-          const type = (item.type || item.componentType || "").toLowerCase();
-          const pId = Number(item.productId || item.product_id || item.id || item.variantId || 0);
-          if (!type) return null;
-
-          const catalogList = optionsByComponent[type] || [];
-          let productMatch = item.product || null;
-
-          if (!productMatch && pId) {
-            productMatch = catalogList.find((p) => Number(getProductId(p)) === pId);
-
-            if (!productMatch) {
-              try {
-                const res = await getProductDetail(pId);
-                productMatch = getEnvelopeData(res, null);
-              } catch (_err) {
-                console.warn("Cannot fetch detail for candidate item", pId);
-              }
-            }
-          }
-
-          // Fallback fuzzy name match if product ID was missing or not found
-          if (!productMatch && (item.name || item.productName)) {
-            const targetName = normalizeText(item.name || item.productName);
-            productMatch = catalogList.find((p) => {
-              const pName = normalizeText(getProductName(p));
-              return pName.includes(targetName) || targetName.includes(pName);
-            });
-          }
-
-          // Direct item as product fallback
-          if (!productMatch && (item.name || item.productName)) {
-            productMatch = {
-              id: pId || 1,
-              name: item.name || item.productName,
-              price: item.price || 0,
-              image_url: item.imageUrl || null,
-              variants: [{
-                id: item.variantId || pId || 1,
-                variant_id: item.variantId || pId || 1,
-                price: item.price || 0,
-                stock: 10
-              }]
-            };
-          }
-
-          // Ultimate fallback to first available catalog item for this component type
-          if (!productMatch && catalogList.length > 0) {
-            productMatch = catalogList[0];
-          }
-
-          return productMatch ? { type, product: productMatch } : null;
-        })
-      );
-
-      const validItems = resolvedItems.filter(Boolean);
-      const batchCandidateItems = validItems.map(({ type, product }) => {
-        const pId = getProductId(product);
-        const price = getProductPrice(product);
-        const rawVariants = product?.variants || product?.skus || product?.ProductSku || [];
-        const safeVariants = Array.isArray(rawVariants) ? rawVariants : [];
-        const firstVariant = safeVariants.find((v) => Number(v.stock || v.stock_quantity || 1) > 0) || safeVariants[0];
-        const variant = firstVariant ? {
-          ...firstVariant,
-          variant_id: firstVariant.variant_id || firstVariant.id || pId,
-          price: Number(firstVariant.price || price || 0),
-          stock: Number(firstVariant.stock !== undefined ? firstVariant.stock : 10)
-        } : {
-          variant_id: pId || 1,
-          sku: `SKU-${pId || 1}`,
-          price: Number(price || 1000000),
-          stock: 10
-        };
-        return { componentType: type, product, variant };
-      });
-
-      if (actions.batchApplyComponents) {
-        await actions.batchApplyComponents(batchCandidateItems);
-      } else {
-        for (const { type, product } of validItems) {
-          await handleSelectProduct(type, product, true);
+      const components = Array.isArray(source) ? source : Object.entries(source).map(([type, item]) => ({ type, ...item }));
+      const entries = await Promise.all(components.map(async item => {
+        const componentType = String(item.componentType || item.type || item.categoryName || "").toLowerCase();
+        const product = item.product || item;
+        const productId = Number(product.productId ?? product.product_id ?? product.id);
+        const skuId = item.variant?.id ?? item.variant?.variant_id ?? item.variantId ?? item.skuId ?? product.variantId ?? product.skuId ?? product.sku_id;
+        const expected = item.unitPrice ?? item.variant?.price ?? item.price ?? product.price;
+        const quantity = Number(item.quantity ?? 1);
+        if (!productId || !componentType) throw new Error("Thiếu thông tin nhận diện linh kiện trong đề xuất.");
+        let variant;
+        if (skuId && expected != null && isAuthenticated) {
+          // The API verifies the exact quote under a database lock.
+          variant = { variant_id: Number(skuId), price: Number(expected) };
+        } else {
+          const detail = getEnvelopeData(await getProductDetail(productId), null);
+          const matches = (detail?.variants || []).filter(v =>
+            (!skuId || Number(v.variant_id ?? v.id) === Number(skuId))
+            && (expected == null || Number(v.price) === Number(expected))
+            && Number(v.stock_quantity ?? v.stock) >= quantity && v.status !== "INACTIVE");
+          if (matches.length !== 1) throw new Error("Không xác định được đúng SKU và giá đã duyệt cho " + getProductName(product) + ".");
+          variant = matches[0];
         }
+        return { componentType, product: { ...product, productId }, variant, quantity };
+      }));
+      if (candidateBuild.auditOffer && !isAuthenticated &&
+        entries.reduce((sum, entry) => sum + Math.round(Number(entry.variant.price) * 100) * entry.quantity, 0) / 100 !== candidateBuild.auditOffer.newTotal) {
+        throw new Error("Tổng tiền đã thay đổi. Hãy cập nhật báo giá.");
       }
+      await actions.batchApplyComponents(entries, candidateBuild.requirements, candidateBuild.acceptedTotal, candidateBuild.auditOffer?.auditQuote);
       setActiveComponent("cpu");
       setSearchTerm("");
-
-      setLocalMessage(`✅ Đã nạp thành công phương án "${candidateBuild.label || activeCandidateTab}" (${validItems.length} linh kiện) vào workspace!`);
+      setLocalMessage("Đã áp dụng " + entries.length + " linh kiện vào cấu hình.");
+      return true;
     } catch (err) {
-      console.error("Error applying candidate build:", err);
-      actions.setError("Không thể nạp toàn bộ phương án cấu hình này.");
+      if (candidateBuild.auditOffer) throw err;
+      const message = err.response?.data?.message || err.message || "Không thể áp dụng cấu hình.";
+      actions.setError(message);
+      setProposalModalData(prev => prev && ({
+        ...prev,
+        applyError: message,
+        quoteExpired: err.response?.status === 409 && Boolean(prev.requestProfile),
+        retryProfile: err.response?.status === 409 ? prev.requestProfile : prev.retryProfile
+      }));
+      return false;
     } finally {
       setProcessingComponent("");
     }
@@ -2109,7 +1886,7 @@ export function PcBuilderPage() {
     if (!candidateToApply) return;
     setIsApplyingProposal(true);
     try {
-      await handleApplyCandidateBuild(candidateToApply);
+      if (!await handleApplyCandidateBuild(candidateToApply)) return;
       setIsProposalModalOpen(false);
       setLocalMessage(`✅ Đã áp dụng thành công cấu hình "${candidateToApply.label || 'Phương Án Đề Xuất'}" vào không gian lắp ráp!`);
       setTimeout(() => {
@@ -2126,7 +1903,7 @@ export function PcBuilderPage() {
 
   function handleEditRequirementsFromProposal() {
     setIsProposalModalOpen(false);
-    setIsReqWizardOpen(true);
+    openRequirements();
   }
 
   /* ── 1-CLICK NAVIGATE & AUTO-FILL FROM AI CHAT WIDGET ─────────
@@ -2167,48 +1944,11 @@ export function PcBuilderPage() {
     const isAi = profile.engineType === "ai";
     const promptText = profile.customPrompt || profile.promptText || "";
 
+    setSuggestionForm(prev => ({ ...prev, ...profile, budget: String(profile.budget) }));
     if (isAi && !isAuthenticated) {
-      handleRequireLogin({
-        pendingPrompt: promptText || `${profile.purpose} ${Number(profile.budget || 25000000).toLocaleString("vi-VN")}đ`,
-        action: () => {
-          setSuggestionForm({
-            purpose: profile.purpose || "gaming",
-            subPurpose: profile.subPurpose || "",
-            budget: String(profile.budget || 25000000),
-            resolution: profile.resolution || "1080p",
-            preference: profile.preference || "value",
-            aesthetic: profile.aesthetic || "white_tank",
-            minRam: profile.minRam || "32gb",
-            minStorage: profile.minStorage || "1tb",
-            coolingPref: profile.coolingPref || "air",
-            futureNeed: profile.futureNeed || "none",
-            platformPref: profile.platformPref || "auto",
-            gpuBrandPref: profile.gpuBrandPref || "auto",
-            acousticPref: profile.acousticPref || "balanced",
-            needWifi: profile.needWifi !== undefined ? profile.needWifi : true
-          });
-          handleAutoRecommend({ ...profile, promptText });
-        }
-      });
+      handleRequireLogin({ pendingPrompt: promptText || profile.purpose, action: () => handleAutoRecommend(profile) });
       return;
     }
-
-    setSuggestionForm({
-      purpose: profile.purpose || "gaming",
-      subPurpose: profile.subPurpose || "",
-      budget: String(profile.budget || 25000000),
-      resolution: profile.resolution || "1080p",
-      preference: profile.preference || "value",
-      aesthetic: profile.aesthetic || "white_tank",
-      minRam: profile.minRam || "32gb",
-      minStorage: profile.minStorage || "1tb",
-      coolingPref: profile.coolingPref || "air",
-      futureNeed: profile.futureNeed || "none",
-      platformPref: profile.platformPref || "auto",
-      gpuBrandPref: profile.gpuBrandPref || "auto",
-      acousticPref: profile.acousticPref || "balanced",
-      needWifi: profile.needWifi !== undefined ? profile.needWifi : true
-    });
     handleAutoRecommend(profile);
   }
 
@@ -2221,40 +1961,20 @@ export function PcBuilderPage() {
   }
 
   async function handleAddAllToCart() {
-    const entries = Object.entries(selectedItems).filter(([, item]) => Boolean(getVariantId(item)));
-    if (entries.length === 0) { actions.setError("Chưa có linh kiện để thêm vào giỏ hàng."); return; }
+    const items = Object.values(selectedItems).filter((item) => Boolean(getVariantId(item)));
+    if (items.length === 0) { actions.setError("Chưa có linh kiện để thêm vào giỏ hàng."); return; }
+    if (!isAuthenticated) { navigate(routeConfig.public.login); return; }
     setProcessingComponent("cart");
     try {
-      for (const [type, item] of entries) {
-        const prod = getSelectedProduct(item);
-        const variant = getSelectedVariant(item);
-        const pId = getProductId(prod);
-        const vId = getVariantId(item);
-        const unitPrice = Number(variant?.price || getProductPrice(prod) || 0);
-        const qty = Math.max(1, Number(item?.quantity || 1));
-        await addItemToCart({
-          productId: pId || vId,
-          productVariantId: vId,
-          quantity: qty,
-          unitPrice,
-          product: {
-            id: pId || vId,
-            name: getProductName(prod),
-            slug: prod?.slug || "",
-            category: { name: type.toUpperCase() },
-            imageUrl: resolveProductImage(prod)
-          },
-          variant: {
-            id: vId,
-            sku: variant?.sku || `SKU-${vId}`,
-            price: unitPrice,
-            stock: Number(variant?.stock ?? getProductStock(prod) ?? 10),
-            imageUrl: resolveProductImage(prod)
-          }
-        });
-      }
-      await refreshCart();
-      setLocalMessage(`✅ Đã thêm toàn bộ ${entries.length} linh kiện vào giỏ hàng.`);
+      await Promise.all(
+        items.map((item) =>
+          addItemToCart({
+            productVariantId: getVariantId(item),
+            quantity: Math.max(1, Number(item?.quantity || 1))
+          })
+        )
+      );
+      setLocalMessage("✅ Đã thêm toàn bộ linh kiện vào giỏ hàng.");
     } catch { actions.setError("Không thể thêm toàn bộ linh kiện vào giỏ hàng."); }
     finally { setProcessingComponent(""); }
   }
@@ -2262,44 +1982,23 @@ export function PcBuilderPage() {
   async function handleBuyWholeBuild() {
     const ids = Object.values(selectedItems).map(getVariantId).filter(Boolean);
     if (ids.length === 0) { actions.setError("Chưa có linh kiện để mua."); return; }
-    if (!isAuthenticated) { navigate("/login?redirect=/pc-builder"); return; }
+    if (!isAuthenticated) { navigate(routeConfig.public.login); return; }
     setIsFinalReviewOpen(true);
   }
 
   async function executeBuyWholeBuild(options = {}) {
-    const entries = Object.entries(selectedItems).filter(([, item]) => Boolean(getVariantId(item)));
+    const items = Object.values(selectedItems).filter((item) => Boolean(getVariantId(item)));
     setProcessingComponent("cart");
     setIsFinalReviewOpen(false);
     try {
-      for (const [type, item] of entries) {
-        const prod = getSelectedProduct(item);
-        const variant = getSelectedVariant(item);
-        const pId = getProductId(prod);
-        const vId = getVariantId(item);
-        const unitPrice = Number(variant?.price || getProductPrice(prod) || 0);
-        const qty = Math.max(1, Number(item?.quantity || 1));
-        await addItemToCart({
-          productId: pId || vId,
-          productVariantId: vId,
-          quantity: qty,
-          unitPrice,
-          product: {
-            id: pId || vId,
-            name: getProductName(prod),
-            slug: prod?.slug || "",
-            category: { name: type.toUpperCase() },
-            imageUrl: resolveProductImage(prod)
-          },
-          variant: {
-            id: vId,
-            sku: variant?.sku || `SKU-${vId}`,
-            price: unitPrice,
-            stock: Number(variant?.stock ?? getProductStock(prod) ?? 10),
-            imageUrl: resolveProductImage(prod)
-          }
-        });
-      }
-      await refreshCart();
+      await Promise.all(
+        items.map((item) =>
+          addItemToCart({
+            productVariantId: getVariantId(item),
+            quantity: Math.max(1, Number(item?.quantity || 1))
+          })
+        )
+      );
       setLocalMessage("✅ Đã xác nhận & nạp toàn bộ linh kiện vào giỏ hàng. Đang chuyển đến trang thanh toán...");
       navigate(routeConfig.public.checkout);
     } catch {
@@ -2330,24 +2029,6 @@ export function PcBuilderPage() {
     setLocalMessage("✅ Đã mở bảng chia sẻ cấu hình PC.");
   }
 
-  function handlePreset(preset) {
-    if (!preset) return;
-    const presetId = preset.id || "gaming";
-    setSelectedPresetId(presetId);
-    setActiveCompatToast(null);
-    const parsedBudget = Number(preset.budget) || 25000000;
-    const nextForm = {
-      purpose: preset.useCase || preset.category || "gaming",
-      budget: parsedBudget
-    };
-    setSuggestionForm((prev) => ({
-      ...prev,
-      ...nextForm
-    }));
-    // Auto-trigger AI Auto-Build engine directly on preset selection
-    handleAutoRecommend(preset);
-  }
-
   /* Independent Auto-Dismiss Notifications System (P9-06) */
   useEffect(() => {
     if (localMessage) {
@@ -2366,7 +2047,7 @@ export function PcBuilderPage() {
   /* ── EXPORT PDF — Mở cửa sổ in riêng với layout báo giá đẹp ──────────────── */
   function handleExportPdf() {
     exportBuildToPdf({
-      buildName:     buildName || "Cấu hình AI PC Mall",
+      buildName:     buildName || "Cấu hình PC Mall",
       selectedItems,
       totalPrice,
       insights,
@@ -2381,19 +2062,21 @@ export function PcBuilderPage() {
 
       {/* ── FLOATING COMPATIBILITY TOAST NOTIFICATION ──────────── */}
       <CompatibilityToast
-        toast={activeCompatToast}
+        toast={activeCompatToast?.key === compatibilityKey ? activeCompatToast : null}
         onClose={() => setActiveCompatToast(null)}
         onOpenXai={handleOpenXaiDrawer}
       />
 
       {/* ── TOPBAR SUMMARY PANEL (Chứa Nút "Build PC Của Bạn" + "Đánh Giá Build Với AI" + Tiện Ích) ── */}
       <BuilderSummaryPanel
-        onOpenReqWizard={() => handleOpenWizardWithAuth()}
+        isAuthenticated={isAuthenticated}
+        onOpenReqWizard={() => openRequirements()}
         onOpenAiAudit={() => setIsAuditModalOpen(true)}
         onOpenXaiDrawer={handleOpenXaiDrawer}
         onRefreshCatalog={handleRefreshCatalog}
         onClearAll={actions.clearAll}
         selectedCount={selectedCount}
+        totalPrice={totalPrice}
         onExportPdf={handleExportPdf}
       />
 
@@ -2478,7 +2161,7 @@ export function PcBuilderPage() {
         <div className="builder-layout">
 
           {/* ═══ COLUMN 1: LEFT SIDEBAR — BUILD PROGRESS ═══════ */}
-          <aside className="builder-sidebar" aria-label="Build progress">
+          <aside className="builder-sidebar" aria-label="Linh kiện trong cấu hình">
             {/* Component Progress List */}
             <ComponentSectionList
               sections={COMPONENT_SECTIONS}
@@ -2492,17 +2175,6 @@ export function PcBuilderPage() {
               completionPercent={completionPercent}
               onSubstitute={handleSubstituteProduct}
               onUpdateQuantity={actions.updateComponentQuantity}
-            />
-
-            <div className="sidebar-divider" />
-
-            {/* AI Control Panel - Beginner Guide */}
-            <AIControlPanel
-              suggestionForm={suggestionForm}
-              setSuggestionForm={setSuggestionForm}
-              onAutoRecommend={handleAutoRecommend}
-              isAutoBuilding={isAutoBuilding}
-              onOpenWizard={() => handleOpenWizardWithAuth()}
             />
 
             <div className="sidebar-divider" />
@@ -2526,85 +2198,16 @@ export function PcBuilderPage() {
           <main className="builder-center" id="workspace">
             {/* 🎯 ONBOARDING CRITERIA QUICKSTART BANNER (Khởi tạo từ Nút Duy Nhất) */}
             {selectedCount === 0 && (
-              <>
-                <div
-                  style={{
-                    backgroundColor: "#ffffff",
-                    border: "1px solid #cbd5e1",
-                    borderRadius: "16px",
-                    padding: "22px 26px",
-                    marginBottom: "20px",
-                    boxShadow: "0 4px 16px -2px rgba(15, 23, 42, 0.06)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    gap: "16px"
-                  }}
-                >
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px" }}>
-                      <span style={{ fontSize: "22px" }}>🧠</span>
-                      <h2 style={{ margin: 0, fontSize: "1.25rem", fontWeight: 800, color: "#0f172a" }}>
-                        Khởi Tạo Cấu Hình PC Cùng Trợ Lý AI Thông Minh
-                      </h2>
-                      <span style={{ fontSize: "11px", fontWeight: 700, padding: "2px 8px", borderRadius: "999px", backgroundColor: "#f0fdf4", color: "#16a34a", border: "1px solid #bbf7d0" }}>
-                        Tư Vấn Thông Minh
-                      </span>
-                    </div>
-                    <p style={{ margin: 0, fontSize: "13px", color: "#64748b", maxWidth: "680px", lineHeight: "1.5" }}>
-                      Nhập tự do nhu cầu (ví dụ: <em>"chơi game gta v"</em>, <em>"văn phòng mượt mà"</em>), Trợ lý AI sẽ tương tác qua vài câu hỏi ngắn gọn, kiểm tra tương thích và đề xuất cấu hình hoàn hảo nhất trong tầm giá.
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleOpenWizardWithAuth()}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "8px",
-                      padding: "12px 24px",
-                      borderRadius: "12px",
-                      backgroundColor: "#2563eb",
-                      color: "#ffffff",
-                      border: "none",
-                      fontWeight: 800,
-                      fontSize: "13.5px",
-                      cursor: "pointer",
-                      boxShadow: "0 4px 14px rgba(37, 99, 235, 0.35)",
-                      transition: "all 0.15s ease",
-                      whiteSpace: "nowrap"
-                    }}
-                  >
-                    <span>✨</span>
-                    <span>Bắt Đầu AI Build PC Ngay</span>
-                  </button>
-                </div>
-
-                {/* 📦 BỘ SƯU TẬP CÁC BỘ PC MẪU CHỌN NHANH (Ở KHU VỰC RIÊNG BIỆT) */}
                 <PrebuiltTemplatesSection
-                  onSelectPreset={(tpl) => {
-                    handlePreset({
-                      id: tpl.id,
-                      name: tpl.title,
-                      budget: tpl.budget,
-                      useCase: tpl.category === "creative" ? "editing" : tpl.category === "work" ? (tpl.id === "ai" ? "ai" : "office") : "gaming",
-                      category: tpl.category
+                  onCustomizePreset={(tpl) => {
+                    openRequirements({
+                      ...tpl,
+                      purpose: tpl.category === "creative" ? "editing" : tpl.category === "work" ? (tpl.id === "ai" ? "ai" : "office") : "gaming"
                     });
                   }}
-                  onCustomizePreset={(tpl) => {
-                    setSuggestionForm((prev) => ({
-                      ...prev,
-                      purpose: tpl.category === "creative" ? "editing" : tpl.category === "work" ? (tpl.id === "ai" ? "ai" : "office") : "gaming",
-                      budget: String(tpl.budget),
-                      subPurpose: tpl.id
-                    }));
-                    setIsReqWizardOpen(true);
-                  }}
-                  isCollapsible={false}
+                  isCollapsible
+                  defaultExpanded={false}
                 />
-              </>
             )}
 
             {/* Candidate Builds Panel (Best Value, Best Performance, Budget Safe) */}
@@ -2717,7 +2320,7 @@ export function PcBuilderPage() {
                 <span className="workspace-step-badge">
                   Bước {activeIndex + 1} / {COMPONENT_SECTIONS.length} — {activeSection.label}
                 </span>
-                <h2 className="workspace-title">Chọn {activeSection.label} Cho Cấu Hình</h2>
+                <h2 className="workspace-title" id="builder-catalog" tabIndex={-1}>Chọn {activeSection.label} cho cấu hình</h2>
                 <p className="workspace-desc">
                   {activeComponent === "cooling"
                     ? insights.coolingState.required
@@ -2725,6 +2328,7 @@ export function PcBuilderPage() {
                       : "CPU đã có tản nhiệt đi kèm. Bạn có thể nâng cấp để mát và êm hơn."
                     : `Chọn ${activeSection.label} tương thích với cấu hình hiện tại.`}
                 </p>
+                {selectedCount > 0 && <strong className="builder-workspace-total" aria-live="polite">Tổng cấu hình {formatCurrency(totalPrice)} ₫</strong>}
               </div>
               <div className="workspace-search-wrap">
                 <span className="workspace-search-icon" aria-hidden>🔍</span>
@@ -2765,7 +2369,7 @@ export function PcBuilderPage() {
                   </div>
                   {!selectedItems.cooling && (
                     <button type="button" className="context-guide__btn" onClick={handlePickCoolingRecommendation} disabled={processingComponent === "cooling" || activeProducts.length === 0}>
-                      AI Gợi ý Cooling
+                      Gợi ý tản nhiệt
                     </button>
                   )}
                 </div>
@@ -2827,23 +2431,11 @@ export function PcBuilderPage() {
               {selectedCount > 0 && (
                 <div style={{ marginTop: "24px" }}>
                   <PrebuiltTemplatesSection
-                    onSelectPreset={(tpl) => {
-                      handlePreset({
-                        id: tpl.id,
-                        name: tpl.title,
-                        budget: tpl.budget,
-                        useCase: tpl.category === "creative" ? "editing" : tpl.category === "work" ? (tpl.id === "ai" ? "ai" : "office") : "gaming",
-                        category: tpl.category
-                      });
-                    }}
                     onCustomizePreset={(tpl) => {
-                      setSuggestionForm((prev) => ({
-                        ...prev,
-                        purpose: tpl.category === "creative" ? "editing" : tpl.category === "work" ? (tpl.id === "ai" ? "ai" : "office") : "gaming",
-                        budget: String(tpl.budget),
-                        subPurpose: tpl.id
-                      }));
-                      setIsReqWizardOpen(true);
+                      openRequirements({
+                        ...tpl,
+                        purpose: tpl.category === "creative" ? "editing" : tpl.category === "work" ? (tpl.id === "ai" ? "ai" : "office") : "gaming"
+                      });
                     }}
                     isCollapsible={true}
                     defaultExpanded={false}
@@ -2875,12 +2467,12 @@ export function PcBuilderPage() {
             handleAutoRecommend={handleAutoRecommend}
             suggestionFormBudget={suggestionForm.budget}
             visibleChecks={visibleChecks}
-            onOpenXaiDrawer={handleOpenXaiDrawer}
+            onOpenXaiDrawer={setIsXaiDrawerOpen}
             onOpenAiDrawer={() => {
               if (selectedCount > 0) {
                 setIsAuditModalOpen(true);
               } else {
-                handleOpenWizardWithAuth();
+                openRequirements();
               }
             }}
             handleRunWhatIf={handleRunWhatIf}
@@ -2899,15 +2491,9 @@ export function PcBuilderPage() {
         isOpen={isXaiDrawerOpen}
         onClose={() => setIsXaiDrawerOpen(false)}
         xaiReport={xaiReport}
+        selectedItems={selectedItems}
         isLoading={isXaiLoading}
         onRecheck={fetchBackendXaiCompatibility}
-        selectedItems={selectedItems}
-        onNavigateComponent={(compType) => {
-          if (compType) {
-            setActiveComponent(compType);
-            setIsXaiDrawerOpen(false);
-          }
-        }}
       />
 
       {/* ── AI ADVISOR DRAWER ────────────────────────────────── */}
@@ -2918,7 +2504,7 @@ export function PcBuilderPage() {
         totalPrice={totalPrice}
         budget={suggestionForm.budget}
         xaiReport={xaiReport}
-        onOpenReqWizard={() => setIsReqWizardOpen(true)}
+        onOpenReqWizard={() => openRequirements()}
         onAutoBuild={async (opts) => {
           setIsAiAdvisorDrawerOpen(false);
           await handleAutoRecommend(opts);
@@ -2936,7 +2522,7 @@ export function PcBuilderPage() {
             id: compItem.id || 999,
             name: compItem.name,
             price: compItem.price,
-            attributes: [{ name: "Thông số AI", value: compItem.specSummary || "Đạt chuẩn tương thích 100%" }]
+            attributes: [{ name: "Thông số", value: compItem.specSummary || "Chưa có thông số" }]
           };
           setDetailModalProduct(matchedProduct);
         }}
@@ -3095,7 +2681,7 @@ export function PcBuilderPage() {
       />
       {/* ── REQUIREMENT WIZARD MODAL (FIX VẤN ĐỀ 10) ───────── */}
       <RequirementWizardModal
-        isOpen={isReqWizardOpen}
+        isOpen={isAuthenticated && isReqWizardOpen}
         onClose={() => setIsReqWizardOpen(false)}
         suggestionForm={suggestionForm}
         onSubmitProfile={handleRequirementSubmit}
@@ -3105,8 +2691,10 @@ export function PcBuilderPage() {
       <AiBuildProposalModal
         isOpen={isProposalModalOpen}
         onClose={() => setIsProposalModalOpen(false)}
+        selectedItems={selectedItems}
         proposalData={proposalModalData}
         onApplyBuild={handleConfirmApplyProposal}
+        onRetry={() => handleAutoRecommend(proposalModalData?.retryProfile)}
         onEditRequirements={handleEditRequirementsFromProposal}
         isApplying={isApplyingProposal}
       />
@@ -3116,21 +2704,38 @@ export function PcBuilderPage() {
         isOpen={isAuditModalOpen}
         onClose={() => setIsAuditModalOpen(false)}
         currentBuild={{
+          id: activeBuildId,
           items: Object.entries(selectedItems || {}).map(([type, entry]) => ({
             componentType: type,
-            ...(entry?.product || entry)
+            ...(entry?.product || entry),
+            unitPrice: entry.unitPrice ?? getItemPrice(entry) / Number(entry.quantity || 1),
+            quantity: Number(entry.quantity || 1),
+            variantId: getVariantId(entry)
           })),
           totalPrice,
           targetBudget: suggestionForm.budget,
           useCase: suggestionForm.purpose,
           resolution: suggestionForm.resolution
         }}
+        requiresAuditQuote={isAuthenticated}
+        onRefreshBuild={() => actions.refreshCurrentBuild(isAuthenticated ? activeBuildId : undefined)}
         onApplyReplacement={async (compType, product, variant) => {
-          const targetType = String(compType || "cpu").toLowerCase();
-          if (product) {
-            await handleSelectProduct(targetType, product);
-            setLocalMessage(`✅ Đã thay thế ${targetType.toUpperCase()} bằng ${getProductName(product)}!`);
+          if (product.auditVerified) {
+            const components = Object.fromEntries(Object.entries(selectedItems).map(([type, item]) => [
+              type, type === compType ? { product, quantity: product.quantity } : item
+            ]));
+            const applied = await handleApplyCandidateBuild({ components, auditOffer: product,
+              acceptedTotal: product.overBudget > 0 ? product.newTotal : undefined });
+            if (applied) {
+              setLocalMessage(`Đã thay linh kiện ${compType}. Tổng tiền đã cập nhật.`);
+            }
+            return applied;
           }
+          if (variant.variant_id && await handleSelectProduct(compType, { ...product, sku_id: variant.variant_id })) {
+            setLocalMessage(`✅ Đã thay thế ${compType.toUpperCase()} bằng ${getProductName(product)}!`);
+            return true;
+          }
+          return false;
         }}
       />
 
@@ -3199,7 +2804,7 @@ export function PcBuilderPage() {
             </div>
 
             <h3 style={{ margin: 0, fontSize: "19px", fontWeight: "800", color: "#f8fafc", letterSpacing: "-0.01em" }}>
-              {isAutoBuilding ? "⚡ System AI Auto-Build Engine" : "⚡ Đang Nạp Phương Án AI Vào Workspace..."}
+              {isAutoBuilding ? "Đang chuẩn bị cấu hình" : "Đang áp dụng cấu hình…"}
             </h3>
 
             <p style={{ margin: "10px 0 20px 0", fontSize: "13px", color: "#94a3b8", lineHeight: "1.5" }}>
@@ -3236,6 +2841,7 @@ export function PcBuilderPage() {
       <MobileBuilderStickyBar
         totalPrice={totalPrice}
         selectedCount={selectedCount}
+        requiredSelected={insights.requiredSelected}
         requiredCount={insights.requiredCount}
         completionPercent={completionPercent}
         hasBlockerSeverity={hasBlockerSeverity}
@@ -3329,7 +2935,7 @@ export function PcBuilderPage() {
               visibleChecks={visibleChecks}
               onOpenXaiDrawer={() => {
                 setIsMobileSummaryOpen(false);
-                handleOpenXaiDrawer();
+                setIsXaiDrawerOpen(true);
               }}
               onOpenAiDrawer={() => {
                 setIsMobileSummaryOpen(false);

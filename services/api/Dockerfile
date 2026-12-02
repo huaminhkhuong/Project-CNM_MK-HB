@@ -15,6 +15,8 @@ RUN npm ci --workspace services/api --include-workspace-root=false \
     && npm cache clean --force
 
 COPY services/api ./services/api
+COPY services/ai-service/src/generation/builder_survey.json ./services/ai-service/src/generation/builder_survey.json
+COPY data/rules.json ./data/rules.json
 
 RUN npm run prisma:generate -w services/api
 RUN chmod +x ./services/api/docker-entrypoint.sh

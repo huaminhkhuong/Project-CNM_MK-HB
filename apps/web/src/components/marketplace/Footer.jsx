@@ -53,7 +53,7 @@ export function Footer() {
             color: 'rgba(255,255,255,0.5)',
             margin: 0
           }}>
-            Hệ thống cung cấp linh kiện PC và cố vấn lắp ráp hàng đầu. Chúng tôi kết hợp giữa chuyên môn kỹ thuật và sức mạnh AI để mang lại cấu hình hoàn hảo cho bạn.
+            Hệ thống cung cấp linh kiện PC và cố vấn lắp ráp hàng đầu. Bạn có thể chọn linh kiện, đối chiếu tương thích và hỏi về cấu hình trước khi mua.
           </p>
         </div>
 

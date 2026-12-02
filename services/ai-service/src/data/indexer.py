@@ -1,206 +1,225 @@
+import os
 import json
+import glob
 from pathlib import Path
 from typing import List, Dict, Any
 
-from .document_processor import DocumentProcessor
-
-
-CORE_COMPATIBILITY_RULES = [
-    {
-        "id": "rule_COMP-001",
-        "rule_id": "COMP-001",
-        "text": "Quy tắc COMP-001 (CPU - Mainboard Socket): Socket của bộ vi xử lý (CPU) bắt buộc phải khớp tuyệt đối với socket bo mạch chủ (Mainboard), ví dụ LGA1851 đi với B860/Z890, LGA1700 đi với H610/B660/B760/Z790, AM4 đi với A520/B550/X570, AM5 đi với A620/B650/X670/X870.",
-    },
-    {
-        "id": "rule_COMP-002",
-        "rule_id": "COMP-002",
-        "text": "Quy tắc COMP-002 (Mainboard - RAM Type & Slots): Chuẩn RAM DDR4 chỉ lắp trên Mainboard hỗ trợ DDR4; DDR5 chỉ lắp trên Mainboard hỗ trợ DDR5; số thanh RAM không vượt quá số khe RAM trên Mainboard (ưu tiên Dual Channel 2 thanh).",
-    },
-    {
-        "id": "rule_COMP-003",
-        "rule_id": "COMP-003",
-        "text": "Quy tắc COMP-003 (Khe PCIe x16 GPU - Mainboard): Card đồ họa rời yêu cầu Mainboard có khe PCIe x16; lưu ý băng thông PCIe x8 nếu kết hợp APU đời cũ với GPU cao cấp.",
-    },
-    {
-        "id": "rule_COMP-004",
-        "rule_id": "COMP-004",
-        "text": "Quy tắc COMP-004 (Chiều dài GPU - Khoảng trống Case): Chiều dài thực tế của card màn hình (GPU Length) phải nhỏ hơn hoặc bằng giới hạn không gian VGA của vỏ máy (Case GPU Clearance).",
-    },
-    {
-        "id": "rule_COMP-005",
-        "rule_id": "COMP-005",
-        "text": "Quy tắc COMP-005 (Yêu cầu tản nhiệt CPU): Các CPU dòng K/KF/X/Tray hoặc không có tản stock bắt buộc phải trang bị tản nhiệt khí hoặc tản nước AIO rời.",
-    },
-    {
-        "id": "rule_COMP-006",
-        "rule_id": "COMP-006",
-        "text": "Quy tắc COMP-006 (Tản nhiệt - Socket, TDP, Chiều cao & Radiator): Tản nhiệt phải hỗ trợ đúng socket CPU, có công suất tản nhiệt >= TDP CPU, chiều cao tản khí <= giới hạn Case và kích thước Radiator AIO <= giới hạn Case.",
-    },
-    {
-        "id": "rule_COMP-007",
-        "rule_id": "COMP-007",
-        "text": "Quy tắc COMP-007 (Công suất nguồn PSU): Công suất thực của bộ nguồn (PSU) phải >= tổng TDP hệ thống (CPU + GPU + phụ tải), khuyến nghị dư địa an toàn tối thiểu 20-25%.",
-    },
-    {
-        "id": "rule_COMP-008",
-        "rule_id": "COMP-008",
-        "text": "Quy tắc COMP-008 (Nguồn phụ GPU / CPU): Phân khúc nguồn phải đáp ứng cấp nguồn phụ PCIe 8-pin hoặc 12VHPWR ATX 3.0 tương xứng với TDP của card đồ họa rời.",
-    },
-    {
-        "id": "rule_COMP-009",
-        "rule_id": "COMP-009",
-        "text": "Quy tắc COMP-009 (Khe cắm M.2 SSD - Mainboard): Số lượng ổ cứng SSD M.2 NVMe không được vượt quá tổng số khe cắm M.2 khả dụng trên bo mạch chủ.",
-    },
-    {
-        "id": "rule_COMP-010",
-        "rule_id": "COMP-010",
-        "text": "Quy tắc COMP-010 (Form Factor Mainboard - Vỏ Case): Vỏ máy ATX hỗ trợ ATX/mATX/ITX; vỏ mATX chỉ hỗ trợ mATX/ITX; vỏ Mini-ITX chỉ hỗ trợ bo mạch chủ Mini-ITX.",
-    },
-]
-
-STORE_POLICY_DOCS = [
-    {
-        "id": "policy_warranty_pcmall",
-        "title": "Chính sách bảo hành PC Mall",
-        "text": "PC Mall áp dụng bảo hành chính hãng 12 đến 60 tháng tùy linh kiện (CPU/Mainboard/GPU/RAM thường 36 tháng, SSD 36-60 tháng, Nguồn cao cấp lên đến 120 tháng). Mỗi linh kiện xuất kho đều quản lý theo mã Serial Number (S/N) điện tử.",
-    },
-    {
-        "id": "policy_payment_shipping_pcmall",
-        "title": "Chính sách thanh toán và giao hàng PC Mall",
-        "text": "PC Mall hỗ trợ thanh toán COD khi nhận hàng, chuyển khoản VietQR tự động đối soát qua SePay, VNPay và MoMo. Hỗ trợ lắp ráp miễn phí trọn bộ khi đặt hàng từ Smart PC Builder và giao hàng toàn quốc.",
-    },
-]
-
+from .clean_vietnamese import clean_vietnamese_text
+from . import document_library as library
 
 class HardwareDataIndexer:
     """
-    Thu thập dữ liệu tri thức PC Mall từ 3 nguồn:
-    1. Danh mục sản phẩm JSON (pc_components_all.json)
-    2. Quy tắc tương thích phần cứng (COMP-001..COMP-006) & chính sách cửa hàng
-    3. Tài liệu mở rộng do Admin tải lên trong services/ai-service/data/docs/
+    Trích xuất và chuẩn hóa toàn bộ tri thức của hệ thống PC Mall:
+    1. 1,360+ Sản phẩm linh kiện và thông số kỹ thuật chi tiết
+    2. 10 Quy tắc tương thích phần cứng cốt lõi (COMP-001..COMP-010) + Hồ sơ ngân sách Heuristic
+    3. Quy chế & Chính sách bảo hành, đổi trả, thanh toán của cửa hàng
     """
+    def __init__(self, workspace_root: str = None):
+        if workspace_root:
+            self.root = Path(workspace_root)
+        else:
+            # Tự động dò tìm thư mục gốc monorepo (T:\Khoa_luan)
+            current = Path(__file__).resolve()
+            # current is services/ai-service/src/data/indexer.py -> 5 levels up is root (parents[4])
+            self.root = Path(os.environ.get("RAG_WORKSPACE_ROOT") or (current.parents[4] if len(current.parents) > 4 else current.parents[2]))
 
-    def __init__(self):
-        self.base_dir = Path(__file__).resolve().parents[2]
-        self.repo_root = self.base_dir.parents[1] if len(self.base_dir.parents) >= 2 else self.base_dir
-        self.docs_dir = self.base_dir / "data_store" / "docs"
-        self.docs_dir.mkdir(parents=True, exist_ok=True)
+    def load_products(self) -> List[Dict[str, Any]]:
+        """Đọc danh mục sản phẩm từ data/json/pc_components_all.json hoặc các file json theo category."""
+        products_file = self.root / "data" / "json" / "pc_components_all.json"
+        products = []
+        if products_file.exists():
+            with open(products_file, "r", encoding="utf-8") as f:
+                products = json.load(f)
+        else:
+            # Fallback đọc từng file category
+            json_dir = self.root / "data" / "json"
+            for fpath in json_dir.glob("*.json"):
+                if fpath.name != "rules.json":
+                    try:
+                        with open(fpath, "r", encoding="utf-8") as f:
+                            data = json.load(f)
+                            if isinstance(data, list):
+                                products.extend(data)
+                    except Exception as e:
+                        print(f"Lỗi đọc {fpath.name}: {e}")
 
-    def _find_catalog_json(self) -> Path | None:
-        candidates = [
-            self.base_dir / "data" / "json" / "pc_components_all.json",
-            self.repo_root / "data" / "json" / "pc_components_all.json",
-            Path("/app/data/json/pc_components_all.json"),
-        ]
-        for candidate in candidates:
-            if candidate.exists() and candidate.is_file():
-                return candidate
-        return None
+        docs = []
+        for p in products:
+            p_id = str(p.get("id") or p.get("sku") or "")
+            name = clean_vietnamese_text(p.get("name") or "")
+            cat = str(p.get("category") or "hardware").lower()
+            brand = str(p.get("brand") or "")
+            price = float(p.get("price") or 0)
+            formatted_price = f"{int(price):,}đ" if price > 0 else "Liên hệ"
+            specs = p.get("specifications") or {}
 
-    def _load_products(self) -> List[Dict[str, Any]]:
-        json_path = self._find_catalog_json()
-        if not json_path:
-            return []
-
-        try:
-            with open(json_path, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-        except Exception as err:
-            print(f"⚠️ [HardwareDataIndexer] Không đọc được {json_path}: {err}")
-            return []
-
-        items = raw if isinstance(raw, list) else raw.get("products", []) or raw.get("items", [])
-        docs: List[Dict[str, Any]] = []
-        for idx, item in enumerate(items[:1500]):
-            if not isinstance(item, dict):
-                continue
-            name = str(item.get("name") or item.get("product_name") or "").strip()
-            if not name:
-                continue
-            category = str(item.get("category") or item.get("category_name") or "Linh kiện").strip()
-            brand = str(item.get("brand") or item.get("brand_name") or "").strip()
-            price = item.get("price") or item.get("sale_price") or 0
-            sku = str(item.get("sku") or item.get("code") or f"SKU-{idx + 1}")
-            specs = item.get("specs") or item.get("specifications") or {}
-            spec_str = ""
+            spec_lines = []
             if isinstance(specs, dict):
-                spec_str = "; ".join(f"{k}: {v}" for k, v in list(specs.items())[:8] if v)
-            elif isinstance(specs, str):
-                spec_str = specs[:300]
+                for k, v in list(specs.items())[:12]:
+                    if v and str(v).strip():
+                        spec_lines.append(f"  + {clean_vietnamese_text(k)}: {clean_vietnamese_text(str(v))}")
+            elif isinstance(specs, list):
+                for s in specs[:10]:
+                    spec_lines.append(f"  + {clean_vietnamese_text(str(s))}")
 
-            text = f"Sản phẩm {category}: {name}. Thương hiệu: {brand or 'Chính hãng'}. Giá tham khảo: {int(float(price or 0)):,} VNĐ. Mã: {sku}."
-            if spec_str:
-                text += f" Thông số: {spec_str}."
+            spec_text = "\n".join(spec_lines) if spec_lines else "  + Đang cập nhật thông số chi tiết"
 
-            docs.append(
-                {
-                    "id": f"prod_{idx}_{sku}",
-                    "text": text,
-                    "metadata": {
-                        "doc_type": "product",
-                        "name": name,
-                        "category": category,
-                        "brand": brand,
-                        "price": int(float(price or 0)),
-                        "sku": sku,
-                    },
+            doc_text = f"""[LINH KIỆN PHẦN CỨNG | MÃ: {p_id} | DANH MỤC: {cat.upper()}]
+- Tên linh kiện: {name}
+- Thương hiệu: {brand}
+- Giá bán: {formatted_price}
+- Danh mục: {cat}
+- Thông số kỹ thuật chi tiết:
+{spec_text}"""
+
+            docs.append({
+                "id": f"prod_{p_id}",
+                "text": clean_vietnamese_text(doc_text),
+                "metadata": {
+                    "doc_type": "product",
+                    "product_id": p_id,
+                    "name": name,
+                    "category": cat,
+                    "brand": brand,
+                    "price": price
                 }
-            )
+            })
+        print(f"📦 Đã trích xuất {len(docs)} tài liệu linh kiện phần cứng.")
         return docs
 
-    def _load_rules_and_policies(self) -> List[Dict[str, Any]]:
-        docs: List[Dict[str, Any]] = []
-        for r in CORE_COMPATIBILITY_RULES:
-            docs.append(
-                {
-                    "id": r["id"],
-                    "text": r["text"],
-                    "metadata": {
-                        "doc_type": "compatibility_rule",
-                        "rule_id": r["rule_id"],
-                        "title": r["rule_id"],
-                    },
+    def load_hardware_rules(self) -> List[Dict[str, Any]]:
+        """Đọc và vector hóa toàn bộ quy tắc tương thích phần cứng từ rules.json."""
+        rules_file = self.root / "data" / "rules.json"
+        if not rules_file.exists():
+            rules_file = self.root / "data" / "json" / "rules.json"
+
+        docs = []
+        if not rules_file.exists():
+            print("⚠️ Không tìm thấy file rules.json")
+            return docs
+
+        with open(rules_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        # 1. Trích xuất Core Compatibility Rules (COMP-001..COMP-010)
+        core_rules = data.get("coreRules", [])
+        for r in core_rules:
+            r_id = r.get("ruleId", "")
+            r_name = r.get("name", "")
+            src_cat = r.get("sourceCategory", "")
+            tgt_cat = r.get("targetCategory", "")
+            attr = r.get("attributeKey", "")
+            desc = r.get("description", "")
+            templates = r.get("templates", {})
+            remediation = templates.get("remediation", "")
+            fail_desc = templates.get("failLong", "")
+
+            doc_text = f"""[QUY TẮC TƯƠNG THÍCH PHẦN CỨNG | MÃ LUẬT: {r_id}]
+- Tên quy tắc: {r_name}
+- Ràng buộc: {src_cat} ↔ {tgt_cat} (Kiểm tra thuộc tính: {attr})
+- Mức độ vi phạm: {r.get('severityOnFail', 'BLOCKER')}
+- Nguyên lý kỹ thuật: {desc}
+- Cảnh báo khi xung đột: {fail_desc}
+- Hướng dẫn xử lý & khắc phục: {remediation}"""
+
+            docs.append({
+                "id": f"rule_{r_id}",
+                "text": clean_vietnamese_text(doc_text),
+                "metadata": {
+                    "doc_type": "compatibility_rule",
+                    "rule_id": r_id,
+                    "name": r_name,
+                    "source_category": src_cat,
+                    "target_category": tgt_cat,
+                    "severity": r.get("severityOnFail", "BLOCKER")
                 }
-            )
-        for p in STORE_POLICY_DOCS:
-            docs.append(
-                {
-                    "id": p["id"],
-                    "text": p["text"],
+            })
+
+        # 2. Trích xuất Budget Profiles & Heuristics
+        budget_profiles = data.get("budgetProfiles", {})
+        for bp_key, bp_val in budget_profiles.items():
+            label = bp_val.get("label", bp_key)
+            desc = bp_val.get("description", "")
+            weights = bp_val.get("weights", {})
+            weight_desc = ", ".join([f"{k.upper()}: {int(v*100)}%" for k, v in weights.items()])
+
+            doc_text = f"""[LUẬT PHÂN BỔ NGÂN SÁCH HEURISTIC | HỒ SƠ: {label.upper()}]
+- Nhu cầu mục tiêu: {label} ({bp_key})
+- Triết lý tối ưu: {desc}
+- Tỷ lệ phân bổ vàng: {weight_desc}
+- Ý nghĩa: Giúp dàn máy đạt hiệu năng tối đa trên giá tiền, triệt tiêu nghẽn cổ chai (Bottleneck)."""
+
+            docs.append({
+                "id": f"budget_rule_{bp_key}",
+                "text": clean_vietnamese_text(doc_text),
+                "metadata": {
+                    "doc_type": "budget_rule",
+                    "use_case": bp_key,
+                    "label": label
+                }
+            })
+
+        print(f"📐 Đã trích xuất {len(docs)} quy tắc tương thích & luật phân bổ ngân sách.")
+        return docs
+
+    def load_store_policies(self) -> List[Dict[str, Any]]:
+        """Đọc và vector hóa các chính sách bán hàng, bảo hành từ ai-rules-store.json."""
+        policy_file = self.root / "services" / "api" / "src" / "data" / "ai-rules-store.json"
+        docs = []
+        if not policy_file.exists():
+            return docs
+
+        with open(policy_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        for item in data.get("rules", []):
+            r_id = item.get("id", "")
+            r_name = item.get("name", "")
+            reply = item.get("directReply", "")
+            pattern = item.get("pattern", "")
+
+            if reply and item.get("isActive", True):
+                doc_text = f"""[CHÍNH SÁCH CỬA HÀNG & DỊCH VỤ | MÃ: {r_id}]
+- Chủ đề: {r_name}
+- Từ khóa liên quan: {pattern}
+- Nội dung quy định:
+{reply}"""
+
+                docs.append({
+                    "id": f"policy_{r_id}",
+                    "text": clean_vietnamese_text(doc_text),
                     "metadata": {
                         "doc_type": "store_policy",
-                        "title": p["title"],
-                    },
-                }
-            )
+                        "policy_id": r_id,
+                        "title": r_name
+                    }
+                })
+
+        print(f"📋 Đã trích xuất {len(docs)} chính sách & dịch vụ cửa hàng.")
         return docs
 
-    def _load_custom_documents(self) -> List[Dict[str, Any]]:
-        processor = DocumentProcessor(chunk_size=600, chunk_overlap=120)
-        docs: List[Dict[str, Any]] = []
-        supported = {".pdf", ".md", ".txt"}
+    def load_custom_docs(self) -> List[Dict[str, Any]]:
+        """Đọc và trích xuất toàn bộ tài liệu mở rộng (PDF, Markdown, TXT) từ thư mục data/docs/ có chunking chuẩn."""
+        docs_dir = library.DOCS_DIR
+        docs = []
+        if not docs_dir.exists():
+            return docs
 
-        for fpath in self.docs_dir.iterdir():
-            if not fpath.is_file() or fpath.suffix.lower() not in supported:
-                continue
-            target_service = "all"
-            meta_path = fpath.with_suffix(".json")
-            if meta_path.exists():
-                try:
-                    mdata = json.loads(meta_path.read_text(encoding="utf-8"))
-                    target_service = mdata.get("target_service", "all")
-                except Exception:
-                    pass
-            try:
-                docs.extend(processor.process_file(fpath, target_service=target_service))
-            except Exception as err:
-                print(f"⚠️ [HardwareDataIndexer] Bỏ qua file lỗi {fpath.name}: {err}")
+        records = library.manifests(docs_dir)
+        for record in records:
+            if record["active"] and library.source_path(docs_dir, record["name"], record["active"]).is_file():
+                docs.extend(library.chunks_for(docs_dir, record, active=True))
+
+        if docs:
+            print(f"📚 Đã nạp thành công {len(docs)} chunks tri thức mở rộng từ data/docs/ ({len(records)} tài liệu).")
         return docs
 
     def load_all_documents(self) -> List[Dict[str, Any]]:
-        all_docs: List[Dict[str, Any]] = []
-        all_docs.extend(self._load_rules_and_policies())
-        all_docs.extend(self._load_products())
-        all_docs.extend(self._load_custom_documents())
+        """Gộp toàn bộ nguồn dữ liệu (Sản phẩm + Luật kết hợp + Chính sách + Tài liệu mở rộng)."""
+        all_docs = []
+        all_docs.extend(self.load_products())
+        all_docs.extend(self.load_hardware_rules())
+        all_docs.extend(self.load_store_policies())
+        all_docs.extend(self.load_custom_docs())
+        print(f"🎯 TỔNG CỘNG ĐÃ SẴN SÀNG VECTOR HÓA: {len(all_docs)} TÀI LIỆU TOÀN DIỆN.")
         return all_docs
-

@@ -64,7 +64,7 @@ export function CompatibilityToast({ toast, onClose, onOpenXai }) {
                 onOpenXai();
               }}
             >
-              🧠 Xem giải thích AI
+              🧠 Xem kiểm tra tương thích
             </button>
           )}
           <button

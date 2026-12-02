@@ -12,7 +12,7 @@ export function ShareBuildModal({
   isOpen,
   onClose,
   shareUrl = "",
-  buildName = "Cấu hình AI PC Mall",
+  buildName = "Cấu hình PC Mall",
   totalPrice = 0,
   selectedItems = {},
   sections = [],

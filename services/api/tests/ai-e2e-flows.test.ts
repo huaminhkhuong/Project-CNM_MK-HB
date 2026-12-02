@@ -200,9 +200,11 @@ describe("AI Features End-to-End Verification Suite (All 5 Core Subsystems)", ()
   });
 
   describe("3. PC Builder AI Suggest Stream (/api/pc-builder/ai-suggest-stream)", () => {
-    test("3.1 Should stream status, chunks, and done event with 8 real selectedComponents & non-empty advice", async () => {
+    test("3.1 An authenticated customer receives a retryable error when the LLM is offline", async t => {
+      t.mock.method(unifiedLlmService, "generateText", async () => ({ text: "", provider: "offline" }));
       const res = await request(app)
         .post("/api/pc-builder/ai-suggest-stream")
+        .set("Authorization", `Bearer ${customerToken}`)
         .send({
           budget: 25000000,
           useCase: "gaming",
@@ -212,15 +214,8 @@ describe("AI Features End-to-End Verification Suite (All 5 Core Subsystems)", ()
 
       assert.equal(res.status, 200);
       const events = parseSseEvents(res.text);
-      assert.ok(events.length >= 2, "Should emit multiple SSE events");
-
-      const doneEvent = events.find((e) => e.type === "done");
-      assert.ok(doneEvent, "Should emit a 'done' SSE event");
-      assert.ok(doneEvent.advice && doneEvent.advice.trim().length > 50, "Advice should be non-empty technical markdown");
-      assert.ok(doneEvent.selectedComponents, "Should return selectedComponents map");
-      const selectedKeys = Object.keys(doneEvent.selectedComponents);
-      assert.ok(selectedKeys.length >= 6, `Expected at least 6 selected components, got ${selectedKeys.length}`);
-      assert.ok(doneEvent.totalPrice > 0, "Total price should be positive");
+      assert.equal(events.some(e => e.type === "done"), false);
+      assert.match(events.find(e => e.type === "error")?.error || "", /thử lại với các đáp án đã chọn/);
     });
   });
 
@@ -311,7 +306,10 @@ describe("AI Features End-to-End Verification Suite (All 5 Core Subsystems)", ()
       assert.equal(sysCfgRes.status, 200);
       assert.ok(sysCfgRes.body.data.config, "Should return central AI system config");
       assert.ok(sysCfgRes.body.data.estimation, "Should return token estimation");
-      assert.ok(!String(JSON.stringify(sysCfgRes.body.data)).includes("AIza"), "Raw API key must never be exposed");
+      const serialized = JSON.stringify(sysCfgRes.body.data);
+      const geminiKey = process.env.GEMINI_API_KEY;
+      if (geminiKey) assert.ok(!serialized.includes(geminiKey), "Raw API key must never be exposed");
+      assert.ok(!/AIza[A-Za-z0-9_-]{30,}/.test(serialized), "Raw Gemini API keys must never be exposed");
 
       const simRes = await request(app)
         .post("/api/ai/admin/test-filter")

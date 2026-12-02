@@ -40,7 +40,7 @@ export function AIControlPanel({
           <span style={styles.featureIcon}>🛡️</span>
           <div>
             <strong style={styles.featureTitle}>Cam kết 100% tương thích</strong>
-            <p style={styles.featureDesc}>Socket CPU, chuẩn RAM và nguồn điện được AI đối chiếu tự động.</p>
+            <p style={styles.featureDesc}>Socket CPU, chuẩn RAM và nguồn điện được đối chiếu theo quy tắc.</p>
           </div>
         </div>
 

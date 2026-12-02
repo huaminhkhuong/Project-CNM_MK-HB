@@ -1,3 +1,5 @@
+version: '3.8'
+
 services:
   mysql:
     image: mysql:8.0
@@ -13,6 +15,7 @@ services:
       - "127.0.0.1:3306:3306"
     volumes:
       - mysql_prod_data:/var/lib/mysql
+      - ./database/cnm_mk_hb_dump.sql:/docker-entrypoint-initdb.d/init.sql:ro
     networks:
       - cnm_network
     healthcheck:
@@ -52,11 +55,11 @@ services:
         condition: service_started
     environment:
       NODE_ENV: production
-      DATABASE_URL: mysql://${DB_USER:-root}:${DB_PASSWORD:-password}@mysql:3306/${DB_NAME:-cnm_mk_hb}
+      DATABASE_URL: mysql://${DB_USER:-cnm_user}:${DB_PASSWORD:-password}@mysql:3306/${DB_NAME:-cnm_mk_hb}
       DB_HOST: mysql
       DB_PORT: 3306
       DB_NAME: ${DB_NAME:-cnm_mk_hb}
-      DB_USER: ${DB_USER:-root}
+      DB_USER: ${DB_USER:-cnm_user}
       DB_PASSWORD: ${DB_PASSWORD:-password}
       PORT: 4000
       NODE_OPTIONS: "--max-old-space-size=512 --enable-source-maps"
@@ -104,24 +107,22 @@ services:
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-llama-3.3-70b-versatile}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      DATA_IMAGES_DIR: /app/data/images
+      UPLOADS_DIR: /app/services/api/uploads
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       AI_CONFIG_ENCRYPTION_KEY: ${AI_CONFIG_ENCRYPTION_KEY:-}
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-service:5001}
       AI_SERVICE_INTERNAL_KEY: ${AI_SERVICE_INTERNAL_KEY:-}
       SENTRY_DSN: ${SENTRY_DSN:-}
     volumes:
+      # Persistent storage for product images and uploads
       - ./services/api/data:/app/data
       - ./data/images:/app/data/images:ro
-      - ./services/api/src/data:/app/services/api/src/data
       - ./services/api/uploads:/app/services/api/uploads
+      # Persistent AI rules store so hitCounts and new rules persist across deployments
+      - ./services/api/src/data:/app/services/api/src/data
     networks:
       - cnm_network
-    healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:4000/api/health',(res)=>process.exit(res.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
-      start_period: 20s
 
   ai-service:
     build:
@@ -165,8 +166,7 @@ services:
     container_name: cnm_web_prod
     restart: unless-stopped
     depends_on:
-      api:
-        condition: service_healthy
+      - api
     networks:
       - cnm_network
     healthcheck:
@@ -179,7 +179,7 @@ services:
   nginx:
     image: nginx:alpine
     container_name: cnm_nginx_prod
-    restart: unless-stopped
+    restart: always
     ports:
       - "80:80"
       - "443:443"
@@ -195,11 +195,6 @@ services:
         condition: service_healthy
     networks:
       - cnm_network
-    healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
 
 volumes:
   mysql_prod_data:

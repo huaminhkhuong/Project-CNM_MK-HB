@@ -350,8 +350,8 @@ export class AiContextService {
 
     const hasActiveBuild = buildComponents.length > 0;
 
-    // 3. Tóm tắt trao đổi với AI
-    const conversationTurns: Array<{ q: string; a: string }> = [];
+    // 3. Tóm tắt trao đổi với AI (giữ cả câu hỏi chưa được AI trả lời)
+    const conversationTurns: Array<{ q: string; a: string | null }> = [];
     const normalizedMsgs = aiHistory.map((m) => {
       const sender = String(m.sender || m.role || "").toLowerCase();
       const isCustomer = sender === "customer" || sender === "user";
@@ -363,6 +363,9 @@ export class AiContextService {
     let currentQ = "";
     for (const msg of normalizedMsgs) {
       if (msg.isCustomer) {
+        if (currentQ) {
+          conversationTurns.push({ q: currentQ, a: null });
+        }
         currentQ = msg.text;
       } else if (msg.isAi && currentQ) {
         // Rút gọn câu trả lời AI tối đa 200 ký tự cho súc tích
@@ -370,6 +373,9 @@ export class AiContextService {
         conversationTurns.push({ q: currentQ, a: truncatedA });
         currentQ = "";
       }
+    }
+    if (currentQ) {
+      conversationTurns.push({ q: currentQ, a: null });
     }
 
     // 4. Ghép thành bản tóm tắt Markdown chuyên nghiệp
@@ -418,11 +424,14 @@ export class AiContextService {
     if (conversationTurns.length > 0) {
       lines.push("");
       lines.push("💬 **Tóm tắt trao đổi với AI trước đó:**");
-      // Lấy 3 turns gần nhất
-      const recentTurns = conversationTurns.slice(-3);
+      const recentTurns = conversationTurns.slice(-10);
       recentTurns.forEach((turn, idx) => {
         lines.push(`${idx + 1}. Khách hỏi: "${turn.q}"`);
-        lines.push(`   ↳ AI trả lời: "${turn.a}"`);
+        if (turn.a) {
+          lines.push(`   ↳ AI trả lời: "${turn.a}"`);
+        } else {
+          lines.push("   ↳ AI chưa trả lời");
+        }
       });
     }
 

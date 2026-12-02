@@ -167,7 +167,7 @@ export const postCategory = asyncHandler(async (req: Request, res: Response) => 
     throw new AppError("Category name already exists", 409);
   }
 
-  const category = await createCategory(payload);
+  const category = await createCategory({ name: payload.name });
   invalidateProductSchemaCache();
 
   res.status(201).json({
@@ -197,7 +197,10 @@ export const postProduct = asyncHandler(async (req: Request, res: Response) => {
     throw new AppError("Product slug already exists", 409);
   }
 
-  const product = await createProduct(payload);
+  const product = await createProduct({
+    name: payload.name, description: payload.description, price: payload.price,
+    category_id: Number(payload.categoryId), is_active: payload.isActive, slug: payload.slug
+  });
   invalidateProductSchemaCache();
 
   res.status(201).json({

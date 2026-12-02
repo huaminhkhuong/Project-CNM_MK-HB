@@ -65,6 +65,8 @@ data
 **/__pycache__/
 *.pyc
 apps/web/public/data/images/products/
+tự vẽ
+scripts
 
 # SSL Certificates (exclude real private keys from git)
 nginx/ssl/*.pem

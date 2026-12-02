@@ -43,6 +43,7 @@ export async function streamAiResponse(endpoint, payload, { onChunk, onDone, onE
     const reader = res.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
+    let finished = false;
 
     const processLine = (line) => {
       const trimmed = line.trim();
@@ -57,10 +58,12 @@ export async function streamAiResponse(endpoint, payload, { onChunk, onDone, onE
             onChunk(parsed.text);
           }
         } else if (parsed.type === "done") {
+          finished = true;
           if (typeof onDone === "function") {
             onDone(parsed);
           }
         } else if (parsed.type === "error") {
+          finished = true;
           if (typeof onError === "function") {
             onError(new Error(parsed.error || "Lỗi xử lý AI"));
           }
@@ -88,6 +91,7 @@ export async function streamAiResponse(endpoint, payload, { onChunk, onDone, onE
         processLine(line);
       }
     }
+    if (!finished && !signal?.aborted) onError?.(new Error("Phản hồi AI bị ngắt trước khi hoàn tất. Vui lòng thử lại."));
   } catch (err) {
     if (err?.name === "AbortError" || err?.name === "CanceledError") {
       console.log("AI Stream request canceled by user.");

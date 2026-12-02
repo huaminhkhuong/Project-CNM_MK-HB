@@ -33,6 +33,11 @@ export const getProductStock = (p) => {
   return 15;
 };
 export const getRating       = (p) => Number(p?.rating || 4.7).toFixed(1);
+export function getRamSticksPerUnit(product) {
+  const name = getProductName(product);
+  const kit = name.match(/\b([2-8])\s*[x×]\s*\d+\s*gb\b|\bkit\s*(?:of\s*)?([2-8])\b/i);
+  return Number(kit?.[1] || kit?.[2] || findSpec(product, ["ram_sticks"]) || 1);
+}
 export const getSelectedProduct = (item) => item?.product || item?.Product || item?.variant?.product || item?.productVariant?.product || {};
 export const getSelectedVariant = (item) => item?.variant || item?.ProductVariant || item?.productVariant || item?.sku || {};
 export const getVariantId    = (item) => { const v = getSelectedVariant(item); return v?.variant_id || v?.id || v?.skuId || item?.variantId || item?.productVariantId; };

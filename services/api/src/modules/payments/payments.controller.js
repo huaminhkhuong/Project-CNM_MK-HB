@@ -1,5 +1,6 @@
 const { sendSuccess } = require("../../utils/api-response");
-const asyncHandler = require("../../utils/async-handler");
+const rawAsyncHandler = require("../../utils/async-handler");
+const asyncHandler = rawAsyncHandler.asyncHandler || rawAsyncHandler.default || rawAsyncHandler;
 const paymentsService = require("./payments.service");
 const sepayService = require("./sepay.service");
 const { env } = require("../../config/env");

@@ -382,7 +382,7 @@ export function ProductDetailModal({ isOpen, onClose, product, activeComponent, 
             }}>
               <h4 style={{ margin: "0 0 10px 0", fontSize: "13.5px", fontWeight: "800", color: "#0f172a", display: "flex", alignItems: "center", gap: "6px" }}>
                 <span>🧠</span>
-                <span>Phân Tích Tương Thích XAI (Why / Why Not?):</span>
+                <span>Kiểm tra tương thích</span>
               </h4>
               <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                 {whyNotReasons.map((reason, idx) => (

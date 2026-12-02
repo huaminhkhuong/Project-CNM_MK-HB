@@ -235,10 +235,10 @@ export function ProductImageContainer({ product, activeComponent, isSelected }) 
 }
 
 export function getAiScoreBadge(perf) {
-  if (perf >= 80) return { label: `AI ${perf}/100 • Rất Tốt`, cls: "ai-badge--excellent" };
-  if (perf >= 60) return { label: `AI ${perf}/100 • Khá Tốt`, cls: "ai-badge--good" };
-  if (perf >= 40) return { label: `AI ${perf}/100 • Trung Bình`, cls: "ai-badge--fair" };
-  return { label: `AI ${perf}/100 • Cần Cân Nhắc`, cls: "ai-badge--poor" };
+  if (perf >= 80) return { label: `Ước tính ${perf}/100 • Rất Tốt`, cls: "ai-badge--excellent" };
+  if (perf >= 60) return { label: `Ước tính ${perf}/100 • Khá Tốt`, cls: "ai-badge--good" };
+  if (perf >= 40) return { label: `Ước tính ${perf}/100 • Trung Bình`, cls: "ai-badge--fair" };
+  return { label: `Ước tính ${perf}/100 • Cần Cân Nhắc`, cls: "ai-badge--poor" };
 }
 
 export function getWhyThisComponentExplanation(product, activeComponent, selectedItems, totalPrice, suggestionForm) {

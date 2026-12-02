@@ -14,10 +14,15 @@ export const httpClient = axios.create({
 let refreshPromise = null;
 
 function redirectToLogin() {
+  const { pathname, search, hash } = window.location;
+  const alreadyOnLogin = pathname === "/login" || pathname === "/login/";
   clearAuthState();
-  if (!window.location.pathname.includes("/login")) {
-    window.location.href = "/login?expired=true";
-  }
+  if (alreadyOnLogin) return;
+  const params = new URLSearchParams({
+    expired: "true",
+    redirect: `${pathname}${search}${hash}`
+  });
+  window.location.replace(`/login?${params.toString()}`);
 }
 
 async function tryRefreshToken() {

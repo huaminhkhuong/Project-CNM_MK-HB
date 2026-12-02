@@ -67,13 +67,13 @@ export function usePcBuilder(initialBuildName = "Cấu hình của tôi") {
     setError(msg);
   }, []);
 
-  const fetchCurrentBuild = useCallback(async () => {
+  const fetchCurrentBuild = useCallback(async (buildId) => {
     if (!isAuthenticated) {
       refreshGuestBuildState();
       return getActiveGuestBuild();
     }
     try {
-      const res = await httpClient.get("/pc-builder/current");
+      const res = await httpClient.get("/pc-builder/" + (buildId || "current"));
       const data = res?.data?.data || res?.data || res;
       if (data?.id) setBuild(data);
       return data;
@@ -133,8 +133,10 @@ export function usePcBuilder(initialBuildName = "Cấu hình của tôi") {
       }
       setCompatibility(null);
       showSuccess(`Đã thêm ${componentType.toUpperCase()} thành công.`);
+      return true;
     } catch (err) {
       handleError(err, "Không thể thêm linh kiện.");
+      return false;
     } finally {
       setLoading(false);
     }
@@ -155,27 +157,10 @@ export function usePcBuilder(initialBuildName = "Cấu hình của tôi") {
           setBuild(resp?.data?.data || resp?.data || resp);
           return;
         } catch (err) {
-          console.warn("[usePcBuilder] Failed to sync quantity to server, fallback local state", err);
+          setError(err.response?.data?.message || "Không thể cập nhật số lượng linh kiện.");
+          return;
         }
       }
-      setBuild((current) => {
-        if (!current?.components?.[componentType]) return current;
-        const currentComponents = { ...current.components };
-        currentComponents[componentType] = {
-          ...currentComponents[componentType],
-          quantity: qty
-        };
-        const newTotal = Object.values(currentComponents).reduce((sum, item) => {
-          const unitPrice = Number(item.variant?.price || item.product?.price || item.price || 0);
-          const itemQty = Math.max(1, Number(item.quantity || 1));
-          return sum + unitPrice * itemQty;
-        }, 0);
-        return {
-          ...current,
-          components: currentComponents,
-          totalPrice: newTotal
-        };
-      });
     } else {
       setGuestBuild((current) => {
         if (!current?.components?.[componentType]) return current;
@@ -199,93 +184,34 @@ export function usePcBuilder(initialBuildName = "Cấu hình của tôi") {
     }
   };
 
-  const batchApplyComponents = useCallback(async (itemsList) => {
-    if (!Array.isArray(itemsList) || itemsList.length === 0) return;
+  const batchApplyComponents = useCallback(async (entries, requirements, acceptedTotal, auditQuote) => {
     setLoading(true);
     setError("");
+    setSuccess("");
     try {
+      if (!entries.length) throw new Error("Đề xuất chưa có linh kiện.");
       if (isAuthenticated) {
-        const currentBuild = await ensureBuild();
-        const currentComponents = { ...(currentBuild?.components || {}) };
-        itemsList.forEach(({ componentType, product, variant, quantity }) => {
-          if (componentType && product) {
-            const qty = Math.max(1, Number(quantity || product?.quantity || 1));
-            currentComponents[componentType] = { product, variant, quantity: qty };
-          }
-        });
-        const newTotal = Object.values(currentComponents).reduce((sum, item) => {
-          const vPrice = Number(item.variant?.price || item.product?.price || 0);
-          const qty = Math.max(1, Number(item.quantity || 1));
-          return sum + (vPrice > 0 ? vPrice : 1000000) * qty;
-        }, 0);
-        // Optimistic UI update first
-        setBuild({
-          ...(currentBuild || {}),
-          components: { ...currentComponents },
-          totalPrice: newTotal
-        });
-
-        // Persist items to Backend DB sequentially so F5 refresh & Share Build keep all items
-        if (currentBuild?.id) {
-          let latestServerBuild = null;
-          for (const entry of itemsList) {
-            const cType = entry?.componentType;
-            const vId = entry?.variant?.variant_id || entry?.variant?.id || entry?.product?.id;
-            const qty = Math.max(1, Number(entry?.quantity || entry?.product?.quantity || 1));
-            if (cType && vId) {
-              try {
-                const resp = await addBuildItem(currentBuild.id, {
-                  productVariantId: Number(vId),
-                  componentType: cType,
-                  quantity: qty
-                });
-                latestServerBuild = resp?.data?.data || resp?.data || resp;
-              } catch (syncErr) {
-                console.warn(`[usePcBuilder] Failed to sync ${cType} (sku=${vId}) to server:`, syncErr?.message || syncErr);
-              }
-            }
-          }
-          if (latestServerBuild?.id && Object.keys(latestServerBuild.components || {}).length > 0) {
-            setBuild((prev) => ({
-              ...latestServerBuild,
-              components: { ...(prev?.components || {}), ...(latestServerBuild.components || {}) }
-            }));
-          }
-        }
+        const items = entries.map(({ componentType, product, variant, quantity }) => ({
+          componentType, productId: Number(product.product_id ?? product.productId ?? product.id),
+          productVariantId: Number(variant.variant_id ?? variant.id),
+          expectedPrice: Number(variant.price), quantity: Number(quantity ?? 1)
+        }));
+        const response = await httpClient.put('/pc-builder/' + (build?.id || "current") + '/items', { name: buildName, items, requirements, acceptedTotal, auditQuote });
+        setBuild(response.data.data);
       } else {
-        const currentStore = getGuestPcBuildStore();
-        const activeId = currentStore.activeBuildId || "default";
-        const currentComponents = { ...(currentStore.builds[activeId]?.components || {}) };
-        itemsList.forEach(({ componentType, product, variant, quantity }) => {
-          if (componentType && product) {
-            const qty = Math.max(1, Number(quantity || product?.quantity || 1));
-            currentComponents[componentType] = { product, variant, quantity: qty };
-          }
-        });
-        const newTotal = Object.values(currentComponents).reduce((sum, item) => {
-          const vPrice = Number(item.variant?.price || item.product?.price || 0);
-          const qty = Math.max(1, Number(item.quantity || 1));
-          return sum + (vPrice > 0 ? vPrice : 1000000) * qty;
-        }, 0);
-        const saved = saveGuestBuild(
-          { components: currentComponents, totalPrice: newTotal },
-          buildName
-        );
-        setGuestBuild({
-          ...saved,
-          components: { ...currentComponents },
-          totalPrice: newTotal
-        });
-        setGuestBuildList(listGuestBuilds());
+        const components = Object.fromEntries(entries.map(entry => [entry.componentType, entry]));
+        const total = entries.reduce((sum, e) => sum + Number(e.variant.price) * (e.quantity ?? 1), 0);
+        persistGuestBuild(components, total);
       }
       setCompatibility(null);
-      showSuccess(`Đã nạp thành công ${itemsList.length} linh kiện vào cấu hình.`);
+      return true;
     } catch (err) {
-      handleError(err, "Không thể nạp danh sách linh kiện.");
+      if (!auditQuote) handleError(err, "Không thể lưu cấu hình đề xuất.");
+      throw err;
     } finally {
       setLoading(false);
     }
-  }, [isAuthenticated, ensureBuild, buildName, showSuccess, handleError]);
+  }, [isAuthenticated, build?.id, buildName, persistGuestBuild, handleError]);
 
   const removeComponent = async (componentType) => {
     setLoading(true);

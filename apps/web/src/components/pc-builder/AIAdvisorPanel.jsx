@@ -55,7 +55,7 @@ function RecommendedComponentCard({ comp, onViewProductDetail, onSelectSingleCom
       }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      title="🔍 Nhấn để xem chi tiết thông số, đánh giá & phân tích XAI hợp chuẩn"
+      title="🔍 Nhấn để xem chi tiết thông số, đối chiếu tương thích"
       style={{
         display: "flex",
         alignItems: "center",
@@ -129,7 +129,7 @@ export function AIAdvisorPanel({
   const [messages, setMessages] = useState([
     {
       role: "assistant",
-      text: "👋 Chào bạn! Tôi là Trợ Lý AI PC Mall. Tôi sẽ tự động phân tích và đưa ra cảnh báo kỹ thuật ngay khi bạn chọn linh kiện."
+      text: "👋 Chào bạn! Bạn có thể hỏi về cấu hình. Cảnh báo khi chọn linh kiện dựa trên thông số kỹ thuật."
     }
   ]);
   const [input, setInput] = useState("");
@@ -195,7 +195,7 @@ export function AIAdvisorPanel({
       if (!cooling || (!coolingName.includes("360") && !coolingName.includes("aio"))) {
         return {
           type: "warning",
-          title: "⚠️ AI Proactive Warning: CPU Flagship Tỏa Nhiệt Cao",
+          title: "⚠️ Lưu ý tản nhiệt cho bộ xử lý",
           text: `CPU ${cpu?.name || cpu?.productName || "Core i9/Ryzen 9"} tỏa nhiệt rất lớn (>250W). Gợi ý: Hãy chọn Tản nhiệt nước AIO 360mm để tránh tụt xung khi full load.`
         };
       }
@@ -206,7 +206,7 @@ export function AIAdvisorPanel({
       if (!psu || (!psuName.includes("850") && !psuName.includes("1000") && !psuName.includes("1200"))) {
         return {
           type: "warning",
-          title: "⚠️ AI Proactive Warning: GPU Đỉnh Bảng Cần PSU Lớn",
+          title: "⚠️ Lưu ý công suất nguồn cho card đồ họa",
           text: `Card đồ họa ${gpu?.name || gpu?.productName || "RTX 4090/4080"} yêu cầu Nguồn tối thiểu 850W-1000W chuẩn ATX 3.0 có cáp 12VHPWR cắm trực tiếp.`
         };
       }
@@ -216,7 +216,7 @@ export function AIAdvisorPanel({
     if (mbName.includes("ddr5") && ramName && !ramName.includes("ddr5")) {
       return {
         type: "error",
-        title: "🔴 AI Proactive Alert: Xung Đột Chuẩn RAM",
+        title: "🔴 Xung đột chuẩn RAM",
         text: "Mainboard hỗ trợ RAM DDR5 nhưng bạn vừa chọn RAM DDR4. Vui lòng đổi sang thanh RAM DDR5 để lắp vừa chân cắm."
       };
     }
@@ -226,7 +226,7 @@ export function AIAdvisorPanel({
       const firstBlocker = report.checks?.find((c) => c.severity === "BLOCKER");
       return {
         type: "error",
-        title: "⛔ AI Proactive Alert: Phát Hiện Lỗi Xung Đột Phân Cấp",
+        title: "⛔ Cần xem lại tương thích",
         text: firstBlocker?.explanation?.short || `Phát hiện ${report.summary.blockerCount} xung đột phần cứng nghiêm trọng cần khắc phục trước khi mua.`
       };
     }
@@ -235,7 +235,7 @@ export function AIAdvisorPanel({
     if (cpu && gpu) {
       return {
         type: "success",
-        title: "💡 AI Proactive Insight: Cân Bằng Cấu Hình",
+        title: "💡 Lưu ý cân bằng cấu hình",
         text: `Đã phối hợp CPU ${cpu.name || cpu.productName} + GPU ${gpu.name || gpu.productName}. Cấu hình rất cân bằng cho Gaming 1080p/2K và đồ họa!`
       };
     }
@@ -631,7 +631,7 @@ export function AIAdvisorPanel({
                 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px", paddingBottom: "6px", borderBottom: "1px solid #eff6ff" }}>
                     <span style={{ fontSize: "12px", fontWeight: "800", color: "#1d4ed8", display: "flex", alignItems: "center", gap: "6px" }}>
-                      🧩 Chi Tiết 8 Linh Kiện AI Xuất Cấu Hình
+                      🧩 Chi tiết linh kiện được đề xuất
                     </span>
                     <span style={{ fontSize: "11px", fontWeight: "800", color: "#059669", background: "#ecfdf5", padding: "2px 8px", borderRadius: "10px" }}>
                       {((m.structuredAdvice.totalPrice || 20000000) / 1000000).toFixed(1)} Trđ
@@ -772,7 +772,7 @@ export function AIAdvisorPanel({
             </div>
           </div>
         ))}
-        {loading && <div style={styles.typing}>🤖 AI đang suy nghĩ câu trả lời...</div>}
+        {loading && <div style={styles.typing}>🤖 Đang chuẩn bị câu trả lời...</div>}
       </div>
 
       {/* INPUT FORM */}

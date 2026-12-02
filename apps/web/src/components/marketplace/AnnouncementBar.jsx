@@ -38,13 +38,13 @@ export const ANNOUNCEMENT_ITEMS = [
   },
   {
     id: "ai-support",
-    badge: "AI 24/7",
+    badge: "PC BUILDER",
     badgeColor: "#8b5cf6",
     badgeBg: "rgba(139, 92, 246, 0.15)",
     icon: "✨",
-    fullText: "Trợ lý AI Gemini: Tự động kiểm tra tương thích & tư vấn tối ưu cấu hình 24/7",
-    shortText: "Trợ lý AI Gemini: Kiểm tra tương thích linh kiện 24/7",
-    miniText: "Tư vấn tương thích AI 24/7",
+    fullText: "Kiểm tra tương thích linh kiện và tư vấn cấu hình",
+    shortText: "Kiểm tra tương thích linh kiện",
+    miniText: "Tư vấn tương thích PC BUILDER",
     link: "/ai-chat",
   },
 ];

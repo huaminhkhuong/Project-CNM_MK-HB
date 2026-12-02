@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { formatCurrency, getItemPrice, getProductPrice, getProductName, getProductId } from "./pcBuilderUtils";
+import { formatCurrency, getProductPrice, getProductName, getProductId } from "./pcBuilderUtils";
 import { resolveProductImage } from "../../utils/productImage";
 import { streamAiResponse } from "../../utils/aiStreamClient";
 
@@ -38,7 +38,7 @@ function FormattedAuditReport({ text }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
       {lines.map((line, lIdx) => {
-        const trimmed = line.trim().replace(/^>\s*/, "");
+        const trimmed = line.trim();
         if (!trimmed) return <div key={lIdx} style={{ height: "4px" }} />;
 
         // Nhận diện và làm sạch ký tự #
@@ -124,13 +124,20 @@ export function AiBuildAuditModal({
   isOpen,
   onClose,
   currentBuild,
-  onApplyReplacement
+  onApplyReplacement,
+  onRefreshBuild,
+  requiresAuditQuote
 }) {
   const [activeTab, setActiveTab] = useState("audit"); // "audit" | "chat"
   const [isAuditing, setIsAuditing] = useState(false);
   const [streamedReport, setStreamedReport] = useState("");
   const [auditResult, setAuditResult] = useState(null);
   const [auditError, setAuditError] = useState(null);
+  const [applyingAlternative, setApplyingAlternative] = useState(null);
+  const [replacementError, setReplacementError] = useState(null);
+  const [refreshingQuote, setRefreshingQuote] = useState(false);
+  const [refreshCount, setRefreshCount] = useState(0);
+  const [reportKey, setReportKey] = useState(null);
 
   // Chat state
   const [chatMessages, setChatMessages] = useState([]);
@@ -144,33 +151,35 @@ export function AiBuildAuditModal({
   const rawItems = currentBuild?.items || [];
   const buildItems = Array.isArray(rawItems)
     ? rawItems
-    : Object.entries(rawItems).map(([type, comp]) => {
-        const resolvedPrice = getItemPrice(comp) || getProductPrice(comp?.product || comp);
-        return {
-          componentType: type,
-          ...(comp.product || comp),
-          variant: comp.variant || comp.ProductVariant || comp.productVariant || comp.sku,
-          quantity: comp.quantity || 1,
-          price: resolvedPrice
-        };
-      });
+    : Object.entries(rawItems).map(([type, comp]) => ({
+        componentType: type,
+        ...(comp.product || comp)
+      }));
 
   const totalPrice = Number(currentBuild?.totalPrice || buildItems.reduce((sum, i) => sum + (getProductPrice(i) || 0), 0));
   const targetBudget = Number(currentBuild?.targetBudget || currentBuild?.budget || 0);
   const useCase = currentBuild?.useCase || currentBuild?.purpose || "gaming";
   const resolution = currentBuild?.resolution || "1080p";
 
-  // Trigger Audit when modal opens
-  useEffect(() => {
-    if (isOpen && buildItems.length > 0 && !auditResult && !isAuditing) {
-      runAudit();
-    }
-  }, [isOpen, buildItems.length]);
+  const buildKey = JSON.stringify([currentBuild?.id, targetBudget, useCase, resolution,
+    buildItems.map(item => [item.componentType, item.variantId, item.quantity, item.unitPrice])]);
 
-  // Auto-scroll chat (không dùng smooth trong lúc streaming để loại bỏ giật/lag)
+  // Trigger Audit when modal opens or the selected configuration changes.
+  useEffect(() => {
+    if (isOpen && buildItems.length > 0) runAudit();
+    else if (isOpen) {
+      setAuditResult(null);
+      setStreamedReport("");
+      setIsAuditing(false);
+      setAuditError("Cấu hình hiện chưa có linh kiện để đánh giá.");
+    }
+    return () => abortControllerRef.current?.abort();
+  }, [isOpen, buildKey, refreshCount]);
+
+  // Auto-scroll chat
   useEffect(() => {
     if (activeTab === "chat" && chatBottomRef.current) {
-      chatBottomRef.current.scrollIntoView({ behavior: isChatStreaming ? "auto" : "smooth" });
+      chatBottomRef.current.scrollIntoView({ behavior: "smooth" });
     }
   }, [chatMessages, isChatStreaming, activeTab]);
 
@@ -185,17 +194,22 @@ export function AiBuildAuditModal({
     setStreamedReport("");
     setAuditResult(null);
     setAuditError(null);
+    setReplacementError(null);
 
     const formattedBuildItems = buildItems.map((item) => ({
       componentType: item.componentType || item.type,
+      variantId: item.variantId,
       productName: getProductName(item),
-      price: Number(item.price || getItemPrice(item) || getProductPrice(item) || 0),
+      unitPrice: (item.unitPrice ?? getProductPrice(item)),
+      price: (item.unitPrice ?? getProductPrice(item)) * (item.quantity || 1),
+      quantity: item.quantity || 1,
       specs: item.specs || item.product?.specs || {}
     }));
 
     await streamAiResponse(
       "/pc-builder/ai-audit-stream",
       {
+        buildId: requiresAuditQuote ? Number(currentBuild?.id) : undefined,
         buildItems: formattedBuildItems,
         targetBudget,
         useCase,
@@ -205,13 +219,11 @@ export function AiBuildAuditModal({
         signal: abortCtrl.signal,
         onChunk: (chunk) => {
           setStreamedReport((prev) => prev + chunk);
-          if (reportContainerRef.current) {
-            reportContainerRef.current.scrollTop = reportContainerRef.current.scrollHeight;
-          }
         },
         onDone: (result) => {
           setIsAuditing(false);
           setAuditResult(result);
+          setReportKey(buildKey);
         },
         onError: (err) => {
           setIsAuditing(false);
@@ -219,6 +231,34 @@ export function AiBuildAuditModal({
         }
       }
     );
+  };
+
+  const refreshReplacementQuote = async () => {
+    setRefreshingQuote(true);
+    try {
+      if (onRefreshBuild && !await onRefreshBuild()) throw new Error("Không thể tải lại cấu hình. Hãy thử cập nhật báo giá lần nữa.");
+      setRefreshCount(count => count + 1);
+    } catch (err) {
+      setReplacementError(error => error && { ...error, message: err.message });
+    } finally {
+      setRefreshingQuote(false);
+    }
+  };
+
+  const applyAuditAlternative = async (slot, product, price) => {
+    setApplyingAlternative(product.variantId);
+    setReplacementError(null);
+    try {
+      if (product.auditQuote?.expiresAt <= Date.now()) throw new Error("Báo giá đã hết hiệu lực. Hãy cập nhật báo giá.");
+      if (!await onApplyReplacement(slot, product, { variant_id: product.variantId, price, stock: product.stock })) {
+        throw new Error("Chưa thể áp dụng phương án. Hãy cập nhật báo giá.");
+      }
+    } catch (error) {
+      setReplacementError({ slot, variantId: product.variantId,
+        message: error.response?.data?.message || error.message || "Chưa thể áp dụng phương án. Hãy cập nhật báo giá." });
+    } finally {
+      setApplyingAlternative(null);
+    }
   };
 
   const handleSendMessage = async (customText = null) => {
@@ -234,7 +274,7 @@ export function AiBuildAuditModal({
     const formattedBuildItems = buildItems.map((item) => ({
       componentType: item.componentType || item.type,
       productName: getProductName(item),
-      price: Number(item.price || getItemPrice(item) || getProductPrice(item) || 0)
+      price: getProductPrice(item)
     }));
 
     let currentReply = "";
@@ -257,7 +297,7 @@ export function AiBuildAuditModal({
             const copy = [...prev];
             const last = copy[copy.length - 1];
             if (last && last.role === "assistant") {
-              copy[copy.length - 1] = { ...last, content: currentReply };
+              last.content = currentReply;
             }
             return copy;
           });
@@ -268,11 +308,8 @@ export function AiBuildAuditModal({
             const copy = [...prev];
             const last = copy[copy.length - 1];
             if (last && last.role === "assistant") {
-              copy[copy.length - 1] = {
-                ...last,
-                content: result.reply || currentReply,
-                replacements: result.replacements || []
-              };
+              last.content = result.reply || currentReply;
+              last.replacements = result.replacements || [];
             }
             return copy;
           });
@@ -283,10 +320,7 @@ export function AiBuildAuditModal({
             const copy = [...prev];
             const last = copy[copy.length - 1];
             if (last && last.role === "assistant") {
-              copy[copy.length - 1] = {
-                ...last,
-                content: `⚠️ Lỗi: ${err.message || "Kênh AI đang bận. Vui lòng thử lại sau ít giây."}`
-              };
+              last.content = `⚠️ Lỗi: ${err.message || "Kênh AI đang bận. Vui lòng thử lại sau ít giây."}`;
             }
             return copy;
           });
@@ -298,7 +332,7 @@ export function AiBuildAuditModal({
   if (!isOpen) return null;
 
   // Format Status Badge (Thân thiện, tích cực cho người dùng phổ thông)
-  const score = auditResult?.auditScore ?? 85;
+  const score = auditResult?.auditScore;
   const status = auditResult?.status ?? "GOOD";
   let statusBadgeBg = "#ecfdf5";
   let statusBadgeColor = "#059669";
@@ -378,7 +412,7 @@ export function AiBuildAuditModal({
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <h2 style={{ margin: 0, fontSize: "17px", fontWeight: 700, color: "#f8fafc" }}>
-                  Hội Đồng Thẩm Định Kỹ Thuật AI
+                  Đánh giá cấu hình
                 </h2>
                 <span
                   style={{
@@ -391,11 +425,11 @@ export function AiBuildAuditModal({
                     border: "1px solid #334155"
                   }}
                 >
-                  Hệ Thống Thẩm Định • Expert XAI
+                  Phân tích bằng mô hình
                 </span>
               </div>
               <p style={{ margin: "2px 0 0 0", fontSize: "12px", color: "#94a3b8" }}>
-                Đánh giá không thiên vị, bóc tách nghẽn cổ chai và phát hiện linh kiện rủi ro
+                Xem phân tích và các phương án điều chỉnh cấu hình.
               </p>
             </div>
           </div>
@@ -512,7 +546,7 @@ export function AiBuildAuditModal({
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <span
+            {Number.isFinite(score) && <span
               style={{
                 backgroundColor: statusBadgeBg,
                 color: statusBadgeColor,
@@ -529,11 +563,11 @@ export function AiBuildAuditModal({
               <span>{score}/100</span>
               <span>•</span>
               <span>{statusBadgeText}</span>
-            </span>
+            </span>}
 
             <button
-              onClick={runAudit}
-              disabled={isAuditing}
+              onClick={replacementError ? refreshReplacementQuote : runAudit}
+              disabled={isAuditing || refreshingQuote || applyingAlternative !== null || buildItems.length === 0}
               style={{
                 padding: "6px 12px",
                 backgroundColor: "#ffffff",
@@ -605,6 +639,41 @@ export function AiBuildAuditModal({
                 </div>
               )}
 
+              {/* BÁO CÁO TOÀN DIỆN MARKDOWN TỪ AI */}
+              <div
+                style={{
+                  backgroundColor: "#f8fafc",
+                  borderRadius: "12px",
+                  padding: "20px",
+                  border: "1px solid #e2e8f0"
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "14px" }}>
+                  <span style={{ fontSize: "18px" }}>📜</span>
+                  <h4 style={{ margin: 0, fontSize: "15px", fontWeight: 700, color: "#0f172a" }}>
+                    Nhận xét cấu hình
+                  </h4>
+                </div>
+
+                <div>
+                  <FormattedAuditReport text={auditResult?.report || streamedReport || (isAuditing ? "Đang chờ mô hình phân tích…" : "")} />
+                  {auditResult?.summary && <section>
+                    <h4>Tổng kết đánh giá kỹ thuật</h4>
+                    <p>{auditResult.summary}</p>
+                  </section>}
+                </div>
+              </div>
+              <details className="builder-audit-items">
+                <summary>Linh kiện đang dùng và giá</summary>
+                <ul>{buildItems.map(item => {
+                  const quantity = item.quantity || 1;
+                  const price = item.unitPrice ?? getProductPrice(item);
+                  return <li key={item.componentType}>
+                    <span>{getProductName(item)}{quantity > 1 && " × " + quantity}</span>
+                    <strong>{formatCurrency(price * quantity)} ₫</strong>
+                  </li>;
+                })}</ul>
+              </details>
               {/* ⚠️ PHẦN ĐỀ XUẤT THAY THẾ LINH KIỆN NẾU BỊ ĐÁNH GIÁ XẤU (ACTIONABLE REPLACEMENTS) */}
               {issues.length > 0 && (
                 <div
@@ -618,11 +687,11 @@ export function AiBuildAuditModal({
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "12px" }}>
                     <span style={{ fontSize: "20px" }}>🚨</span>
                     <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 700, color: "#9a3412" }}>
-                      Phát hiện {issues.length} điểm nghẽn / linh kiện không tối ưu cần thay thế
+                      {issues.length} gợi ý điều chỉnh linh kiện
                     </h3>
                   </div>
                   <p style={{ margin: "0 0 16px 0", fontSize: "13px", color: "#7c2d12" }}>
-                    Dựa trên đánh giá nghiêm khắc của AI, hệ thống đã tự động lọc các linh kiện trong kho hàng PC Mall khớp với tiêu chuẩn kỹ thuật khuyến nghị:
+                    Các phương án dưới đây được lọc từ danh mục sản phẩm theo tiêu chí của báo cáo.
                   </p>
 
                   <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -631,6 +700,9 @@ export function AiBuildAuditModal({
                       const label = COMPONENT_LABELS[issue.componentType] || issue.componentType.toUpperCase();
                       const isHigh = issue.severity === "high";
 
+                      const current = buildItems.find(item => item.componentType === issue.componentType);
+                      const unitPrice = current?.unitPrice ?? (current ? getProductPrice(current) : 0);
+                      const currentQuantity = current?.quantity || 1;
                       return (
                         <div
                           key={idx}
@@ -657,10 +729,14 @@ export function AiBuildAuditModal({
                                 borderRadius: "4px"
                               }}
                             >
-                              {isHigh ? "MỨC ĐỘ NGUY HIỂM CAO" : "MỨC ĐỘ CẦN LƯU Ý"}
+                              {isHigh ? "ƯU TIÊN XEM XÉT" : "CẦN LƯU Ý"}
                             </span>
                           </div>
 
+                          {current && <p style={{ margin: "0 0 8px", fontSize: 13, color: "#475569" }}>
+                            Giá đang chọn <strong>{formatCurrency(unitPrice * currentQuantity)} ₫</strong>
+                            {currentQuantity > 1 && " · " + currentQuantity + " × " + formatCurrency(unitPrice) + " ₫"}
+                          </p>}
                           <div style={{ fontSize: "13px", color: "#475569", lineHeight: "1.5", marginBottom: "8px" }}>
                             <strong style={{ color: "#b91c1c" }}>Nguyên nhân: </strong>
                             {issue.problem}
@@ -682,11 +758,20 @@ export function AiBuildAuditModal({
                             </div>
                           )}
 
+                          {issue.keepCurrentBoard && (
+                            <details style={{ padding: "10px 12px", marginBottom: "12px", borderRadius: "8px", backgroundColor: "#f0f9ff", color: "#0f3e5c", fontSize: "13px" }}>
+                              <summary style={{ cursor: "pointer", fontWeight: 700 }}>Giữ bo hiện tại và xác nhận BIOS</summary>
+                              <p>{issue.keepCurrentBoard.detail}</p>
+                              <p>{issue.keepCurrentBoard.guidance}</p>
+                              <strong>Chênh lệch giá linh kiện 0 ₫</strong>
+                            </details>
+                          )}
+
                           {/* DANH SÁCH LINH KIỆN THẬT ĐƯỢC TỰ ĐỘNG LỌC TỪ KHO HÀNG */}
                           {issue.suggestedProducts && issue.suggestedProducts.length > 0 ? (
                             <div>
                               <div style={{ fontSize: "12px", fontWeight: 700, color: "#334155", marginBottom: "8px" }}>
-                                📦 Linh kiện trong kho hàng khớp tiêu chuẩn trên (Nhấp để đổi ngay):
+                                Phương án thay thế trong kho
                               </div>
                               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "10px" }}>
                                 {issue.suggestedProducts.map((prod) => {
@@ -694,6 +779,10 @@ export function AiBuildAuditModal({
                                   const pName = getProductName(prod);
                                   const pId = getProductId(prod);
                                   const imgSrc = resolveProductImage(prod);
+                                  const difference = prod.priceDifference ?? (pPrice * (prod.quantity || 1) - unitPrice * currentQuantity);
+                                  const alternativeTotal = prod.newTotal ?? totalPrice + difference;
+                                  const failedQuote = replacementError?.slot === issue.componentType && replacementError.variantId === prod.variantId;
+                                  const needsRefresh = failedQuote || (requiresAuditQuote && !prod.auditQuote);
 
                                   return (
                                     <div
@@ -739,21 +828,24 @@ export function AiBuildAuditModal({
                                             {pName}
                                           </div>
                                           <div style={{ fontSize: "13px", fontWeight: 700, color: "#2563eb", marginTop: "2px" }}>
-                                            {formatCurrency(pPrice)}đ
+                                            {formatCurrency(pPrice * (prod.quantity || 1))} ₫
+                                            {prod.quantity > 1 && <small> · {prod.quantity} × {formatCurrency(pPrice)} ₫</small>}
+                                          </div>
+                                          <div style={{ fontSize: "12px", color: "#475569", marginTop: "4px" }}>
+                                            {difference === 0 ? "Giữ nguyên giá" :
+                                              `${difference > 0 ? "Thêm" : "Tiết kiệm"} ${formatCurrency(Math.abs(difference))} ₫`}
+                                            {" · Tổng bộ "}{formatCurrency(alternativeTotal)} ₫
                                           </div>
                                         </div>
                                       </div>
+                                      {prod.comparison && <small>{prod.comparison}</small>}
+                                      {prod.condition && <small style={{ color: "#92400e" }}>{prod.condition}</small>}
+                                      {failedQuote && <small role="alert" style={{ color: "#b91c1c" }}>{replacementError.message}</small>}
 
                                       <button
-                                        onClick={() => {
-                                          if (onApplyReplacement) {
-                                            onApplyReplacement(issue.componentType, prod, {
-                                              variant_id: prod.variantId || prod.id,
-                                              price: pPrice,
-                                              stock: prod.stock || 10
-                                            });
-                                          }
-                                        }}
+                                        disabled={applyingAlternative !== null || refreshingQuote || reportKey !== buildKey ||
+                                          (!needsRefresh && (replacementError !== null || !onApplyReplacement))}
+                                        onClick={() => needsRefresh ? refreshReplacementQuote() : applyAuditAlternative(issue.componentType, prod, pPrice)}
                                         style={{
                                           width: "100%",
                                           padding: "6px 10px",
@@ -770,8 +862,10 @@ export function AiBuildAuditModal({
                                           gap: "6px"
                                         }}
                                       >
-                                        <span>🔄</span>
-                                        <span>Đổi Sang Linh Kiện Này</span>
+                                        <span>{needsRefresh ? (refreshingQuote ? "Đang cập nhật…" : "Cập nhật báo giá") :
+                                          applyingAlternative === prod.variantId ? "Đang áp dụng…" : prod.overBudget > 0
+                                          ? `Áp dụng · Vượt ${formatCurrency(prod.overBudget)} ₫`
+                                          : "Áp dụng phương án này"}</span>
                                       </button>
                                     </div>
                                   );
@@ -780,7 +874,7 @@ export function AiBuildAuditModal({
                             </div>
                           ) : (
                             <div style={{ fontSize: "12px", color: "#64748b", fontStyle: "italic" }}>
-                              (Hiện không có linh kiện sẵn hàng khớp 100% tiêu chí trên, bạn có thể tham khảo mục khác trong cửa hàng).
+                              Chưa có phương án thay thế đã xác minh cho cấu hình này.
                             </div>
                           )}
                         </div>
@@ -790,26 +884,6 @@ export function AiBuildAuditModal({
                 </div>
               )}
 
-              {/* BÁO CÁO TOÀN DIỆN MARKDOWN TỪ AI */}
-              <div
-                style={{
-                  backgroundColor: "#f8fafc",
-                  borderRadius: "12px",
-                  padding: "20px",
-                  border: "1px solid #e2e8f0"
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "14px" }}>
-                  <span style={{ fontSize: "18px" }}>📜</span>
-                  <h4 style={{ margin: 0, fontSize: "15px", fontWeight: 700, color: "#0f172a" }}>
-                    Biên Bản Giám Định Chi Tiết Của AI
-                  </h4>
-                </div>
-
-                <div>
-                  <FormattedAuditReport text={streamedReport || "Đang tải biên bản giám định..."} />
-                </div>
-              </div>
             </div>
           ) : (
             /* TAB 2: CHAT TRỰC TIẾP VỚI AI VỀ BUILD */
@@ -904,13 +978,8 @@ export function AiBuildAuditModal({
                         {/* Formatted chat display without stray # */}
                         {isUser ? (
                           msg.content
-                        ) : msg.content ? (
-                          <FormattedAuditReport text={msg.content} />
                         ) : (
-                          <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#2563eb", fontSize: "13px", fontWeight: 600 }}>
-                            <span style={{ display: "inline-block", animation: "spin 1s linear infinite" }}>⚡</span>
-                            <span>Kỹ sư AI đang phân tích cấu hình của bạn...</span>
-                          </div>
+                          <FormattedAuditReport text={msg.content || (isChatStreaming ? "..." : "")} />
                         )}
 
                         {/* REPLACEMENT CARDS IN CHAT */}

@@ -1,11 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import {
   getSelectedProduct,
-  getProductName,
-  getProductBrand,
-  findSpec,
-  normalizeText,
-  parseNumber
+  findSpec
 } from "./pcBuilderUtils";
 import { SPEC_ALIASES } from "./pcBuilderConstants";
 
@@ -52,7 +48,7 @@ export function XAIExplanationDrawer({
   const isPendingCheck = (c) => {
     if (c.applicable === false) return true;
     const d = (c.detail || "").toLowerCase();
-    return d.includes("chưa được chọn") || d.includes("chưa chọn") || d.includes("chưa có");
+    return /need .*specs|thiếu thông số/.test(d) || d.includes("chưa được chọn") || d.includes("chưa chọn") || d.includes("chưa có");
   };
 
   // Khử trùng lặp và gom nhóm các luật xung đột cùng loại
@@ -140,7 +136,7 @@ export function XAIExplanationDrawer({
     return dedupedChecks; // 'all'
   })();
 
-  const selectedCount = summary.selectedCount || Object.values(selectedItems || {}).filter(item => Boolean(getSelectedProduct(item)?.id || getSelectedProduct(item)?.product_id)).length || 3;
+  const selectedCount = summary.selectedCount ?? Object.values(selectedItems).filter(Boolean).length;
   const isCompleteBuild = Boolean(summary.isCompleteBuild) || selectedCount >= 8;
 
   // Clean raw tags [COMP-001] from short text for display
@@ -180,8 +176,8 @@ export function XAIExplanationDrawer({
             </div>
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <h2 style={styles.title}>Trợ Lý Tri Thức Phần Cứng (XAI)</h2>
-                <span style={styles.versionBadge}>v2.5 AI Engine</span>
+                <h2 style={styles.title}>Kiểm tra tương thích</h2>
+
               </div>
               <p style={styles.subtitle}>
                 Chẩn đoán tương thích vật lý, logic dòng điện và xung đột linh kiện tự động
@@ -196,7 +192,7 @@ export function XAIExplanationDrawer({
           <div style={styles.loadingContainer}>
             <div style={styles.spinner} />
             <p style={{ marginTop: "16px", color: "#38bdf8", fontWeight: "700", fontSize: "14px" }}>
-              ⚡ AI Engine đang phân tích tương thích các linh kiện đã chọn...
+              Đang đối chiếu thông số linh kiện…
             </p>
           </div>
         ) : !xaiReport || !xaiReport.checks || xaiReport.checks.length === 0 ? (
@@ -206,7 +202,7 @@ export function XAIExplanationDrawer({
               Chưa có dữ liệu kiểm tra tương thích
             </h3>
             <p style={{ margin: "0 0 24px 0", color: isDark ? "#94a3b8" : "#64748b", fontSize: "14px", lineHeight: "1.6", maxWidth: "380px" }}>
-              Hãy chọn thêm ít nhất 2 linh kiện để AI tiến hành kiểm tra tương thích socket, RAM, nguồn điện và kích thước.
+              Hãy chọn thêm ít nhất 2 linh kiện để hệ thống kiểm tra tương thích socket, RAM, nguồn điện và kích thước.
             </p>
             {onRecheck && (
               <button style={styles.recheckMainBtn} onClick={onRecheck}>
@@ -344,7 +340,7 @@ export function XAIExplanationDrawer({
                     : isWarn
                     ? { label: "⚠️ CẦN LƯU Ý", bg: "#f59e0b", color: "#ffffff" }
                     : isPending
-                    ? { label: "⏳ CHỜ CHỌN", bg: isDark ? "#1e293b" : "#f1f5f9", color: isDark ? "#94a3b8" : "#64748b" }
+                    ? { label: "⏳ CHỜ DỮ LIỆU", bg: isDark ? "#1e293b" : "#f1f5f9", color: isDark ? "#94a3b8" : "#64748b" }
                     : { label: "✅ TƯƠNG THÍCH", bg: "#10b981", color: "#ffffff" };
 
                   const clashData = !isPending && !item.ok ? extractClashData(item, selectedItems) : null;
@@ -409,7 +405,7 @@ export function XAIExplanationDrawer({
                       {/* ── CARD BODY EXPLANATION ──────────────────────────── */}
                       <p style={{ ...styles.checkLongText, color: isDark ? "#cbd5e1" : "#334155" }}>
                         {isPending
-                          ? `Quy tắc này sẽ tự động kiểm tra ngay khi bạn chọn thêm linh kiện liên quan (${item.detail || item.key}).`
+                          ? "Cần có đủ linh kiện và thông số liên quan để đối chiếu."
                           : cleanLongText(exp.long || item.detail || "Đã kiểm tra tương thích kỹ thuật.")}
                       </p>
 
@@ -438,7 +434,7 @@ export function XAIExplanationDrawer({
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <span style={{ fontSize: "16px" }}>🛡️</span>
                 <span style={{ fontSize: "12.5px", color: isDark ? "#94a3b8" : "#64748b" }}>
-                  Bảo chứng tương thích bởi <strong>AI PC Mall Engine</strong>
+                  Kết quả đối chiếu theo thông số và quy tắc kỹ thuật
                 </span>
               </div>
               <button style={styles.doneBtn} onClick={onClose}>Đã hiểu</button>
@@ -455,13 +451,14 @@ export function XAIExplanationDrawer({
  */
 function VisualSpecClashBox({ clashData, isDark, onNavigateComponent }) {
   if (!clashData) return null;
-  const { left, operator, operatorLabel, right, quickActions } = clashData;
+  const { left, operator, operatorLabel, right, quickActions, ok } = clashData;
+  const accent = ok ? "#087653" : "#c52c38";
 
   return (
     <div style={styles.clashBox(isDark)}>
       <div style={styles.clashBoxHeader(isDark)}>
         <span style={{ fontSize: "10.5px", fontWeight: "800", letterSpacing: "0.5px", color: isDark ? "#94a3b8" : "#64748b", textTransform: "uppercase" }}>
-          ⚡ ĐỐI CHIẾU THÔNG SỐ TRỰC TIẾP (HARDWARE SPEC CLASH)
+          Đối chiếu thông số linh kiện
         </span>
       </div>
 
@@ -485,10 +482,10 @@ function VisualSpecClashBox({ clashData, isDark, onNavigateComponent }) {
 
         {/* CLASH DIVIDER */}
         <div style={styles.clashDivider(isDark)}>
-          <div style={styles.clashIconCircle}>
+          <div style={{ ...styles.clashIconCircle, backgroundColor: accent }}>
             <span style={{ fontSize: "15px", fontWeight: "900" }}>{operator}</span>
           </div>
-          <span style={styles.clashDividerText}>
+          <span style={{ ...styles.clashDividerText, color: accent }}>
             {operatorLabel}
           </span>
         </div>
@@ -540,250 +537,50 @@ function VisualSpecClashBox({ clashData, isDark, onNavigateComponent }) {
  * Trích xuất dữ liệu đối chiếu thông số cho Clash Box
  */
 function extractClashData(item, selectedItems) {
-  const k = (item.key || "").toLowerCase();
-  const short = (item.explanation?.short || "").toLowerCase();
-  const detail = (item.detail || "").toLowerCase();
-  const long = (item.explanation?.long || "").toLowerCase();
-
-  // 1. Socket CPU <-> Mainboard
-  if (k === "socket" || short.includes("socket") || detail.includes("socket") || long.includes("socket")) {
-    const cpuProduct = getSelectedProduct(selectedItems?.cpu);
-    const mbProduct = getSelectedProduct(selectedItems?.mainboard);
-    const cpuName = getProductName(cpuProduct) || "Intel Core i5-14400F";
-    const mbName = getProductName(mbProduct) || "MSI MAG B650M MORTAR WIFI";
-
-    // Extract socket specs
-    let cpuSocket = findSpec(cpuProduct, SPEC_ALIASES.socket);
-    if (!cpuSocket) {
-      if (/1700/i.test(cpuName) || /12\d{2}|13\d{2}|14\d{2}/.test(cpuName)) cpuSocket = "LGA1700";
-      else if (/am5/i.test(cpuName) || /7\d{3}|8\d{3}|9\d{3}/.test(cpuName)) cpuSocket = "AM5";
-      else if (/am4/i.test(cpuName) || /3\d{3}|4\d{3}|5\d{3}/.test(cpuName)) cpuSocket = "AM4";
-      else if (/1200/i.test(cpuName) || /10\d{2}|11\d{2}/.test(cpuName)) cpuSocket = "LGA1200";
-    }
-
-    let mbSocket = findSpec(mbProduct, SPEC_ALIASES.socket);
-    if (!mbSocket) {
-      if (/b650|x670|a620|b850|x870/i.test(mbName) || /am5/i.test(mbName)) mbSocket = "AM5";
-      else if (/b760|z790|h610|b660|z690/i.test(mbName) || /1700/i.test(mbName)) mbSocket = "LGA1700";
-      else if (/b550|b450|x570|a520/i.test(mbName) || /am4/i.test(mbName)) mbSocket = "AM4";
-      else if (/b460|b560|z490|z590/i.test(mbName) || /1200/i.test(mbName)) mbSocket = "LGA1200";
-    }
-
-    if (!cpuSocket || !mbSocket) {
-      const match = (item.detail || "").match(/socket\s*([A-Za-z0-9]+).*?socket\s*([A-Za-z0-9]+)/i) ||
-                    (item.detail || "").match(/([A-Za-z0-9]+)\s*\/\s*([A-Za-z0-9]+)/);
-      if (match) {
-        if (!cpuSocket) cpuSocket = match[1];
-        if (!mbSocket) mbSocket = match[2];
-      }
-    }
-
-    return {
-      type: "socket",
-      left: {
-        category: "cpu",
-        label: "Vi xử lý (CPU)",
-        name: cpuName,
-        specName: "Chuẩn Socket",
-        specValue: cpuSocket || "LGA1700",
-        brandColor: cpuName.toLowerCase().includes("intel") ? "#0284c7" : "#ef4444",
-        icon: "🧩"
-      },
-      operator: "≠",
-      operatorLabel: "KHÁC CHÂN CẮM",
-      right: {
-        category: "mainboard",
-        label: "Bo mạch chủ (Mainboard)",
-        name: mbName,
-        specName: "Khe cắm bo mạch",
-        specValue: mbSocket || "AM5",
-        brandColor: mbName.toLowerCase().includes("amd") || /b650|am5/i.test(mbName) ? "#ef4444" : "#0284c7",
-        icon: "🔌"
-      },
-      quickActions: [
-        {
-          label: `🔄 Đổi Mainboard (chuẩn ${cpuSocket || "LGA1700"})`,
-          targetCategory: "mainboard",
-          primary: true
-        },
-        {
-          label: `🔄 Đổi CPU (chuẩn ${mbSocket || "AM5"})`,
-          targetCategory: "cpu",
-          primary: false
-        }
-      ]
-    };
+  const detail = item.detail || "";
+  const ok = item.ok === true;
+  function side(category, label, specName, specValue, icon, brandColor) {
+    const selected = selectedItems[category];
+    const product = getSelectedProduct(selected);
+    const name = product.name || product.product_name || product.productName || selected?.name || label;
+    return { category, label, name, specName, specValue, icon, brandColor };
   }
 
-  // 2. RAM <-> Mainboard Type
-  if (k === "ram" || short.includes("ram") || detail.includes("ddr") || long.includes("ddr")) {
-    const ramProduct = getSelectedProduct(selectedItems?.ram);
-    const mbProduct = getSelectedProduct(selectedItems?.mainboard);
-    const ramName = getProductName(ramProduct) || "Bộ nhớ RAM";
-    const mbName = getProductName(mbProduct) || "Bo mạch chủ";
-
-    let ramType = findSpec(ramProduct, SPEC_ALIASES.ramType) || (/ddr5/i.test(ramName) ? "DDR5" : "DDR4");
-    let mbRam = findSpec(mbProduct, SPEC_ALIASES.ramType) || (/ddr5/i.test(mbName) ? "DDR5" : "DDR4");
-
-    return {
-      type: "ram",
-      left: {
-        category: "ram",
-        label: "Bộ nhớ RAM",
-        name: ramName,
-        specName: "Thế hệ RAM",
-        specValue: ramType,
-        brandColor: "#8b5cf6",
-        icon: "🧠"
-      },
-      operator: "≠",
-      operatorLabel: "KHÁC THẾ HỆ RAM",
-      right: {
-        category: "mainboard",
-        label: "Bo mạch chủ",
-        name: mbName,
-        specName: "Chuẩn khe RAM",
-        specValue: mbRam,
-        brandColor: "#0284c7",
-        icon: "🔌"
-      },
-      quickActions: [
-        {
-          label: `🔄 Đổi RAM (chuẩn ${mbRam})`,
-          targetCategory: "ram",
-          primary: true
-        },
-        {
-          label: `🔄 Đổi Mainboard (hỗ trợ ${ramType})`,
-          targetCategory: "mainboard",
-          primary: false
-        }
-      ]
-    };
+  function comparison(left, right, passLabel, failLabel, symbols, actions) {
+    if (!left.specValue || !right.specValue) return null;
+    return { left, right, ok, operator: ok ? symbols[0] : symbols[1],
+      operatorLabel: ok ? passLabel : failLabel, quickActions: ok ? [] : actions };
   }
 
-  // 3. GPU Length <-> Case Clearance
-  if (k.includes("gpu_clearance") || short.includes("chiều dài gpu") || detail.includes("clearance")) {
-    const gpuProduct = getSelectedProduct(selectedItems?.gpu);
-    const caseProduct = getSelectedProduct(selectedItems?.case);
-    const gpuName = getProductName(gpuProduct) || "Card đồ họa (VGA)";
-    const caseName = getProductName(caseProduct) || "Vỏ thùng máy (Case)";
-
-    const gpuLength = parseNumber(findSpec(gpuProduct, SPEC_ALIASES.gpuLength), 330);
-    const caseClearance = parseNumber(findSpec(caseProduct, SPEC_ALIASES.caseGpuClearance), 300);
-
-    return {
-      type: "gpu_clearance",
-      left: {
-        category: "gpu",
-        label: "Card màn hình (VGA)",
-        name: gpuName,
-        specName: "Chiều dài GPU",
-        specValue: `${gpuLength} mm`,
-        brandColor: "#10b981",
-        icon: "🎮"
-      },
-      operator: ">",
-      operatorLabel: "DÀI HƠN KHOANG CASE",
-      right: {
-        category: "case",
-        label: "Vỏ máy tính (Case)",
-        name: caseName,
-        specName: "Không gian tối đa",
-        specValue: `${caseClearance} mm`,
-        brandColor: "#f59e0b",
-        icon: "📦"
-      },
-      quickActions: [
-        {
-          label: `🔄 Đổi Vỏ Case (Clearance ≥ ${gpuLength}mm)`,
-          targetCategory: "case",
-          primary: true
-        },
-        {
-          label: "🔄 Đổi Card VGA nhỏ hơn",
-          targetCategory: "gpu",
-          primary: false
-        }
-      ]
-    };
+  if (item.key === "socket" || item.key === "ram") {
+    const socket = item.key === "socket";
+    const type = socket ? "cpu" : "ram";
+    const aliases = socket ? SPEC_ALIASES.socket : SPEC_ALIASES.ramType;
+    const pair = socket ? detail.match(/^\s*(LGA\s*\d+|AM\d+|TR[\w-]+)\s*\/\s*(LGA\s*\d+|AM\d+|TR[\w-]+)\s*$/i)
+      : detail.match(/^\s*(DDR\d+)\s*\/\s*(DDR\d+)\s*$/i);
+    const left = side(type, socket ? "Vi xử lý (CPU)" : "Bộ nhớ RAM", socket ? "Chân cắm" : "Thế hệ RAM",
+      pair?.[1] || findSpec(getSelectedProduct(selectedItems[type]), aliases), socket ? "🧩" : "🧠", "#7156a0");
+    const right = side("mainboard", "Bo mạch chủ", socket ? "Chân cắm" : "Chuẩn khe RAM",
+      pair?.[2] || findSpec(getSelectedProduct(selectedItems.mainboard), aliases), "🔌", "#0284c7");
+    const conflict = left.specValue?.toLowerCase() === right.specValue?.toLowerCase();
+    return comparison(left, right, socket ? "Cùng chân cắm" : "Cùng chuẩn RAM",
+      conflict ? "Cần kiểm tra" : socket ? "Khác chân cắm" : "Khác thế hệ RAM", ["✓", conflict ? "!" : "≠"],
+      [{ label: "Đổi " + left.label, targetCategory: type }, { label: "Đổi bo mạch chủ", targetCategory: "mainboard" }]);
   }
-
-  // 4. PSU Wattage
-  if (k === "psu" || short.includes("công suất") || detail.includes("watt") || long.includes("watt")) {
-    const psuProduct = getSelectedProduct(selectedItems?.psu);
-    const psuName = getProductName(psuProduct) || "Nguồn máy tính (PSU)";
-    const psuWatt = parseNumber(findSpec(psuProduct, SPEC_ALIASES.psuWattage), 500);
-
-    return {
-      type: "psu",
-      left: {
-        category: "psu",
-        label: "Tổng nhu cầu dàn máy",
-        name: "Yêu cầu ước tính theo CPU & GPU",
-        specName: "Công suất khuyên dùng",
-        specValue: "650W+",
-        brandColor: "#ef4444",
-        icon: "⚡"
-      },
-      operator: ">",
-      operatorLabel: "THIẾU CÔNG SUẤT NGUỒN",
-      right: {
-        category: "psu",
-        label: "Nguồn đã chọn (PSU)",
-        name: psuName,
-        specName: "Công suất định mức",
-        specValue: `${psuWatt} W`,
-        brandColor: "#f59e0b",
-        icon: "🔋"
-      },
-      quickActions: [
-        {
-          label: "🔄 Nâng cấp Nguồn (PSU) ≥ 650W",
-          targetCategory: "psu",
-          primary: true
-        }
-      ]
-    };
+  if (item.key === "gpu_clearance") {
+    const pair = detail.match(/GPU\s+(\d+)\s*mm\s*\/\s*giới hạn case\s+(\d+)\s*mm/i);
+    if (!pair) return null;
+    return comparison(side("gpu", "Card đồ họa", "Chiều dài", pair[1] + " mm", "🎮", "#087653"),
+      side("case", "Vỏ máy", "Khoảng trống", pair[2] + " mm", "📦", "#936118"),
+      "Đủ chỗ", "Vượt giới hạn", ["≤", ">"], [{ label: "Đổi vỏ máy", targetCategory: "case" }]);
   }
-
-  // 5. Cooling requirement
-  if (k.includes("cooling_required") || detail.includes("tản nhiệt riêng")) {
-    const cpuProduct = getSelectedProduct(selectedItems?.cpu);
-    const cpuName = getProductName(cpuProduct) || "CPU Đã chọn";
-
-    return {
-      type: "cooling_required",
-      left: {
-        category: "cpu",
-        label: "Vi xử lý (CPU)",
-        name: cpuName,
-        specName: "Đặc điểm làm mát",
-        specValue: "Không kèm quạt stock",
-        brandColor: "#0284c7",
-        icon: "🖥"
-      },
-      operator: "➜",
-      operatorLabel: "CẦN TẢN RỜI",
-      right: {
-        category: "cooling",
-        label: "Tản nhiệt (Cooling)",
-        name: "Chưa chọn tản nhiệt",
-        specName: "Khuyến nghị",
-        specValue: "Tản khí / Tản AIO",
-        brandColor: "#06b6d4",
-        icon: "❄️"
-      },
-      quickActions: [
-        {
-          label: "❄️ Chọn Tản Nhiệt CPU ngay (Bước 9)",
-          targetCategory: "cooling",
-          primary: true
-        }
-      ]
-    };
+  if (item.key === "psu") {
+    const pair = detail.match(/(\d+)W nguồn \/ công suất yêu cầu ước tính (\d+)W/i);
+    if (!pair) return null;
+    return comparison({ label: "Nhu cầu của bộ máy", name: "Công suất ước tính", specName: "Cần", specValue: pair[2] + " W", icon: "⚡", brandColor: "#936118" },
+      side("psu", "Bộ nguồn", "Công suất", pair[1] + " W", "🔋", "#087653"),
+      "Đủ công suất", "Thiếu công suất", ["≤", ">"], [{ label: "Đổi bộ nguồn", targetCategory: "psu" }]);
   }
-
   return null;
 }
 
@@ -1156,7 +953,6 @@ const styles = {
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    boxShadow: "0 2px 8px rgba(239, 68, 68, 0.4)",
     marginBottom: "4px"
   },
   clashDividerText: {

@@ -3843,3 +3843,17 @@ button, a, [role="button"], select, input[type="submit"], input[type="button"] {
 input[type="text"], input[type="search"], input[type="number"], input[type="password"], textarea {
   cursor: text;
 }
+
+.market-header__row { max-width: 1280px; min-height: 64px; margin: auto; padding: 0 20px; display: flex; align-items: center; gap: 16px; }
+.market-header__links, .market-header__actions { display: flex; align-items: center; gap: 2px; }
+.market-header__actions { gap: 10px; }
+.market-header__spacer { flex: 1; }
+.market-header__search { width: 200px; }
+@media (max-width: 1120px) {
+  .market-header__row { display: grid; grid-template-columns: auto minmax(0,1fr); padding: 7px 12px 5px; gap: 5px 12px; }
+  .market-header__spacer { display: none; }
+  .market-header__links { grid-column: 1 / -1; grid-row: 2; overflow-x: auto; scrollbar-width: thin; }
+  .market-header__actions { grid-column: 2; grid-row: 1; justify-content: flex-end; flex-wrap: wrap; gap: 5px; }
+  .market-header__search { flex: 1 1 70px; min-width: 0; max-width: 200px; }
+  .market-header__search input { width: 100%; min-width: 0; }
+}

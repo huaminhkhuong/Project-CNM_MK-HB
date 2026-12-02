@@ -20,18 +20,15 @@ export async function getAiBuildAdvice(buildId, payload) {
   return response.data;
 }
 
-export async function sendAiFeedback(payload) {
-  const response = await httpClient.post("/ai/feedback", payload);
-  return response.data;
-}
-
-export async function getAiBuilderQuestions(purpose = "gaming", step = 1, budget = 20000000, previousAnswers = null) {
+export async function getAiBuilderQuestions(purpose = "gaming", step = 1, budget = 20000000, previousAnswers = null, personalized = false, previousDomain) {
   const response = await httpClient.post("/ai/builder/questions", {
     purpose,
     step,
     budget,
-    previous_answers: previousAnswers
-  });
+    previous_answers: previousAnswers,
+    personalized,
+    previous_domain: previousDomain
+  }, { timeout: 70000 });
   return response.data;
 }
 
@@ -96,7 +93,6 @@ export async function testAdminAiConnection(data) {
   const response = await httpClient.post("/ai/admin/test-connection", data, { timeout: 15000 });
   return response.data;
 }
-
 // ==================== ADMIN RAG & KNOWLEDGE DOCUMENTS ====================
 
 export async function getAdminAiDocuments() {
@@ -124,6 +120,10 @@ export async function getAdminAiDocumentChunks(filename) {
   return response.data;
 }
 
+export async function reindexAdminAiDocument(fileName) {
+  const response = await httpClient.post("/ai/admin/documents/" + encodeURIComponent(fileName) + "/reindex", {}, { timeout: 120000 });
+  return response.data;
+}
 export async function reindexAdminAiDocuments() {
   const response = await httpClient.post("/ai/admin/documents/reindex", {}, { timeout: 60000 });
   return response.data;

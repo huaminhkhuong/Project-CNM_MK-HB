@@ -12,6 +12,7 @@ import { formatCurrency } from "./pcBuilderUtils";
 export function MobileBuilderStickyBar({
   totalPrice = 0,
   selectedCount = 0,
+  requiredSelected = selectedCount,
   requiredCount = 8,
   completionPercent = 0,
   hasBlockerSeverity = false,
@@ -32,7 +33,7 @@ export function MobileBuilderStickyBar({
           </span>
         </div>
         <div className="mobile-bar-meta">
-          <span>{selectedCount}/{requiredCount} linh kiện đã chọn</span>
+          <span>{requiredSelected}/{requiredCount} linh kiện bắt buộc</span>
         </div>
       </div>
 

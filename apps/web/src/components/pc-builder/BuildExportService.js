@@ -134,7 +134,7 @@ function generateBuildHtml({ buildName, selectedItems, totalPrice, insights, xai
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Báo giá PC – ${buildName || "Cấu hình AI"} – PC Mall</title>
+  <title>Báo giá PC – ${buildName || "Cấu hình PC"} – PC Mall</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -527,7 +527,7 @@ function generateBuildHtml({ buildName, selectedItems, totalPrice, insights, xai
       <div class="build-name-block">
         <div>
           <div class="build-name-label">Tên cấu hình</div>
-          <div class="build-name-val">🖥️ ${buildName || "Cấu hình AI tự động"}</div>
+          <div class="build-name-val">🖥️ ${buildName || "Cấu hình PC"}</div>
         </div>
         <span class="count-badge">${selectedCount}/8 linh kiện</span>
       </div>

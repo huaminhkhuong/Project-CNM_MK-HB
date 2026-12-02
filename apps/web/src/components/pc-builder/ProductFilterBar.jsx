@@ -147,7 +147,7 @@ export function ProductFilterBar({
           <div className="filter-section">
             <span className="filter-section__label">
               <span className="filter-section__icon">⚡</span>
-              AI Score tối thiểu
+              Điểm hiệu năng ước tính tối thiểu
             </span>
             <div className="filter-chips">
               {AI_SCORE_OPTIONS.map((opt) => (

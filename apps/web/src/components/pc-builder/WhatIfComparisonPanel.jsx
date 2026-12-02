@@ -201,7 +201,7 @@ export function WhatIfComparisonPanel({
 
           {/* Metric 4: Compatibility Score */}
           <div style={styles.metricCard}>
-            <span style={styles.metricLabel}>🧠 Điểm Tương Thích XAI</span>
+            <span style={styles.metricLabel}>🧠 Điểm tương thích</span>
             <div style={styles.metricCompareRow}>
               <div>
                 <span style={styles.valOld}>{currentScore}/100</span>
