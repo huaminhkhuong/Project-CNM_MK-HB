@@ -132,7 +132,15 @@ export function searchCatalog(parts: CatalogPart[], requirements: BuildRequireme
   });
   const cpuGroups = groupsBy(get("cpu").filter(cpu => !/xeon|epyc|threadripper/i.test(cpu.name)), rules.cpuSocket);
   const storageFloor = requirements.workload === "editing" || requirements.workload === "ai" ? 480 : 0;
-  const storage = get("ssd").filter(disk => storageGb(disk) >= Math.max(storageFloor, requirements.minStorage));
+  const rawStorage = get("ssd").filter(disk => storageGb(disk) >= Math.max(storageFloor, requirements.minStorage));
+  const ssdOnlyStorage = rawStorage.filter(disk => !/\b(hdd|ironwolf|barracuda|skyhawk|nas internal|hard drive)\b/i.test(fold(disk.name)));
+  const storage = ssdOnlyStorage.length ? ssdOnlyStorage : rawStorage;
+  const rawCases = get("case");
+  const realCases = rawCases.filter(part => !/\b(day rut|velcro|bo \d+ day|gia do|oc vit|keo tan|fan case|quat case|led strip|hub fan)\b/i.test(fold(part.name)));
+  const cases = realCases.length ? realCases : rawCases;
+  const rawCoolers = get("cooling");
+  const realCoolers = rawCoolers.filter(part => !/\b(fan case|quat case|keo tan|thermal paste)\b/i.test(fold(part.name)));
+  const coolers = realCoolers.length ? realCoolers : rawCoolers;
   const graphicsFloor = requirements.workload === "gaming" ? (requirements.resolution === "1080p" ? 4 : 8) :
     requirements.workload === "editing" ? 4 : 0;
   const gpus = get("gpu").filter(gpu => gpuMemoryGb(gpu) >= Math.max(graphicsFloor, requirements.minVram) &&
@@ -153,7 +161,7 @@ export function searchCatalog(parts: CatalogPart[], requirements: BuildRequireme
       const lists: Array<[string, CatalogPart[]]> = [["cpu", cpuOptions],
         ...(hasGpu ? [["gpu", gpus.filter(gpu => supportsDisplays(gpu, requirements))] as [string, CatalogPart[]]] : []),
         ["mainboard", hasGpu ? boards : boards.filter(board => supportsDisplays(board, requirements))],
-        ["ram", matchingRam], ["storage", storage], ["psu", get("psu")], ["case", get("case")], ["cooling", get("cooling")] ];
+        ["ram", matchingRam], ["storage", storage], ["psu", get("psu")], ["case", cases], ["cooling", coolers] ];
       if (lists.some(([, list]) => !list.length)) continue;
       const floors = lists.map(([, list]) => Math.min(...list.map(partCost)));
       const gpuPowerOptions = new Map<string, boolean>();
@@ -161,8 +169,8 @@ export function searchCatalog(parts: CatalogPart[], requirements: BuildRequireme
       const hasCompatibleCase = (cpu: CatalogPart, board: CatalogPart, gpu?: CatalogPart) => {
         const key = [cpu.skuId, board.skuId, gpu?.skuId || 0].join(":");
         if (!boardCaseOptions.has(key)) {
-          boardCaseOptions.set(key, get("case").some(chassis =>
-            rules.fitsCase(board, chassis, gpu) && get("cooling").some(cooler => rules.fitsCooler(cpu, cooler, chassis))));
+          boardCaseOptions.set(key, cases.some(chassis =>
+            rules.fitsCase(board, chassis, gpu) && coolers.some(cooler => rules.fitsCooler(cpu, cooler, chassis))));
         }
         return boardCaseOptions.get(key)!;
       };
@@ -212,7 +220,7 @@ export function searchCatalog(parts: CatalogPart[], requirements: BuildRequireme
             }
             if (category === "mainboard") return rules.fitsBoard(current.cpu, item) && hasCompatibleCase(current.cpu, item, current.gpu);
             if (category === "case") return rules.fitsCase(current.mainboard, item, current.gpu) &&
-              get("cooling").some(cooler => rules.fitsCooler(current.cpu, cooler, item));
+              coolers.some(cooler => rules.fitsCooler(current.cpu, cooler, item));
             if (category === "cooling") return rules.fitsCooler(current.cpu, item, current.case);
             if (category === "psu") return rules.fitsPower(current.cpu, current.gpu, item);
             if (category === "ram") {

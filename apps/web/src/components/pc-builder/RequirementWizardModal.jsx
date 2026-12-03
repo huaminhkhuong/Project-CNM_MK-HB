@@ -6,21 +6,67 @@ const SURVEY_VERSION = 10;
 const POPULAR_PRESETS = [
   {
     id: "gaming",
+    icon: "🎮",
     label: "Chơi game",
   },
   {
     id: "office",
+    icon: "💼",
     label: "Học tập và văn phòng",
   },
   {
     id: "editing",
+    icon: "🎬",
     label: "Chỉnh ảnh và dựng video",
   },
   {
     id: "ai",
+    icon: "🤖",
     label: "Lập trình và chạy AI",
   }
 ];
+
+const CUSTOM_EXAMPLES = [
+  {
+    chip: "🎮 Valorant + đồ họa nhẹ",
+    prompt: "Chơi Valorant 144Hz và chỉnh ảnh Photoshop, làm đồ họa nhẹ"
+  },
+  {
+    chip: "☕ Quán cà phê 2 màn hình",
+    prompt: "Quản lý quán cà phê, dùng KiotViet và hai màn hình"
+  },
+  {
+    chip: "🎬 Premiere 4K · 32GB DDR5",
+    prompt: "Dựng video Premiere 4K, cần RAM DDR5 từ 32 GB, SSD 1 TB và để trống khe RAM"
+  },
+  {
+    chip: "🤖 Code Docker + chạy AI",
+    prompt: "Lập trình Docker, chạy mô hình AI cục bộ cần NVIDIA tối thiểu 16 GB VRAM"
+  }
+];
+
+const TYPEWRITER_HINTS = [
+  "Chơi Valorant 240Hz, thỉnh thoảng dựng video CapCut...",
+  "Quản lý quán cà phê, dùng KiotViet và hai màn hình...",
+  "Dựng Premiere 4K, cần RAM DDR5 32 GB và SSD 1 TB...",
+  "Lập trình Docker, chạy AI cục bộ với GPU 16 GB VRAM..."
+];
+
+function getBudgetTierHint(value) {
+  if (value <= 12000000) return "💼 Tối ưu cho văn phòng, học tập, quầy thu ngân & game nhẹ";
+  if (value <= 22000000) return "🎮 Lý tưởng cho Esports 1080p mượt, đồ họa 2D & đa nhiệm";
+  if (value <= 35000000) return "🚀 Mạnh mẽ cho Gaming 2K, dựng phim 4K & lập trình chuyên sâu";
+  return "🔥 Cao cấp cho Workstation, Render 3D & chạy mô hình AI cục bộ";
+}
+
+function getPromptSignals(text) {
+  const raw = String(text || "").toLowerCase();
+  return {
+    hasWorkload: /(game|valorant|cs2|lol|dota|gta|pubg|wukong|photoshop|premiere|blender|autocad|capcut|excel|word|kiotviet|quán|văn phòng|học|đồ họa|dựng|render|lập trình|code|docker|ai\b|kế toán|thu ngân)/i.test(raw),
+    hasDisplay: /(1080p|1440p|2160p|2k|4k|full hd|màn hình|man hinh|hz|hdmi)/i.test(raw),
+    hasHardware: /(ram|ddr4|ddr5|ssd|nvme|vram|gb|tb|khe|nvidia|rtx|ryzen|intel|core)/i.test(raw)
+  };
+}
 
 const BUDGET_PRESETS = [
   { label: "10 Triệu", value: 10000000 },
@@ -72,11 +118,42 @@ function RequirementWizard({ suggestionForm, onClose, onSubmitProfile }) {
   const [domain, setDomain] = useState(survey?.domain);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [hintIdx, setHintIdx] = useState(0);
+  const [typedLen, setTypedLen] = useState(0);
+  const [isDeletingHint, setIsDeletingHint] = useState(false);
+  const [textareaFocused, setTextareaFocused] = useState(false);
   const dialog = useRef(null);
+  const textareaRef = useRef(null);
   const mounted = useRef(false);
   const purpose = POPULAR_PRESETS.find(item => item.id === presetId)?.label || custom;
   const list = questions[round - 1] || [];
   const question = list[index];
+  const signals = getPromptSignals(custom);
+
+  // Hiệu ứng gõ chữ gợi ý động khi người dùng chọn "Tự mô tả nhu cầu" và ô đang trống
+  useEffect(() => {
+    if (round !== 0 || presetId || custom.trim()) return undefined;
+    const currentText = TYPEWRITER_HINTS[hintIdx % TYPEWRITER_HINTS.length];
+    let delay = isDeletingHint ? 22 : 42;
+    if (!isDeletingHint && typedLen >= currentText.length) {
+      delay = 1800;
+    } else if (isDeletingHint && typedLen <= 0) {
+      delay = 320;
+    }
+    const timer = window.setTimeout(() => {
+      if (!isDeletingHint && typedLen >= currentText.length) {
+        setIsDeletingHint(true);
+      } else if (isDeletingHint && typedLen <= 0) {
+        setIsDeletingHint(false);
+        setHintIdx(prev => (prev + 1) % TYPEWRITER_HINTS.length);
+      } else {
+        setTypedLen(prev => prev + (isDeletingHint ? -1 : 1));
+      }
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [round, presetId, custom, hintIdx, typedLen, isDeletingHint]);
+
+  const animatedPlaceholder = `Ví dụ: ${TYPEWRITER_HINTS[hintIdx % TYPEWRITER_HINTS.length].slice(0, typedLen)}`;
 
   useEffect(() => {
     mounted.current = true;
@@ -172,19 +249,74 @@ function RequirementWizard({ suggestionForm, onClose, onSubmitProfile }) {
             <legend>Bạn dùng PC để làm gì?</legend>
             <div className="builder-wizard__choices">
               {POPULAR_PRESETS.map(item => <label key={item.id}>
-                <input type="radio" name="wizard-purpose" value={item.id} checked={presetId === item.id} onChange={() => setPresetId(item.id)} />
+                <input type="radio" name="wizard-purpose" value={item.id} checked={presetId === item.id} onChange={() => { setPresetId(item.id); setError(""); }} />
+                <span className="builder-wizard__choice-icon" aria-hidden="true">{item.icon}</span>
                 {item.label}
               </label>)}
               <label>
-                <input type="radio" name="wizard-purpose" value="custom" checked={!presetId} onChange={() => setPresetId("")} />
+                <input type="radio" name="wizard-purpose" value="custom" checked={!presetId} onChange={() => { setPresetId(""); setError(""); window.setTimeout(() => textareaRef.current?.focus(), 40); }} />
+                <span className="builder-wizard__choice-icon" aria-hidden="true">✨</span>
                 Tự mô tả nhu cầu
               </label>
             </div>
-            {!presetId && <textarea aria-label="Mô tả nhu cầu" value={custom} rows={2} placeholder="Ví dụ: dựng video Premiere 4K, dùng hai màn hình" onChange={event => setCustom(event.target.value)} />}
+            {!presetId && (
+              <div className={`builder-wizard__custom-box${textareaFocused ? " is-focused" : ""}${error ? " has-error" : ""}`}>
+                <div className="builder-wizard__guide-head">
+                  <span className="builder-wizard__guide-badge">✨ Mẹo nhập để AI tư vấn sát nhất</span>
+                  <div className="builder-wizard__signals" aria-hidden="true">
+                    <span className={signals.hasWorkload ? "is-done" : ""}>{signals.hasWorkload ? "✓" : "•"} Game / Phần mềm</span>
+                    <span className={signals.hasDisplay ? "is-done" : ""}>{signals.hasDisplay ? "✓" : "•"} Màn hình</span>
+                    <span className={signals.hasHardware ? "is-done" : ""}>{signals.hasHardware ? "✓" : "•"} RAM / SSD</span>
+                  </div>
+                </div>
+                <div className="builder-wizard__textarea-wrap">
+                  <textarea
+                    ref={textareaRef}
+                    aria-label="Mô tả nhu cầu"
+                    value={custom}
+                    rows={3}
+                    placeholder={animatedPlaceholder}
+                    onFocus={() => setTextareaFocused(true)}
+                    onBlur={() => setTextareaFocused(false)}
+                    onChange={event => { setCustom(event.target.value); if (error) setError(""); }}
+                  />
+                  {custom.trim() && (
+                    <button
+                      type="button"
+                      className="builder-wizard__clear-text"
+                      aria-label="Xóa mô tả"
+                      onClick={() => { setCustom(""); setError(""); textareaRef.current?.focus(); }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                <div className="builder-wizard__examples">
+                  <span className="builder-wizard__examples-label">Gợi ý nhanh (bấm để điền thử):</span>
+                  <div className="builder-wizard__example-chips">
+                    {CUSTOM_EXAMPLES.map(sample => (
+                      <button
+                        key={sample.chip}
+                        type="button"
+                        className="builder-wizard__example-chip"
+                        onClick={() => {
+                          setCustom(sample.prompt);
+                          setError("");
+                          textareaRef.current?.focus();
+                        }}
+                      >
+                        {sample.chip}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
           </fieldset>
           <div className="builder-wizard__budget"><fieldset disabled={busy}>
             <legend>Ngân sách dự kiến</legend>
             <output htmlFor="wizard-budget">{budget.toLocaleString("vi-VN")} ₫</output>
+            <p className="builder-wizard__tier-hint">{getBudgetTierHint(budget)}</p>
             <input id="wizard-budget" aria-label="Ngân sách dự kiến" type="range" min={6000000} max={80000000} step={500000}
               value={budget} aria-valuetext={budget.toLocaleString("vi-VN") + " đồng"} onChange={event => setBudget(Number(event.target.value))} />
             <div className="builder-wizard__limits" aria-hidden="true"><span>6 triệu</span><span>80 triệu</span></div>
@@ -199,7 +331,7 @@ function RequirementWizard({ suggestionForm, onClose, onSubmitProfile }) {
             <span><strong>{option.label}</strong>{option.desc && <small>{option.desc}</small>}</span>
           </label>)}
         </fieldset>}
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert" className="builder-wizard__alert">{error}</p>}
       </div>
       <footer>
         {round > 0 && <button type="button" disabled={busy} onClick={previous}>Quay lại</button>}

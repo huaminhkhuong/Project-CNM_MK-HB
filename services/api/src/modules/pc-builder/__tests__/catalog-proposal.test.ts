@@ -201,3 +201,32 @@ test("connector type and quantity are verified independently of PSU wattage or n
   assert.equal(gpuPowerConnection({ power_connectors: "1x 8-pin" }, psu).status, "unknown");
   assert.equal(modelSheet("Card màn hình Asus PRIME RX 9070XT-O16G (V2)"), undefined);
 });
+
+test("excludes cable tie accessories from cases, mechanical HDDs from SSDs, and standalone case fans from CPU coolers", () => {
+  const inventory = [
+    part(1, "CPU", "AMD Ryzen 7 5700G", 2_890_000, { socket: "AM4" }),
+    part(2, "MAINBOARD", "Mainboard ASROCK B550M PRO4", 2_290_000, { socket: "AM4", ram_type: "DDR4", ram_slots: "4", max_displays: "3" }),
+    part(3, "RAM", "RAM DDR4 1x8GB", 450_000),
+    part(4, "SSD", "Seagate IronWolf 8TB NAS Internal HDD", 580_000),
+    part(5, "SSD", "SSD NVMe M.2 512GB", 1_190_000),
+    part(6, "PSU", "Nguồn 550W", 890_000),
+    part(7, "CASE", "Dây rút cáp PC chống rối Velcro 20cm (Bộ 5 dây)", 2_000),
+    part(8, "CASE", "Vỏ case KENOO ESPORT AF241-3F (ATX/3 fan RGB)", 300_000),
+    part(9, "COOLING", "Fan Case Tản Nhiệt MONTECH AX 140 PWM BLACK", 200_000),
+    part(10, "COOLING", "Tản nhiệt khí CPU DEEPCOOL AG400", 420_000)
+  ];
+  const rules = {
+    cpuSocket: (p: CatalogPart) => p.specs.socket,
+    boardSocket: (p: CatalogPart) => p.specs.socket,
+    boardRam: (p: CatalogPart) => p.specs.ram_type,
+    fitsBoard: () => true, fitsCase: () => true, fitsCooler: () => true, fitsPower: () => true
+  };
+  const { requirements } = readBuildRequirements({ usageDescription: "Dùng KiotViet và hai màn hình" }, 15_000_000, {
+    ...editingPlan, workload: "office", graphics: "integrated", ramType: null, keepRamSlot: false, minRam: 0, minStorage: 0, preferredRam: 16, preferredStorage: 512
+  });
+  const options = searchCatalog(inventory, requirements, {}, rules);
+  assert.ok(options.length > 0);
+  assert.equal(options[0].parts.case.skuId, 8, "Must pick a real PC case, never a Velcro cable tie");
+  assert.equal(options[0].parts.storage.skuId, 5, "Must pick a real SSD, never a mis-filed NAS HDD");
+  assert.equal(options[0].parts.cooling.skuId, 10, "Must pick a real CPU cooler, never a standalone case fan");
+});

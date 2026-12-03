@@ -170,7 +170,7 @@ const DEFAULT_RULES = [
     scope: "GENERAL_CHAT",
     name: "Chặn nội dung ngoài lề tổng quát (Regex Off-topic Guardrail)",
     matchType: "regex",
-    pattern: "(nau an|nau nuong|cong thuc|mon xao|mon luoc|mon nuong|mon kho|mon chien|suon xao|am thuc|an gi|giai toan|bai tap|lam tho|viet tho|viet van|van mau|soan van|xem boi|tu vi|cung hoang dao|phong thuy|tarot|xo so|lo de|danh de|soi cau|ca do|ca cuoc|casino|tai xiu|baccarat|ke don|chua benh|kham benh|uong thuoc|son moi|kem chong nang|trang diem|vay dam|chinh tri|bau cu|tong thong|thu tuong|ket qua bong da|ti so tran)",
+    pattern: "\\b(nau an|nau nuong|cong thuc nau|mon xao|mon luoc|mon nuong|mon kho|mon chien|suon xao|am thuc|an gi hom nay|toi nay an gi|trua nay an gi|giai toan|bai tap|lam tho|viet tho|viet van|van mau|soan van|xem boi|cung hoang dao|phong thuy|tarot|xo so|soi cau|ca cuoc|casino|tai xiu|baccarat|ke don thuoc|chua benh|kham benh|uong thuoc|son moi|kem chong nang|trang diem|vay dam|chinh tri|bau cu|tong thong|thu tuong|ket qua bong da|ti so tran)\\b",
     action: "BLOCK",
     directReply: "",
     blockReason: "⚠️ Rất tiếc, mình là Trợ lý AI chuyên biệt về Máy tính và Linh kiện của PC Mall nên không thể giải đáp các chủ đề ngoài lĩnh vực công nghệ / mua sắm (như ẩm thực, chính trị, làm thơ, bài tập học đường...). Bạn vui lòng hỏi về PC, laptop hoặc linh kiện nhé!",
@@ -382,6 +382,13 @@ export class AiRuleService {
         this.store = JSON.parse(data);
         if (!this.store.systemConfig) {
           this.store.systemConfig = { ...DEFAULT_SYSTEM_CONFIG };
+        }
+        // Tự động nâng cấp rule-gen-06 cũ bị thiếu word boundary (\b) gây chặn nhầm cụm "tư v[ấn gi]úp" -> "an gi"
+        const defaultGen06 = DEFAULT_RULES.find((r) => r.id === "rule-gen-06");
+        const existingGen06 = (this.store.rules || []).find((r: any) => r.id === "rule-gen-06");
+        if (defaultGen06 && existingGen06 && typeof existingGen06.pattern === "string" && existingGen06.pattern.includes("|an gi|") && !existingGen06.pattern.includes("\\b")) {
+          existingGen06.pattern = defaultGen06.pattern;
+          this.saveStore();
         }
       } else {
         this.store = {
@@ -807,19 +814,39 @@ export class AiRuleService {
         }
       }
 
-      // 3. Khớp theo danh sách từ khóa (contains)
+      // 3. Khớp theo danh sách từ khóa (contains) — có kiểm tra biên từ để tránh khớp nhầm chuỗi con (vd: "tư v[ấn gi]úp" != "an gi")
       else if (rule.matchType === "contains" && rule.pattern) {
         const rawKeywords = rule.pattern
           .split(",")
           .map((k) => k.trim())
           .filter(Boolean);
+        const hasDiacritics = (s: string) => /[\u00C0-\u1EF9]/.test(s);
+        const inputHasDiacritics = hasDiacritics(text);
+        const accentedNormSet = new Set(
+          rawKeywords.filter((k) => hasDiacritics(k)).map((k) => normalizeVietnamese(k))
+        );
+        const hasTokenMatch = (haystack: string, needle: string): boolean => {
+          if (!needle) return false;
+          const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          return new RegExp(`(?:^|[^a-z0-9\\u00c0-\\u1ef9])${escaped}(?:$|[^a-z0-9\\u00c0-\\u1ef9])`, "i").test(haystack);
+        };
+        const lowerText = text.toLowerCase();
         isMatch = rawKeywords.some((kw) => {
+          const kwHasDiacritics = hasDiacritics(kw);
           const normKw = normalizeVietnamese(kw);
           const cleanKw = cleanSearchText(kw);
+          // Nếu câu hỏi có dấu tiếng Việt và bộ luật đã có bản có dấu tương ứng cho từ khóa BLOCK này
+          // (vd: "đánh đề" / "cá độ" / "lô đề"), không cho bản không dấu khớp nhầm chữ khác dấu ("dành để", "cả đồ", "lỡ để").
+          if (rule.action === "BLOCK" && inputHasDiacritics && !kwHasDiacritics && accentedNormSet.has(normKw)) {
+            return false;
+          }
+          if (kwHasDiacritics) {
+            return hasTokenMatch(lowerText, kw.toLowerCase());
+          }
           return (
-            normalizedText.includes(normKw) ||
-            cleanedText.includes(cleanKw) ||
-            text.toLowerCase().includes(kw.toLowerCase())
+            hasTokenMatch(normalizedText, normKw) ||
+            hasTokenMatch(cleanedText, cleanKw) ||
+            hasTokenMatch(lowerText, kw.toLowerCase())
           );
         });
       }

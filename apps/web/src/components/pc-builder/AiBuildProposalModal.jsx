@@ -5,16 +5,16 @@ import { resolveProductImage } from "../../utils/productImage";
 import { SPEC_ALIASES } from "./pcBuilderConstants";
 
 const PARTS = {
-  cpu: ["Bộ xử lý", "Chạy ứng dụng và xử lý công việc trên máy."],
-  gpu: ["Card đồ họa", "Vẽ hình trong game và hỗ trợ phần mềm đồ họa."],
-  mainboard: ["Bo mạch chủ", "Kết nối các linh kiện và thiết bị của bạn."],
-  ram: ["Bộ nhớ RAM", "Giữ các ứng dụng đang mở để bạn chuyển việc dễ dàng."],
-  storage: ["Ổ lưu trữ", "Chứa hệ điều hành, ứng dụng và tệp của bạn."],
-  storage_2: ["Ổ lưu trữ phụ", "Bổ sung chỗ lưu tệp."],
-  psu: ["Bộ nguồn", "Cấp điện cho cả máy."],
-  case: ["Vỏ máy", "Chứa và bảo vệ linh kiện."],
-  cooling: ["Tản nhiệt", "Tản nhiệt cho bộ xử lý khi làm việc."],
-  monitor: ["Màn hình", "Hiển thị hình ảnh từ máy tính."]
+  cpu: ["Bộ xử lý", "Chạy ứng dụng và xử lý công việc trên máy.", "🔲"],
+  gpu: ["Card đồ họa", "Vẽ hình trong game và hỗ trợ phần mềm đồ họa.", "🎮"],
+  mainboard: ["Bo mạch chủ", "Kết nối các linh kiện và thiết bị của bạn.", "🔌"],
+  ram: ["Bộ nhớ RAM", "Giữ các ứng dụng đang mở để bạn chuyển việc dễ dàng.", "⚡"],
+  storage: ["Ổ lưu trữ", "Chứa hệ điều hành, ứng dụng và tệp của bạn.", "💾"],
+  storage_2: ["Ổ lưu trữ phụ", "Bổ sung chỗ lưu tệp.", "💽"],
+  psu: ["Bộ nguồn", "Cấp điện ổn định cho cả hệ thống.", "🔋"],
+  case: ["Vỏ máy", "Chứa, bảo vệ linh kiện và tối ưu luồng gió.", "📦"],
+  cooling: ["Tản nhiệt", "Giữ bộ xử lý mát mẻ khi làm việc tải nặng.", "❄️"],
+  monitor: ["Màn hình", "Hiển thị hình ảnh từ máy tính.", "🖥️"]
 };
 const PURPOSES = { gaming: "Chơi game", office: "Học tập và làm việc", editing: "Chỉnh ảnh và dựng video", ai: "Lập trình và chạy AI" };
 const PRIORITIES = {
@@ -276,12 +276,24 @@ function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditR
   const blocked = proposal.quoteExpired || compatibilityReport?.compatible === false || issues.some(check => check.severity === "BLOCKER") ||
     (candidate.requirements && (compatibilityReport?.compatible !== true || total > limit));
   const purpose = PURPOSES[proposal.useCase] || proposal.requestText || proposal.useCase || "Nhu cầu của bạn";
+  const budgetPct = budget > 0 ? Math.min(115, Math.round((total / budget) * 100)) : 0;
+  const passedCount = checks.filter(check => check.applicable !== false && check.ok !== false).length;
+  const evaluatedCount = checks.filter(check => check.applicable !== false).length;
+  const hasAnyRamSwitcher = verifiedRamOptions.length > 1 || Boolean(recommendation) || canChooseRam;
+
   return (
     <dialog ref={dialog} className="pc-proposal" aria-labelledby="pc-proposal-title"
       onCancel={event => { event.preventDefault(); if (!isApplying) onClose(); }}>
       <header className="pc-proposal__head">
-        <div><small>{purpose}</small><h2 id="pc-proposal-title">Cấu hình đề xuất cho bạn</h2>{ready && proposal.source === "catalog_rules" && <small>Đề xuất theo quy tắc và danh mục sản phẩm</small>}</div>
-        <button type="button" aria-label="Đóng đề xuất" onClick={onClose} disabled={isApplying}>×</button>
+        <div>
+          <div className="pc-proposal__eyebrow">
+            <span className="pc-proposal__ai-pill">✨ AI Đề Xuất Từ Kho Thật</span>
+            <small>{purpose}</small>
+          </div>
+          <h2 id="pc-proposal-title">Cấu hình đề xuất cho bạn</h2>
+          {ready && proposal.source === "catalog_rules" && <small>Đề xuất theo quy tắc và danh mục sản phẩm</small>}
+        </div>
+        <button type="button" className="pc-proposal__close" aria-label="Đóng đề xuất" onClick={onClose} disabled={isApplying}>×</button>
       </header>
       <div className="pc-proposal__body">
         {candidates.length > 1 && <div className="pc-proposal__options" aria-label="Chọn phương án">
@@ -298,12 +310,31 @@ function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditR
               {" "}{total <= limit ? "Bạn có muốn áp dụng cấu hình này không?" : "Mức vượt trên 10%. Hãy chọn lại RAM hoặc chỉnh ngân sách."}</p>
           </div>}
           <section className="pc-proposal__overview" aria-label="Tóm tắt đề xuất">
-            <div><span>Tổng giá bộ máy · {rows.length} loại linh kiện</span><strong>{money(total)}</strong>
+            <div className="pc-proposal__kpi">
+              <span className="pc-proposal__kpi-label">Tổng giá bộ máy · {rows.length} loại linh kiện</span>
+              <strong>{money(total)}</strong>
+              {budget > 0 && (
+                <div className="pc-proposal__budget-bar" aria-hidden="true">
+                  <div
+                    className={`pc-proposal__budget-fill${total > budget ? " is-over" : ""}`}
+                    style={{ width: `${Math.min(100, Math.max(8, budgetPct))}%` }}
+                  />
+                </div>
+              )}
               {budget > 0 && !overage && <p className={total > budget ? "over-budget" : ""}>{total === budget ? "Vừa đủ ngân sách" :
-                (total < budget ? "Còn dư " : "Vượt ") + money(Math.abs(total - budget))} trong ngân sách {money(budget)}.</p>}
+                (total < budget ? "Tiết kiệm " : "Vượt ") + money(Math.abs(total - budget))} so với ngân sách {money(budget)} ({budgetPct}%).</p>}
             </div>
-            <div><span>Nhu cầu của bạn</span><b>{proposal.requestText || purpose}</b>
-              <p>{rows.some(row => row.type === "monitor") ? "Giá đã gồm màn hình trong danh sách." : "Giá gồm các linh kiện của thân máy. Màn hình tính riêng."}</p></div>
+            <div className="pc-proposal__meta">
+              <div className="pc-proposal__badges">
+                <span className={`pc-proposal__badge ${blocked ? "pc-proposal__badge--error" : issues.length > 0 ? "pc-proposal__badge--warn" : "pc-proposal__badge--ok"}`}>
+                  {blocked ? "❌ Có lỗi tương thích" : issues.length > 0 ? `⚠️ ${issues.length} lưu ý nhỏ` : `✅ Tương thích chuẩn${evaluatedCount > 0 ? ` (${passedCount}/${evaluatedCount})` : ""}`}
+                </span>
+                {hasAnyRamSwitcher && <span className="pc-proposal__badge pc-proposal__badge--info">⚡ Có tùy chọn đổi RAM</span>}
+              </div>
+              <span className="pc-proposal__kpi-label">Nhu cầu của bạn</span>
+              <b>{proposal.requestText || purpose}</b>
+              <p>{rows.some(row => row.type === "monitor") ? "Giá đã gồm màn hình trong danh sách." : "Giá gồm trọn bộ thân máy (chưa gồm màn hình). Có thể đổi từng món sau khi áp dụng."}</p>
+            </div>
           </section>
           {verifiedRamOptions.length > 1 && <fieldset className="pc-proposal__ram">
             <legend>Phương án RAM cùng dung lượng</legend>
@@ -318,7 +349,7 @@ function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditR
                 {Number.isFinite(boardSlots) && <span>Còn {boardSlots - sticks} khe RAM{totalPrice > budget ? " · Vượt " + money(totalPrice - budget) : ""}</span>}
               </button>;
             })}</div>
-            <p>Hai thanh cùng dung lượng có thể chạy hai kênh khi lắp đúng khe. Một thanh giúp để dành chỗ nâng cấp.</p>
+            <p>💡 Hai thanh cùng dung lượng chạy Dual-Channel tối ưu băng thông. Một thanh để trống khe giúp nâng cấp dễ dàng sau này.</p>
           </fieldset>}
           {recommendation && <fieldset className="pc-proposal__ram">
             <legend>Phương án RAM cùng dung lượng</legend>
@@ -332,7 +363,7 @@ function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditR
                 <span>Tổng bộ máy {money(Number(candidate.totalPrice) + singlePriceDiff)}</span>
               </button>
             </div>
-            <p>Hai thanh cùng dung lượng có thể chạy hai kênh khi lắp đúng khe. Một thanh để dành thêm khe nếu bạn định nâng cấp.</p>
+            <p>💡 Hai thanh cùng dung lượng chạy Dual-Channel. Một thanh giúp để dành khe nâng cấp.</p>
           </fieldset>}
           {canChooseRam && (
             <fieldset className="pc-proposal__ram">
@@ -358,23 +389,57 @@ function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditR
             <strong>Có {issues.length} điểm cần xem lại trước khi chọn.</strong>
             <ul>{issues.map(c => <li key={c.key}>{c.explanation?.short || RULES[c.key] || c.label || c.key}{c.explanation?.suggestion && " " + c.explanation.suggestion}</li>)}</ul>
           </div>}
-          <h3>Linh kiện trong bộ máy</h3>
+          <div className="pc-proposal__section-head">
+            <h3>Danh sách linh kiện trong bộ máy</h3>
+            <span className="pc-proposal__section-tip">100% sản phẩm thật còn tồn kho PC Mall</span>
+          </div>
           <div className="pc-proposal__table"><table>
             <thead><tr><th>Linh kiện</th><th>Mẫu được chọn</th><th>Thành tiền</th>{hasBuild && <th>Thay đổi</th>}</tr></thead>
-            <tbody>{rows.map(row => <tr key={row.type}>
-              <th scope="row">{PARTS[row.type]?.[0] || row.type}</th>
-              <td><b>{getProductName(row.product)}</b>{row.quantity > 1 && " × " + row.quantity}<small>{row.type === "ram" && getRamSticksPerUnit(row.product) > 1
-                ? `Bộ gồm ${getRamSticksPerUnit(row.product)} thanh RAM` : PARTS[row.type]?.[1]}</small>
-                {row.type === "ram" && ramQuantityNote && <small>{ramQuantityNote}</small>}
-              </td>
-              <td>{money(row.price * row.quantity)}</td>{hasBuild && <td>{row.change}</td>}
-            </tr>)}</tbody>
+            <tbody>{rows.map(row => {
+              const partInfo = PARTS[row.type];
+              const thumb = resolveProductImage(row.product, { category: row.type });
+              return <tr key={row.type}>
+                <th scope="row">
+                  <span className="pc-proposal__slot-badge">
+                    <span aria-hidden="true">{partInfo?.[2] || "🔧"}</span>
+                    <span>{partInfo?.[0] || row.type}</span>
+                  </span>
+                </th>
+                <td>
+                  <div className="pc-proposal__part-cell">
+                    {thumb && (
+                      <img
+                        src={thumb}
+                        alt=""
+                        className="pc-proposal__part-thumb"
+                        loading="lazy"
+                        onError={event => { event.currentTarget.style.display = "none"; }}
+                      />
+                    )}
+                    <div className="pc-proposal__part-info">
+                      <div className="pc-proposal__part-title">
+                        <b>{getProductName(row.product)}</b>
+                        {row.quantity > 1 && <span className="pc-proposal__qty-pill">× {row.quantity}</span>}
+                      </div>
+                      <small>{row.type === "ram" && getRamSticksPerUnit(row.product) > 1
+                        ? `Bộ gồm ${getRamSticksPerUnit(row.product)} thanh RAM` : partInfo?.[1]}</small>
+                      {row.type === "ram" && ramQuantityNote && <small className="pc-proposal__ram-note">{ramQuantityNote}</small>}
+                    </div>
+                  </div>
+                </td>
+                <td className="pc-proposal__price-cell">
+                  <span className="pc-proposal__price-main">{money(row.price * row.quantity)}</span>
+                  {row.quantity > 1 && <small>{money(row.price)} / cái</small>}
+                </td>
+                {hasBuild && <td><span className={`pc-proposal__change-tag pc-proposal__change-tag--${row.change === "Giữ" ? "keep" : "swap"}`}>{row.change}</span></td>}
+              </tr>;
+            })}</tbody>
           </table></div>
           {hasBuild && removed.length > 0 && <p className="pc-proposal__notice">Sẽ bỏ khỏi cấu hình hiện tại: {removed.map(type => PARTS[type]?.[0] || type).join(", ")}.</p>}
-          {proposal.aiAdvice && <details className="pc-proposal__advice"><summary>Vì sao chọn các linh kiện này?</summary>
-            {changedRam && <p>Phần giải thích dưới đây dùng số lượng RAM ban đầu.</p>}
-            <FormattedAiAdvice text={proposal.aiAdvice} /></details>}
-          <section className="proposal-evidence" aria-label="Cơ sở đề xuất"><h3>Cơ sở đề xuất</h3>
+          {proposal.aiAdvice && <details className="pc-proposal__advice" open><summary>💡 Vì sao AI chọn các linh kiện này?</summary>
+            {changedRam && <p className="pc-proposal__ram-note">Phần giải thích dưới đây dùng số lượng RAM ban đầu.</p>}
+            <div className="pc-proposal__advice-body"><FormattedAiAdvice text={proposal.aiAdvice} /></div></details>}
+          <section className="proposal-evidence" aria-label="Cơ sở đề xuất"><h3>🔍 Cơ sở đề xuất & Đối chiếu kỹ thuật</h3>
             <details><summary>Thông số và mã linh kiện</summary>
               <ul className="proposal-spec-list">{rows.map(row => {
                 const name = getProductName(row.product);
@@ -390,24 +455,31 @@ function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditR
                 </li>;
               })}</ul>
             </details>
-            <details><summary>Kiểm tra tương thích</summary>
-              {checks.length ? checks.map(c => <p key={c.key}><strong>{c.explanation?.short || RULES[c.key] || c.label || c.key}</strong> · {c.ruleId}<br />
-                {c.key === "ram_slots" && changedRam && !alternateRam ? `${ramQuantity} thanh / ${boardSlots} khe RAM` : c.detail}</p>) :
+            <details><summary>Kiểm tra tương thích ({passedCount}/{evaluatedCount || checks.length})</summary>
+              {checks.length ? checks.map(c => <p key={c.key} className="proposal-check-item">
+                <strong>{c.explanation?.short || RULES[c.key] || c.label || c.key}</strong> · <span className="proposal-rule-tag">{c.ruleId}</span><br />
+                {c.key === "ram_slots" && changedRam && !alternateRam ? `${ramQuantity} thanh / ${boardSlots} khe RAM` : c.detail}
+              </p>) :
                 <p>Chưa có kết quả kiểm tra cho phương án này.</p>}</details>
           </section>
         </> : <div className="pc-proposal__waiting" role="status">
-          <h3>{busy ? "Đang chọn linh kiện theo ngân sách…" : "Chưa tạo được cấu hình"}</h3>
-          <p>{busy ? "Bạn sẽ thấy tổng giá và danh sách linh kiện ngay khi có kết quả." : proposal.message || "Bạn có thể quay lại nhu cầu để thử lại."}</p>
+          <div className="pc-proposal__waiting-orb" aria-hidden="true">{busy ? "⚙️" : "💡"}</div>
+          <h3>{busy ? "AI đang đối chiếu kho hàng theo ngân sách…" : "Chưa tạo được cấu hình"}</h3>
+          <p>{busy ? "Hệ thống đang kiểm tra tồn kho, độ tương thích phần cứng và phương án RAM tối ưu." : proposal.message || "Bạn có thể quay lại nhu cầu để thử lại."}</p>
         </div>}
       </div>
       {proposal.applyError && <p role="alert" className="proposal-apply-error">{proposal.applyError}</p>}
       <footer className="pc-proposal__footer">
-        <button type="button" disabled={isApplying} onClick={onEditRequirements}>Chỉnh nhu cầu</button>
-        {proposal.retryProfile && !busy && <button type="button" className="pc-proposal__apply" onClick={onRetry}>Thử tạo lại đề xuất</button>}
-        {ready && <small>{hasBuild ? "Áp dụng sẽ thay toàn bộ danh sách đang lắp." : "Bạn vẫn có thể đổi từng linh kiện sau khi áp dụng."}</small>}
-        {ready && <button type="button" className="pc-proposal__apply" disabled={blocked || isApplying}
-          onClick={() => onApplyBuild(overage ? { ...chosenCandidate, acceptedTotal: total } : chosenCandidate)}>
-          {isApplying ? "Đang áp dụng…" : overage ? `Áp dụng và vượt ${money(overage)}` : hasBuild ? "Thay cấu hình hiện tại" : "Áp dụng cấu hình"}</button>}
+        <div className="pc-proposal__footer-left">
+          <button type="button" className="pc-proposal__secondary" disabled={isApplying} onClick={onEditRequirements}>Chỉnh nhu cầu</button>
+          {proposal.retryProfile && !busy && <button type="button" className="pc-proposal__secondary" onClick={onRetry}>Thử tạo lại đề xuất</button>}
+        </div>
+        <div className="pc-proposal__footer-right">
+          {ready && <small>{hasBuild ? "Áp dụng sẽ thay toàn bộ danh sách đang lắp." : "Bạn vẫn có thể đổi từng linh kiện sau khi áp dụng."}</small>}
+          {ready && <button type="button" className="pc-proposal__apply" disabled={blocked || isApplying}
+            onClick={() => onApplyBuild(overage ? { ...chosenCandidate, acceptedTotal: total } : chosenCandidate)}>
+            {isApplying ? "Đang áp dụng…" : overage ? `Áp dụng và vượt ${money(overage)}` : hasBuild ? "Thay cấu hình hiện tại" : "Áp dụng cấu hình"}</button>}
+        </div>
       </footer>
     </dialog>
   );

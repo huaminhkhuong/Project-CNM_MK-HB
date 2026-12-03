@@ -169,6 +169,15 @@ describe("AI Rule Engine, Normalization & Guardrails Unit Test Suite", () => {
       assert.strictEqual(res.handled, false);
       assert.strictEqual(res.action, "PASS_THROUGH");
       assert.ok(typeof res.model === "string" && res.model.length > 0);
+
+      // Regression guard: "tư v[ấn gi]úp" must NOT trigger "an gi", and "dành để" / "cả đồ" must NOT trigger "danh de" / "ca do"
+      const res2 = aiRuleService.evaluateInput("GENERAL_CHAT", "Tư vấn giúp mình PC 20 triệu chơi Valorant và làm đồ họa nhẹ");
+      assert.strictEqual(res2.handled, false);
+      assert.strictEqual(res2.action, "PASS_THROUGH");
+
+      const res3 = aiRuleService.evaluateInput("GENERAL_CHAT", "Tư vấn giúp dàn PC dành để chơi game và cả đồ họa 3D");
+      assert.strictEqual(res3.handled, false);
+      assert.strictEqual(res3.action, "PASS_THROUGH");
     });
   });
 

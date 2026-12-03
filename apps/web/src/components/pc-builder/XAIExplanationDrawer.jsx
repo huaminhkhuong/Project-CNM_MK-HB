@@ -47,6 +47,7 @@ export function XAIExplanationDrawer({
   // Xác định luật nào là chờ chọn linh kiện
   const isPendingCheck = (c) => {
     if (c.applicable === false) return true;
+    if (!c.ok) return false;
     const d = (c.detail || "").toLowerCase();
     return /need .*specs|thiếu thông số/.test(d) || d.includes("chưa được chọn") || d.includes("chưa chọn") || d.includes("chưa có");
   };

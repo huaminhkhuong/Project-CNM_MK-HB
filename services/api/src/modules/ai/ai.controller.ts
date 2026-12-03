@@ -55,7 +55,12 @@ const chat = asyncHandler(async (req: any, res: any) => {
   const result = await aiService.askTechnicalAdvisor({ ...(req.body || {}), userId });
 
   // 3. Chỉ lưu vào cache chung (TTL 30 phút) nếu là câu hỏi tri thức chung hợp lệ
-  if (canUseCache && result && !(result as any).isBlocked) {
+  const isBlockedReply = Boolean(
+    (result as any)?.isBlocked ||
+    (result as any)?.intent === "rule_blocked" ||
+    (result as any)?.intent === "off_topic_blocked"
+  );
+  if (canUseCache && result && !isBlockedReply) {
     aiQueryCache.set(cacheKey, result);
   }
 

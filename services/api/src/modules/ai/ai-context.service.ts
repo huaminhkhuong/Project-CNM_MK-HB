@@ -267,6 +267,65 @@ export class AiContextService {
     );
   }
 
+  private static normalizeAscii(rawText: string): string {
+    return String(rawText || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[đĐ]/g, "d")
+      .toLowerCase();
+  }
+
+  private static extractBudgetFromText(rawText: string): number {
+    const text = this.normalizeAscii(rawText);
+    if (!text.trim()) return 0;
+
+    // 1. Dạng "20 triệu", "20.5tr", "20,5 triệu", "20 củ"
+    const millionMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(?:trieu|tr\b|cu\b)/i);
+    if (millionMatch) {
+      const num = Number(millionMatch[1].replace(",", "."));
+      if (Number.isFinite(num) && num >= 1 && num <= 500) {
+        return Math.round(num * 1_000_000);
+      }
+    }
+
+    // 2. Dạng "20.000.000đ", "20,000,000 vnđ", "20000000 đ"
+    const vndMatch = text.match(/\b(\d{1,3}(?:[.,]\d{3}){2,3}|\d{7,9})\s*(?:vnd|d)\b/i);
+    if (vndMatch) {
+      const digits = Number(vndMatch[1].replace(/[.,]/g, ""));
+      if (Number.isFinite(digits) && digits >= 1_000_000 && digits <= 500_000_000) {
+        return digits;
+      }
+    }
+
+    return 0;
+  }
+
+  private static inferPurposeFromText(rawText: string): string | null {
+    const text = this.normalizeAscii(rawText);
+    if (!text.trim()) return null;
+
+    const hasGaming = /\b(gaming|choi game|esport|esports|valorant|cs2|csgo|lol|lien minh|dota|pubg|gta|fifa|fc online|wukong|cyberpunk|elden ring|genshin|fps)\b/i.test(text);
+    const hasGraphics = /\b(do hoa|render|thiet ke|dung phim|video|premiere|photoshop|after effects|blender|autocad|3ds max|illustrator|capcut|lightroom)\b/i.test(text);
+    const hasCodingAi = /\b(lap trinh|code|coding|dev|docker|may ao|machine learning|deep learning|train ai|chay ai|workstation)\b/i.test(text);
+    const hasOffice = /\b(van phong|hoc tap|office|word|excel|ke toan|kiotviet|quan ca phe|thu ngan|sinh vien)\b/i.test(text);
+
+    const labels: string[] = [];
+    if (hasGaming) labels.push("Chơi Game & Esports");
+    if (hasGraphics) labels.push("Đồ Họa & Thiết Kế");
+    if (hasCodingAi) labels.push("Lập Trình & AI");
+    if (hasOffice) labels.push("Văn Phòng & Học Tập");
+
+    return labels.length > 0 ? labels.join(" + ") : null;
+  }
+
+  private static inferResolutionFromText(rawText: string): string | null {
+    const text = this.normalizeAscii(rawText);
+    if (/\b(4k|2160p|uhd)\b/i.test(text)) return "4k";
+    if (/\b(2k|1440p|qhd)\b/i.test(text)) return "2k";
+    if (/\b(1080p|full\s*hd|fhd)\b/i.test(text)) return "1080p";
+    return null;
+  }
+
   /**
    * Generates a high-density, structured Handoff Briefing for Human Sales Staff.
    * Compiles customer intent, budget, active PC build, cart items, and AI Q&A history
@@ -282,7 +341,7 @@ export class AiContextService {
     const aiHistory = options.aiHistory || [];
     const clientBuild = options.clientBuild;
 
-    // 1. Nhu cầu & Tiêu chí
+    // 1. Nhu cầu & Tiêu chí (ưu tiên criteria tường minh, tự động trích xuất từ lịch sử AI & ghi chú khách nếu criteria trống)
     const purposeMap: Record<string, string> = {
       gaming: "Chơi Game & Esports",
       rendering: "Đồ Họa, Thiết Kế & Render 3D",
@@ -292,11 +351,27 @@ export class AiContextService {
       workstation: "Workstation Chuyên Nghiệp"
     };
 
+    const customerTexts = aiHistory
+      .filter((m) => ["customer", "user"].includes(String(m.sender || m.role || "").toLowerCase()))
+      .map((m) => String(m.content || m.text || "").trim())
+      .filter(Boolean);
+    const assistantTexts = aiHistory
+      .filter((m) => ["ai", "assistant"].includes(String(m.sender || m.role || "").toLowerCase()))
+      .map((m) => String(m.content || m.text || "").trim())
+      .filter(Boolean);
+    const combinedCustomerText = [...customerTexts, String(options.note || "").trim()].filter(Boolean).join("\n");
+
+    const inferredPurpose = this.inferPurposeFromText(combinedCustomerText);
     const purposeStr = criteria.purpose
       ? purposeMap[criteria.purpose.toLowerCase()] || criteria.purpose
-      : "Tư vấn cấu hình PC tối ưu";
+      : (inferredPurpose || "Tư vấn cấu hình PC tối ưu");
 
-    const budgetVal = Number(criteria.budget || 0);
+    let budgetVal = Number(criteria.budget || 0);
+    if (!(budgetVal > 0)) {
+      budgetVal =
+        this.extractBudgetFromText(combinedCustomerText) ||
+        this.extractBudgetFromText(assistantTexts.join("\n"));
+    }
     const budgetStr = budgetVal > 0 ? `${budgetVal.toLocaleString("vi-VN")} đ` : "Chưa xác định cụ thể";
 
     const resMap: Record<string, string> = {
@@ -304,7 +379,8 @@ export class AiContextService {
       "2k": "2K QHD (1440p) 144Hz - 165Hz",
       "4k": "4K UHD Cao cấp"
     };
-    const resStr = criteria.resolution ? resMap[criteria.resolution.toLowerCase()] || criteria.resolution : null;
+    const resolvedResolutionKey = criteria.resolution || this.inferResolutionFromText(combinedCustomerText);
+    const resStr = resolvedResolutionKey ? resMap[resolvedResolutionKey.toLowerCase()] || resolvedResolutionKey : null;
 
     const ownedParts = Array.isArray(criteria.ownedList) && criteria.ownedList.length > 0
       ? criteria.ownedList.join(", ")

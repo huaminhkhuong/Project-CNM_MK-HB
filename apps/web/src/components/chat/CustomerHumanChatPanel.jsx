@@ -514,6 +514,7 @@ export function CustomerHumanChatPanel({ aiMessages = [], entrySource = "DIRECT"
           background: "#f8fafc",
           display: "flex",
           flexDirection: "column",
+          minHeight: 0,
           flexShrink: 0
         }}
       >
@@ -579,9 +580,10 @@ export function CustomerHumanChatPanel({ aiMessages = [], entrySource = "DIRECT"
       </aside>
 
       {/* Khung chính */}
-      <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#ffffff" }}>
+      <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, overflow: "hidden", background: "#ffffff" }}>
         {isComposingNew || !activeSession ? (
-          <form onSubmit={handleCreateSession} style={{ padding: 28, maxWidth: 620, margin: "auto", width: "100%" }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "24px 28px" }}>
+            <form onSubmit={handleCreateSession} style={{ maxWidth: 620, margin: "0 auto", width: "100%" }}>
             <div style={{ fontSize: 13, fontWeight: 700, color: "#059669", marginBottom: 6 }}>
               🎧 KẾT NỐI NHÂN VIÊN BÁN HÀNG PC MALL
             </div>
@@ -617,7 +619,7 @@ export function CustomerHumanChatPanel({ aiMessages = [], entrySource = "DIRECT"
                   </span>
                 </label>
                 {(pendingSubmission ? Boolean(pendingSubmission.payload.shareAiContext) : shareAiContext) && (
-                  <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid #bbf7d0", fontSize: 12, color: "#15803d", maxHeight: 160, overflowY: "auto" }}>
+                  <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid #bbf7d0", fontSize: 12, color: "#15803d", maxHeight: 130, overflowY: "auto" }}>
                     {(pendingSubmission?.payload?.aiHistory || recentAiTurns).map((turn, idx) => (
                       <div key={idx} style={{ marginBottom: 4, whiteSpace: "pre-wrap" }}>
                         <strong>{turn.role === "user" ? "Bạn" : "AI"}:</strong> {turn.content}
@@ -678,7 +680,8 @@ export function CustomerHumanChatPanel({ aiMessages = [], entrySource = "DIRECT"
                     : "Gửi yêu cầu gặp nhân viên →"}
               </button>
             </div>
-          </form>
+            </form>
+          </div>
         ) : (
           <>
             {/* Thanh trạng thái phiên */}
@@ -801,6 +804,82 @@ export function CustomerHumanChatPanel({ aiMessages = [], entrySource = "DIRECT"
                       {isCustomer ? "Bạn" : activeSession.staffName || "Nhân viên bán hàng"}
                     </div>
                     <div>{msg.text}</div>
+                    {msg.buildData?.productSuggestion ? (
+                      <div
+                        style={{
+                          marginTop: 8,
+                          padding: 10,
+                          borderRadius: 10,
+                          background: "#ffffff",
+                          color: "#0f172a",
+                          border: "1px solid #cbd5e1",
+                          display: "flex",
+                          gap: 10,
+                          alignItems: "center"
+                        }}
+                      >
+                        {msg.buildData.productSuggestion.imageUrl ? (
+                          <img
+                            src={msg.buildData.productSuggestion.imageUrl}
+                            alt={msg.buildData.productSuggestion.title}
+                            style={{ width: 52, height: 52, borderRadius: 8, objectFit: "cover", border: "1px solid #e2e8f0", flexShrink: 0 }}
+                          />
+                        ) : null}
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: 11, fontWeight: 700, color: "#059669", marginBottom: 2 }}>
+                            🛍️ SẢN PHẨM NHÂN VIÊN ĐỀ XUẤT
+                          </div>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                            {msg.buildData.productSuggestion.title}
+                          </div>
+                          {Number(msg.buildData.productSuggestion.price || 0) > 0 ? (
+                            <div style={{ fontSize: 13, fontWeight: 800, color: "#2563eb", marginTop: 2 }}>
+                              {Number(msg.buildData.productSuggestion.price).toLocaleString("vi-VN")} đ
+                            </div>
+                          ) : null}
+                          {msg.buildData.productSuggestion.url ? (
+                            <a
+                              href={msg.buildData.productSuggestion.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              style={{ display: "inline-block", marginTop: 4, fontSize: 12, fontWeight: 700, color: "#2563eb", textDecoration: "underline" }}
+                            >
+                              Xem chi tiết sản phẩm →
+                            </a>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
+                    {msg.buildData?.components ? (
+                      <div
+                        style={{
+                          marginTop: 8,
+                          padding: 10,
+                          borderRadius: 10,
+                          background: "#ffffff",
+                          color: "#0f172a",
+                          border: "1px solid #cbd5e1",
+                          display: "grid",
+                          gap: 4,
+                          fontSize: 12.5
+                        }}
+                      >
+                        <strong style={{ color: "#1d4ed8" }}>🖥️ Đề xuất cấu hình PC</strong>
+                        {Object.entries(msg.buildData.components).map(([type, item]) => (
+                          <div key={type} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                            <span><strong>{type.toUpperCase()}:</strong> {item?.name || item?.productName || item?.sku || "Linh kiện"}</span>
+                            <span style={{ whiteSpace: "nowrap", fontWeight: 600 }}>
+                              {Number(item?.variant?.price || item?.price || 0).toLocaleString("vi-VN")} đ
+                            </span>
+                          </div>
+                        ))}
+                        {Number(msg.buildData.totalPrice || 0) > 0 ? (
+                          <div style={{ borderTop: "1px solid #e2e8f0", paddingTop: 4, marginTop: 2, fontWeight: 800, color: "#1d4ed8" }}>
+                            Tổng: {Number(msg.buildData.totalPrice).toLocaleString("vi-VN")} đ
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}

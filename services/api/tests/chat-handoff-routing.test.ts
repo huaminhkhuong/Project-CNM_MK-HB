@@ -164,4 +164,20 @@ describe("Luồng Chuyển Giao Hỗ Trợ (AI -> Human Staff Handoff & Auto-rou
     assert.ok(briefing.briefingText.includes("AMD Ryzen 5 5600"));
     assert.ok(briefing.briefingText.includes("18.000.000 đ"));
   });
+
+  it("4. Tự động trích xuất ngân sách và mục đích từ lịch sử AI & ghi chú khi không truyền criteria tường minh", () => {
+    const briefing = AiContextService.buildHandoffBriefing({
+      userContext: null,
+      aiHistory: [
+        { role: "user", content: "Tư vấn giúp mình PC 20 triệu chơi Valorant và làm đồ họa nhẹ" },
+        { role: "assistant", content: "Mình đã kết nối PC Mall Rule Engine tối ưu cấu hình ngân sách khoảng 20.000.000đ." }
+      ],
+      note: "Nhờ bạn tư vấn giúp mình chốt cấu hình 20 triệu này"
+    });
+
+    assert.ok(briefing.briefingText.includes("20.000.000 đ"), "Phải tự nhận diện ngân sách 20.000.000 đ thay vì 'Chưa xác định cụ thể'");
+    assert.ok(!briefing.briefingText.includes("Chưa xác định cụ thể"));
+    assert.ok(briefing.briefingText.includes("Chơi Game & Esports"));
+    assert.ok(briefing.briefingText.includes("Đồ Họa & Thiết Kế"));
+  });
 });
