@@ -76,6 +76,46 @@ function signAuditQuote(buildId: number, current: AuditSelection[], proposed: (A
  */
 class PcBuilderService {
   private cachedCentralizedRules: any = null;
+  private cachedDbRules: any[] | null = null;
+  private cachedDbRulesTime: number = 0;
+
+  public invalidateRulesCache(): void {
+    this.cachedDbRules = null;
+    this.cachedDbRulesTime = 0;
+  }
+
+  public async getActiveCompatibilityRules(): Promise<any[]> {
+    const now = Date.now();
+    if (this.cachedDbRules && now - this.cachedDbRulesTime < 60000) {
+      return this.cachedDbRules;
+    }
+    const rows = await query(
+      `
+        SELECT
+          id,
+          name,
+          description,
+          source_category_id AS sourceCategoryId,
+          target_category_id AS targetCategoryId,
+          source_attribute_key AS sourceAttributeKey,
+          target_attribute_key AS targetAttributeKey,
+          operator,
+          is_compatible AS isCompatible,
+          attribute_value_1 AS attributeValue1,
+          attribute_value_2 AS attributeValue2
+        FROM compatibility_rules
+        WHERE is_active = 1
+      `
+    );
+    this.cachedDbRules = (rows as any[]).map(r => ({
+      ...r,
+      isCompatible: r.isCompatible === null || r.isCompatible === undefined ? true : Boolean(r.isCompatible),
+      operator: String(r.operator || "EQ").toUpperCase(),
+      name: r.name || `Rule #${r.id}`
+    }));
+    this.cachedDbRulesTime = now;
+    return this.cachedDbRules;
+  }
 
   public getCentralizedRules(): any {
     if (this.cachedCentralizedRules) return this.cachedCentralizedRules;
@@ -743,7 +783,7 @@ class PcBuilderService {
     if (spec) return spec;
     const name = String(mb?.name || mb?.productName || "").toUpperCase();
     if (name.includes("ITX") || name.includes("MINI-ITX")) return "ITX";
-    if (name.includes("MICRO") || name.includes("MATX") || /\b[BZA]\d{3}M\b/i.test(name) || /\bM\s+/i.test(name) || name.includes("-M")) return "Micro-ATX";
+    if (name.includes("MICRO") || name.includes("MATX") || /\b[BHZA]\d{3}M(?:\b|-)/i.test(name) || /\bM\s+/i.test(name) || name.includes("-M")) return "Micro-ATX";
     return "ATX";
   }
 
@@ -866,10 +906,10 @@ class PcBuilderService {
       const price = Number(item?.price || 0);
       const n = this.normalizeText(name);
 
-      if (n.includes("14900") || n.includes("13900") || n.includes("285k") || n.includes("7950x") || n.includes("9950x")) return 98;
-      if (n.includes("14700") || n.includes("13700") || n.includes("265k") || n.includes("7800x3d") || n.includes("9800x3d")) return 92;
-      if (n.includes("14600") || n.includes("13600") || n.includes("7700x") || n.includes("7700") || n.includes("5700x3d") || n.includes("5800x3d")) return 82;
-      if (n.includes("14400") || n.includes("13400") || n.includes("12600") || n.includes("7600x") || n.includes("7600") || n.includes("7500f") || n.includes("7500")) return 74;
+      if (n.includes("14900") || n.includes("13900") || n.includes("285k") || n.includes("ultra 9") || n.includes("7950x") || n.includes("9950x")) return 98;
+      if (n.includes("14700") || n.includes("13700") || n.includes("265k") || n.includes("ultra 7") || n.includes("7800x3d") || n.includes("9800x3d")) return 92;
+      if (n.includes("14600") || n.includes("13600") || n.includes("245k") || n.includes("7700x") || n.includes("7700") || n.includes("5700x3d") || n.includes("5800x3d")) return 82;
+      if (n.includes("14400") || n.includes("13400") || n.includes("12600") || n.includes("ultra 5") || n.includes("235") || n.includes("225") || n.includes("7600x") || n.includes("7600") || n.includes("7500f") || n.includes("7500")) return 76;
       if (n.includes("12400") || n.includes("11400") || n.includes("10400") || n.includes("5600x") || n.includes("5600") || n.includes("5700") || n.includes("8400f")) return 65;
       if (n.includes("12100") || n.includes("13100") || n.includes("10100") || n.includes("5500") || n.includes("3600") || n.includes("4500")) return 52;
       if (n.includes("i9") || n.includes("ryzen 9")) return 95;
@@ -892,13 +932,13 @@ class PcBuilderService {
       const n = this.normalizeText(name);
 
       if (n.includes("5090") || n.includes("4090") || n.includes("7900 xtx")) return 100;
-      if (n.includes("5080") || n.includes("4080") || n.includes("7900 xt")) return 88;
-      if (n.includes("5070 ti") || n.includes("4070 ti") || n.includes("7900 gre") || n.includes("7800 xt")) return 80;
-      if (n.includes("5070") || n.includes("4070") || n.includes("3080")) return 74;
+      if (n.includes("5080") || n.includes("4080") || n.includes("7900 xt") || n.includes("9070 xt")) return 88;
+      if (n.includes("5070 ti") || n.includes("4070 ti") || n.includes("7900 gre") || n.includes("7800 xt") || n.includes("9070")) return 80;
+      if (n.includes("5070") || n.includes("4070") || n.includes("3090") || n.includes("3080")) return 76;
       if (n.includes("5060 ti") || n.includes("4060 ti") || n.includes("3070 ti") || n.includes("3070") || n.includes("7700 xt") || n.includes("6750 xt") || n.includes("6700 xt")) return 66;
-      if (n.includes("5060") || n.includes("4060") || n.includes("3060 ti") || n.includes("3060") || n.includes("7600 xt") || n.includes("7600") || n.includes("6650 xt") || n.includes("6600 xt") || n.includes("6600")) return 56;
-      if (n.includes("3050") || n.includes("6500") || n.includes("1660 super") || n.includes("1660")) return 42;
-      if (n.includes("1650") || n.includes("6400") || n.includes("1050") || n.includes("730")) return 25;
+      if (n.includes("5060") || n.includes("4060") || n.includes("3060 ti") || n.includes("3060") || n.includes("7600 xt") || n.includes("7600") || n.includes("6650 xt") || n.includes("6600 xt") || n.includes("6600")) return 54;
+      if (n.includes("5050") || n.includes("3050") || n.includes("6500") || n.includes("1660 super") || n.includes("1660")) return 38;
+      if (n.includes("1650") || n.includes("6400") || n.includes("1050") || n.includes("730")) return 20;
 
       // Fallback by price tier if model pattern is non-standard
       if (price >= 35000000) return 98;
@@ -912,25 +952,31 @@ class PcBuilderService {
     const cpuScore = getCpuScore(cpuItem);
     const gpuScore = getGpuScore(gpuItem);
 
-    // Trọng số tải GPU thay đổi theo Độ phân giải màn hình:
-    // 1080p: CPU chịu tải cao hơn (Resolution Weight GPU = 0.85)
-    // 2K (1440p): Tải cân bằng (Resolution Weight GPU = 1.0)
-    // 4K: GPU chịu tải tới 95% (Resolution Weight GPU = 1.35)
-    let resGpuWeight = 1.0;
+    // Nguyên lý vật lý theo Độ phân giải màn hình:
+    // - 1080p: Frame rate cao → CPU chịu tải draw-call lớn hơn (effCpu * 0.90, effGpu * 1.08)
+    // - 2K (1440p): Tải cân bằng giữa CPU và GPU (effCpu * 1.00, effGpu * 1.00)
+    // - 4K (2160p): Số pixel gấp 4x 1080p → tải dồn sang GPU, giảm nghẽn CPU (effCpu * 1.15, effGpu * 0.72)
     const resLow = String(resolution || "1080p").toLowerCase();
-    if (resLow === "4k") resGpuWeight = 1.35;
-    else if (resLow === "2k" || resLow === "1440p") resGpuWeight = 1.10;
-    else resGpuWeight = 0.88; // 1080p
+    let cpuResMultiplier = 0.90;
+    let gpuResMultiplier = 1.08;
+    if (resLow === "4k" || resLow === "2160p") {
+      cpuResMultiplier = 1.15;
+      gpuResMultiplier = 0.72;
+    } else if (resLow === "2k" || resLow === "1440p") {
+      cpuResMultiplier = 1.0;
+      gpuResMultiplier = 1.0;
+    }
 
-    const weightedGpuScore = gpuScore * resGpuWeight;
-    const diff = Math.abs(cpuScore - weightedGpuScore);
-    const maxScore = Math.max(cpuScore, weightedGpuScore, 1);
+    const effectiveCpuScore = cpuScore * cpuResMultiplier;
+    const effectiveGpuScore = gpuScore * gpuResMultiplier;
+    const diff = Math.abs(effectiveCpuScore - effectiveGpuScore);
+    const maxScore = Math.max(effectiveCpuScore, effectiveGpuScore, 1);
     const rawPct = Math.round((diff / maxScore) * 100);
     const bottleneckPercentage = Math.min(65, Math.max(3, rawPct));
 
     let bottleneckComponent: "CPU" | "GPU" | "BALANCED" = "BALANCED";
     if (rawPct > 12) {
-      bottleneckComponent = cpuScore < weightedGpuScore ? "CPU" : "GPU";
+      bottleneckComponent = effectiveCpuScore < effectiveGpuScore ? "CPU" : "GPU";
     }
 
     let status: "OPTIMAL" | "BALANCED" | "WARNING" | "SEVERELY_BOTTLENECKED" = "BALANCED";
@@ -2222,13 +2268,32 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
   }
 
   private async fetchCompatibilityRules(connection?: PoolConnection) {
+    if (!connection) {
+      return this.getActiveCompatibilityRules();
+    }
     const sql = `
-      SELECT id, attribute_value_1 AS attributeValue1, attribute_value_2 AS attributeValue2,
-             is_compatible AS isCompatible, source_category_id AS sourceCategoryId,
-             target_category_id AS targetCategoryId, source_attribute_key AS sourceAttributeKey, description
-      FROM compatibility_rules WHERE is_active = 1 AND is_compatible = 0
+      SELECT
+        id,
+        name,
+        description,
+        source_category_id AS sourceCategoryId,
+        target_category_id AS targetCategoryId,
+        source_attribute_key AS sourceAttributeKey,
+        target_attribute_key AS targetAttributeKey,
+        operator,
+        is_compatible AS isCompatible,
+        attribute_value_1 AS attributeValue1,
+        attribute_value_2 AS attributeValue2
+      FROM compatibility_rules
+      WHERE is_active = 1
     `;
-    return (connection ? (await connection.query<RowDataPacket[]>(sql))[0] : await query(sql)) as any[];
+    const rows = (await connection.query<RowDataPacket[]>(sql))[0] as any[];
+    return rows.map(r => ({
+      ...r,
+      isCompatible: r.isCompatible === null || r.isCompatible === undefined ? true : Boolean(r.isCompatible),
+      operator: String(r.operator || "EQ").toUpperCase(),
+      name: r.name || `Rule #${r.id}`
+    }));
   }
 
   private buildCatalogParts(rows: any[]) {
@@ -2408,50 +2473,189 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
     const ramSticks = sticksPerUnit * ramQuantity;
     const isRamSlotsOk = !componentMap.ram || !componentMap.mainboard || ramSlots >= ramSticks;
 
-    // Đánh giá trực tiếp các luật từ bảng compatibility_rules theo từng tiêu chí
+    // Đánh giá trực tiếp các luật từ bảng compatibility_rules (cả luật ghép attribute_value_1/2 lẫn luật động theo key + operator từ Admin UI)
     const dbRuleConflicts: Record<string, string> = {};
+    const matchedDbChecks: import("./xai-explanation.service").RawCheckResult[] = [];
+    const registerDbRuleOutcome = (rule: any, isOk: boolean, compA: any, compB: any, customDetail?: string) => {
+      const ruleKey = `rule_${rule.id}`;
+      const conflictMsg = customDetail || rule.description || `Xung đột: ${compA.productName} không tương thích với ${compB.productName}`;
+      if (!isOk) {
+        const rKey = String(rule.source_attribute_key || rule.sourceAttributeKey || "").toLowerCase();
+        if (rKey === "socket" || rKey.includes("socket")) dbRuleConflicts.socket = conflictMsg;
+        else if (rKey === "ram_type" || rKey.includes("ram")) dbRuleConflicts.ram = conflictMsg;
+        else if (rKey === "form_factor" || rKey.includes("form")) dbRuleConflicts.case_form_factor = conflictMsg;
+        else if (rKey === "radiator_size" || rKey.includes("radiator")) dbRuleConflicts.radiator_fit = conflictMsg;
+        else if (rKey === "psu_wattage" || rKey.includes("watt")) dbRuleConflicts.psu = conflictMsg;
+        else if (rKey === "cooling_capacity") dbRuleConflicts.cooling_tdp = conflictMsg;
+        else if (rKey === "cooler_height") dbRuleConflicts.cooler_height = conflictMsg;
+        else if (rKey === "gpu_length") dbRuleConflicts.gpu_clearance = conflictMsg;
+        else dbRuleConflicts.general = conflictMsg;
+      }
+      if (!matchedDbChecks.some((c) => c.key === ruleKey)) {
+        matchedDbChecks.push({
+          key: ruleKey,
+          ok: isOk,
+          applicable: true,
+          detail: isOk ? (rule.description || `${rule.name}: Phù hợp tương thích`) : conflictMsg,
+          meta: {
+            ruleId: `RULE-${rule.id}`,
+            ruleName: rule.name || `Quy tắc #${rule.id}`,
+            ruleDescription: rule.description,
+            severity: isOk ? "INFO" : "BLOCKER",
+            sourceComponent: compA.componentType,
+            targetComponent: compB.componentType
+          }
+        });
+      }
+    };
+
     if (dbRules.length > 0) {
-      const allComponents = Object.values(componentMap) as any[];
+      const allComponents = Object.entries(componentMap).map(([type, comp]: [string, any]) => ({
+        componentType: type,
+        ...comp
+      }));
+      const RULE_KEY_SPEC_ALIASES: Record<string, string[]> = {
+        socket: ["socket", "cpu_socket", "socket hỗ trợ", "socket cpu", "cpu socket", "hỗ trợ socket"],
+        ram_type: ["ram_type", "chuẩn ram", "loại ram", "loại bộ nhớ", "memory type"],
+        form_factor: ["form_factor", "kích thước form factor", "kích thước main", "chuẩn mainboard", "hỗ trợ mainboard", "hỗ trợ main"],
+        psu_wattage: ["psu_wattage", "công suất nguồn", "công suất", "wattage"],
+        tdp: ["tdp", "tdp tiêu thụ", "công suất tiêu thụ", "công suất tiêu thụ (w)", "công suất tiêu thụ (tdp)", "điện năng tiêu thụ", "max power consumption"],
+        interface: ["interface", "storage_interface", "giao tiếp", "chuẩn kết nối", "chuẩn cắm", "giao thức", "loại ổ cứng"],
+        m2_slots: ["m2_slots", "số khe m.2 nvme", "số khe m.2", "khe cắm m.2", "khe m.2"],
+        m2_slot: ["m2_slot", "m2_slots", "số khe m.2 nvme", "số khe m.2", "khe cắm m.2", "khe m.2"],
+        m2_gen4_slots: ["m2_gen4_slots", "số khe m.2 nvme", "số khe m.2", "khe cắm m.2"],
+        m2_gen5_slots: ["m2_gen5_slots", "khe m.2 gen 5"],
+        sata_ports: ["sata_ports", "cổng sata", "sata 6gb/s", "lưu trữ (storage / sata ports)", "số cổng sata"],
+        gpu_length: ["gpu_length", "chiều dài vga", "chiều dài gpu", "kích thước vga", "kích thước card", "card size", "card dimension (mm)", "graphics card length"],
+        case_gpu_clearance: ["case_gpu_clearance", "không gian vga tối đa", "maximum gpu length", "chiều dài vga tối đa", "hỗ trợ vga tối đa"],
+        cooler_height: ["cooler_height", "chiều cao tản", "chiều cao tản nhiệt", "kích thước tản / radiator"],
+        case_cooler_clearance: ["case_cooler_clearance", "maximum cpu cooler height", "chiều cao tản tối đa", "hỗ trợ tản nhiệt tối đa"],
+        radiator_size: ["radiator_size", "kích thước tản / radiator", "kích thước radiator", "radiator"],
+        case_radiator_support: ["case_radiator_support", "hỗ trợ tản nước", "hỗ trợ radiator", "hỗ trợ tản nhiệt nước", "maximum radiator"],
+        pcie_gen: ["pcie_gen", "phiên bản pcie", "phiên bản pci express", "giao diện pcie", "chuẩn pcie"]
+      };
+
+      const isAioCooler = (comp: any): boolean => {
+        const text = this.normalizeText(
+          `${comp?.productName || ""} ${this.findSpec(comp?.specs || [], ["loại tản nhiệt", "cooler_type", "kiểu tản nhiệt"]) || ""}`
+        );
+        return text.includes("aio") || text.includes("nước") || text.includes("liquid") || text.includes("water") || text.includes("radiator") || /\b(240|280|360|420)\b/.test(text);
+      };
+
       for (let i = 0; i < allComponents.length; i++) {
         for (let j = i + 1; j < allComponents.length; j++) {
           const compA = allComponents[i];
           const compB = allComponents[j];
-          const catA = compA.categoryId;
-          const catB = compB.categoryId;
+          const catA = Number(compA.categoryId || 0);
+          const catB = Number(compB.categoryId || 0);
           const valsA = compA.attributeValueIds || [];
           const valsB = compB.attributeValueIds || [];
 
-          for (const valA of valsA) {
-            for (const valB of valsB) {
-              for (const rule of dbRules) {
-                if (!rule.attributeValue1 || !rule.attributeValue2) continue;
-                const match =
-                  (rule.attributeValue1 === valA && rule.attributeValue2 === valB && (!rule.sourceCategoryId || rule.sourceCategoryId === catA) && (!rule.targetCategoryId || rule.targetCategoryId === catB)) ||
-                  (rule.attributeValue1 === valB && rule.attributeValue2 === valA && (!rule.sourceCategoryId || rule.sourceCategoryId === catB) && (!rule.targetCategoryId || rule.targetCategoryId === catA));
-
-                if (match && Number(rule.isCompatible) === 0) {
-                  const conflictMsg = rule.description || `Xung đột: ${compA.productName} không tương thích với ${compB.productName}`;
-                  // Phân loại vào check key phù hợp
-                  const ruleKey = (rule.source_attribute_key || rule.sourceAttributeKey || "").toLowerCase();
-                  if (ruleKey === "socket" || ruleKey.includes("socket")) {
-                    dbRuleConflicts.socket = conflictMsg;
-                  } else if (ruleKey === "ram_type" || ruleKey.includes("ram")) {
-                    dbRuleConflicts.ram = conflictMsg;
-                  } else if (ruleKey === "form_factor" || ruleKey.includes("form")) {
-                    dbRuleConflicts.case_form_factor = conflictMsg;
-                  } else if (ruleKey === "radiator_size" || ruleKey.includes("radiator")) {
-                    dbRuleConflicts.radiator_fit = conflictMsg;
-                  } else if (ruleKey === "psu_wattage" || ruleKey.includes("watt")) {
-                    dbRuleConflicts.psu = conflictMsg;
-                  } else if (ruleKey === "cooling_capacity") {
-                    dbRuleConflicts.cooling_tdp = conflictMsg;
-                  } else if (ruleKey === "cooler_height") {
-                    dbRuleConflicts.cooler_height = conflictMsg;
-                  } else {
-                    dbRuleConflicts.general = conflictMsg;
-                  }
-                }
+          for (const rule of dbRules) {
+            // Nhánh 1: Luật ghép theo cặp attribute_value_1 & attribute_value_2 (ràng buộc cả source_category_id & target_category_id)
+            if (rule.attributeValue1 && rule.attributeValue2) {
+              const matchedPair = valsA.some((valA: number) =>
+                valsB.some((valB: number) =>
+                  (rule.attributeValue1 === valA &&
+                    rule.attributeValue2 === valB &&
+                    (!rule.sourceCategoryId || Number(rule.sourceCategoryId) === catA) &&
+                    (!rule.targetCategoryId || Number(rule.targetCategoryId) === catB)) ||
+                  (rule.attributeValue1 === valB &&
+                    rule.attributeValue2 === valA &&
+                    (!rule.sourceCategoryId || Number(rule.sourceCategoryId) === catB) &&
+                    (!rule.targetCategoryId || Number(rule.targetCategoryId) === catA))
+                )
+              );
+              if (matchedPair) {
+                const expectsCompat = rule.isCompatible !== false && rule.isCompatible !== 0;
+                registerDbRuleOutcome(rule, expectsCompat, compA, compB);
               }
+              continue;
+            }
+
+            // Nhánh 2: Luật động theo source_attribute_key + operator + target_attribute_key (tạo từ Admin UI)
+            if (!(rule.attributeValue1 && rule.attributeValue2) && rule.sourceAttributeKey && rule.targetAttributeKey) {
+              const srcCat = Number(rule.sourceCategoryId || 0);
+              const tgtCat = Number(rule.targetCategoryId || 0);
+              let srcComp: any = null;
+              let tgtComp: any = null;
+
+              if ((!srcCat || srcCat === catA) && (!tgtCat || tgtCat === catB)) {
+                srcComp = compA;
+                tgtComp = compB;
+              } else if ((!srcCat || srcCat === catB) && (!tgtCat || tgtCat === catA)) {
+                srcComp = compB;
+                tgtComp = compA;
+              } else {
+                continue;
+              }
+
+              const srcKey = String(rule.sourceAttributeKey).trim().toLowerCase();
+              const tgtKey = String(rule.targetAttributeKey).trim().toLowerCase();
+
+              // Guard: radiator_size only applies to AIO/liquid coolers; cooler_height only applies to air coolers
+              if (srcKey === "radiator_size" && !isAioCooler(srcComp)) continue;
+              if (srcKey === "cooler_height" && isAioCooler(srcComp)) continue;
+
+              const srcAliases = RULE_KEY_SPEC_ALIASES[srcKey] || [srcKey, srcKey.replace(/_/g, " ")];
+              const tgtAliases = RULE_KEY_SPEC_ALIASES[tgtKey] || [tgtKey, tgtKey.replace(/_/g, " ")];
+              const srcRaw = this.findSpec(srcComp.specs || [], srcAliases);
+              const tgtRaw = this.findSpec(tgtComp.specs || [], tgtAliases);
+              if (!srcRaw || !tgtRaw) continue;
+
+              // Guard: interface vs m2_slots/sata_ports only evaluates when SSD interface matches the target port type
+              if (srcKey === "interface" && (tgtKey.includes("m2") || tgtKey.includes("sata"))) {
+                const ifaceNorm = this.normalizeText(`${srcRaw} ${srcComp.productName || ""}`);
+                const isNvmeOrM2 = ifaceNorm.includes("nvme") || ifaceNorm.includes("m.2") || ifaceNorm.includes("pcie");
+                const isSata = ifaceNorm.includes("sata") && !ifaceNorm.includes("nvme");
+                if (tgtKey.includes("m2") && !isNvmeOrM2) continue;
+                if (tgtKey.includes("sata") && !isSata) continue;
+              }
+
+              // Normalize radiator_size GTE misconfiguration (240mm radiator fits 240mm case -> forbidden only when strictly GT)
+              let op = String(rule.operator || "EQ").trim().toUpperCase();
+              const expectsCompatible = rule.isCompatible !== false && rule.isCompatible !== 0;
+              if (srcKey === "radiator_size" && tgtKey === "case_radiator_support" && !expectsCompatible && op === "GTE") {
+                op = "GT";
+              }
+
+              const isSocketKey = srcKey.includes("socket") || tgtKey.includes("socket");
+              let conditionHolds: boolean | null = null;
+
+              if (srcKey === "pcie_gen" && (tgtKey.includes("m2_gen") || tgtKey.includes("m2_slot"))) {
+                conditionHolds = this.parseNumber(tgtRaw, 1) > 0;
+              } else if (op === "GTE" || op === "LTE" || op === "GT" || op === "LT") {
+                const srcNum = this.parseNumber(srcRaw, NaN);
+                const tgtNum = this.parseNumber(tgtRaw, NaN);
+                if (!Number.isFinite(srcNum) || !Number.isFinite(tgtNum) || srcNum <= 0 || tgtNum <= 0) continue;
+                if (op === "GTE") conditionHolds = srcNum >= tgtNum;
+                else if (op === "LTE") conditionHolds = srcNum <= tgtNum;
+                else if (op === "GT") conditionHolds = srcNum > tgtNum;
+                else conditionHolds = srcNum < tgtNum;
+              } else if (op === "EQ" || op === "EQUALS") {
+                if (isSocketKey) {
+                  conditionHolds = this.normalizeSocket(srcRaw) === this.normalizeSocket(tgtRaw);
+                } else if (srcKey === "interface" && (tgtKey.includes("slot") || tgtKey.includes("port"))) {
+                  conditionHolds = this.parseNumber(tgtRaw, 1) > 0;
+                } else {
+                  conditionHolds = this.normalizeText(srcRaw) === this.normalizeText(tgtRaw);
+                }
+              } else if (op === "NEQ" || op === "NOT_EQUALS") {
+                conditionHolds = isSocketKey
+                  ? this.normalizeSocket(srcRaw) !== this.normalizeSocket(tgtRaw)
+                  : this.normalizeText(srcRaw) !== this.normalizeText(tgtRaw);
+              } else if (op === "CONTAINS" || op === "IN") {
+                const sNorm = this.normalizeText(srcRaw);
+                const tNorm = this.normalizeText(tgtRaw);
+                conditionHolds = tNorm.includes(sNorm) || sNorm.includes(tNorm);
+              }
+
+              if (conditionHolds === null) continue;
+              const isOk = expectsCompatible ? conditionHolds : !conditionHolds;
+              const detailMsg = isOk
+                ? undefined
+                : `${rule.name}: ${srcComp.productName} (${srcKey}=${srcRaw}) không đáp ứng điều kiện ${op} với ${tgtComp.productName} (${tgtKey}=${tgtRaw})`;
+              registerDbRuleOutcome(rule, isOk, srcComp, tgtComp, detailMsg);
             }
           }
         }
@@ -2488,8 +2692,8 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       {
         key: "gpu_clearance",
         applicable: Boolean(componentMap.gpu && componentMap.case && gpuLength && caseClearance),
-        ok: !gpuLength || !caseClearance || caseClearance >= gpuLength,
-        detail: gpuLength && rawCaseClearance > 0 ? `GPU ${gpuLength} mm / giới hạn case ${rawCaseClearance} mm` : "Thiếu thông số chiều dài GPU hoặc khoảng trống của case"
+        ok: !dbRuleConflicts.gpu_clearance && (!gpuLength || !caseClearance || caseClearance >= gpuLength),
+        detail: dbRuleConflicts.gpu_clearance || (gpuLength && rawCaseClearance > 0 ? `GPU ${gpuLength} mm / giới hạn case ${rawCaseClearance} mm` : "Thiếu thông số chiều dài GPU hoặc khoảng trống của case")
       },
       {
         key: "cooling_required",
@@ -2530,8 +2734,8 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       {
         key: "psu_connectors",
         ok: !componentMap.gpu || !componentMap.psu || connectionCheck.status === "pass",
-        applicable: Boolean(componentMap.gpu && componentMap.psu),
-        meta: { ruleId: "COMP-008", severity: connectionCheck.status === "unknown" ? "WARNING" : "BLOCKER" },
+        applicable: Boolean(componentMap.gpu && componentMap.psu) && connectionCheck.status !== "unknown",
+        meta: { ruleId: "COMP-008", severity: connectionCheck.status === "unknown" ? "INFO" : "BLOCKER" },
         detail: connectionCheck.detail
       },
       {
@@ -2670,13 +2874,25 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       checks.push({ key: "catalog_conflict", ok: false, detail: dbRuleConflicts.general });
     }
     const bios = cpuBiosCheck(cpu.productName, specsOf(mainboard));
-    if (componentMap.cpu && componentMap.mainboard) checks.push({ key: "cpu_bios", ok: bios.status === "pass", detail: bios.detail,
-      meta: { ruleId: "BIOS", severity: bios.status === "unknown" ? "WARNING" : "BLOCKER",
-        ruleName: bios.minimum ? `Kho cần đối chiếu BIOS từ ${bios.minimum}` : "Danh mục thiếu dữ liệu BIOS cho cặp CPU và bo mạch" } });
+    if (componentMap.cpu && componentMap.mainboard) {
+      const hasKnownBiosRequirement = bios.status !== "unknown" || Boolean(bios.minimum);
+      checks.push({
+        key: "cpu_bios",
+        ok: bios.status === "pass",
+        applicable: hasKnownBiosRequirement,
+        detail: bios.detail,
+        meta: {
+          ruleId: "BIOS",
+          severity: bios.status === "fail" ? "BLOCKER" : bios.minimum ? "WARNING" : "INFO",
+          ruleName: bios.minimum ? `Kho cần đối chiếu BIOS từ ${bios.minimum}` : "Danh mục thiếu dữ liệu BIOS cho cặp CPU và bo mạch"
+        }
+      });
+    }
     if (!componentMap.gpu && coreComplete &&
         !hasIntegratedGraphics({ name: cpu.productName, specs: specsOf(cpu) })) {
       checks.push({ key: "gpu_required", ok: false, detail: "CPU đã chọn cần card đồ họa rời để xuất hình." });
     }
+    checks.push(...matchedDbChecks);
     const xaiReport = xaiExplanationService.buildCompleteReport(checks, componentMap);
 
     return {
@@ -2919,11 +3135,42 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
   /**
    * Tìm kiếm linh kiện trong kho hàng thật theo tiêu chí AI đề xuất thay thế
    */
-  async findReplacementProducts(targetCriteria: any, _currentBuild: any = {}): Promise<any[]> {
+  async findReplacementProducts(targetCriteria: any, currentBuild: any = {}): Promise<any[]> {
     const catType = String(targetCriteria?.category || targetCriteria?.componentType || "").toLowerCase();
-    const socket = String(targetCriteria?.socket || "").toUpperCase().trim();
+    let socket = String(targetCriteria?.socket || "").toUpperCase().trim();
     const minPrice = Number(targetCriteria?.priceMin || targetCriteria?.targetPriceMin || 0);
     const maxPrice = Number(targetCriteria?.priceMax || targetCriteria?.targetPriceMax || 999999999);
+    const build = currentBuild && typeof currentBuild === "object" ? currentBuild : {};
+
+    // Derive missing hard compatibility constraints directly from currentBuild
+    if ((!socket || socket === "AUTO") && (catType === "cpu" || catType === "cooling") && build.mainboard) {
+      socket = this.getMainboardSocket(build.mainboard).toUpperCase();
+    } else if ((!socket || socket === "AUTO") && (catType === "mainboard" || catType === "cooling") && build.cpu) {
+      socket = this.getCpuSocket(build.cpu).toUpperCase();
+    }
+    const requiredRamType =
+      catType === "ram" && build.mainboard
+        ? this.getMainboardRamType(build.mainboard)
+        : "";
+    const derivedMinWattage =
+      catType === "psu" && (build.cpu || build.gpu)
+        ? Math.max(
+            Number(targetCriteria?.minWattage || 0),
+            Math.round(((build.cpu ? this.getCpuTdp(build.cpu) : 65) + (build.gpu ? this.getGpuTdp(build.gpu) : 150) + 120) * 1.25)
+          )
+        : Number(targetCriteria?.minWattage || 0);
+    const caseGpuClearance =
+      catType === "gpu" && build.case
+        ? this.parseNumber(
+            this.findSpec(build.case?.specs || [], [
+              "case_gpu_clearance",
+              "không gian vga tối đa",
+              "maximum gpu length",
+              "chiều dài vga tối đa"
+            ]),
+            0
+          )
+        : 0;
     const keywords: string[] = Array.isArray(targetCriteria?.keywords) 
       ? targetCriteria.keywords.map((k: any) => String(k).toLowerCase()) 
       : targetCriteria?.keywords 
@@ -2998,20 +3245,45 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
     let candidates = Array.from(itemsMap.values());
 
     if (socket && socket !== "AUTO" && socket !== "UNIVERSAL") {
-      candidates = candidates.filter(item => {
-        const itemSocket = String(item.specs?.socket || "").toUpperCase();
+      const socketMatched = candidates.filter((item) => {
+        const itemSocket = String(item.specs?.socket || item.specs?.["socket hỗ trợ"] || "").toUpperCase();
+        const derivedSocket =
+          catType === "cpu"
+            ? this.getCpuSocket(item)
+            : catType === "mainboard"
+            ? this.getMainboardSocket(item)
+            : "";
         const itemName = item.name.toUpperCase();
-        return itemSocket.includes(socket) || itemName.includes(socket);
+        return itemSocket.includes(socket) || derivedSocket === socket || itemName.includes(socket);
       });
+      if (socketMatched.length > 0) candidates = socketMatched;
     }
 
-    if (catType === "psu" && targetCriteria?.minWattage) {
-      const minW = Number(targetCriteria.minWattage);
-      candidates = candidates.filter(item => {
-        const wStr = String(item.specs?.psu_wattage || item.name).match(/(\d{3,4})\s*w/i);
-        const w = wStr ? parseInt(wStr[1], 10) : 0;
-        return w >= minW;
+    if (catType === "ram" && requiredRamType) {
+      const ramMatched = candidates.filter((item) => {
+        const rawRam = String(item.specs?.ram_type || item.specs?.["chuẩn ram"] || item.name || "").toUpperCase();
+        return rawRam.includes(requiredRamType);
       });
+      if (ramMatched.length > 0) candidates = ramMatched;
+    }
+
+    if (catType === "psu" && derivedMinWattage > 0) {
+      const psuMatched = candidates.filter((item) => {
+        const w = this.getPsuWattage(item);
+        return w >= derivedMinWattage;
+      });
+      if (psuMatched.length > 0) candidates = psuMatched;
+    }
+
+    if (catType === "gpu" && caseGpuClearance >= 150) {
+      const gpuFit = candidates.filter((item) => {
+        const len = this.parseNumber(
+          this.findSpec(item.specs || [], ["gpu_length", "chiều dài vga", "kích thước vga", "card size"]),
+          0
+        );
+        return len <= 0 || len <= caseGpuClearance;
+      });
+      if (gpuFit.length > 0) candidates = gpuFit;
     }
 
     const scored = candidates.map(item => {

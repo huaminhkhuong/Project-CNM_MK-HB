@@ -33,6 +33,11 @@ router.post("/builds/:buildId/advice", aiRateLimiter, verifyToken, controller.ge
 router.get("/builder/questions", verifyToken, aiRateLimiter, aiDocumentController.getBuilderQuestions);
 router.post("/builder/questions", verifyToken, aiRateLimiter, aiDocumentController.getBuilderQuestions);
 
+// AI User Feedback & Quality Monitoring (Loop Learning)
+router.post("/feedback", optionalAuthenticate, controller.submitFeedback);
+router.get("/feedback/stats", verifyToken, requireRole(ROLES.ADMIN), controller.getFeedbackStats);
+router.get("/cache/stats", verifyToken, requireRole(ROLES.ADMIN), controller.getCacheStats);
+
 // Admin AI Management: Rules, Filters & Prompt Customization
 router.get("/admin/rules", verifyToken, requireRole(ROLES.ADMIN), ruleController.getRules);
 router.get("/admin/rules/:id", verifyToken, requireRole(ROLES.ADMIN), ruleController.getRule);
@@ -45,6 +50,7 @@ router.put("/admin/prompts/:scope", verifyToken, requireRole(ROLES.ADMIN), ruleC
 router.post("/admin/test-filter", verifyToken, requireRole(ROLES.ADMIN), ruleController.testFilter);
 router.get("/admin/system-config", verifyToken, requireRole(ROLES.ADMIN), ruleController.getSystemConfig);
 router.put("/admin/system-config", verifyToken, requireRole(ROLES.ADMIN), ruleController.updateSystemConfig);
+router.post("/admin/test-connection", verifyToken, requireRole(ROLES.ADMIN), ruleController.testLlmConnection);
 
 // Admin RAG Knowledge & Vector Document Management
 router.get("/admin/documents", verifyToken, requireRole(ROLES.ADMIN), aiDocumentController.listDocuments);

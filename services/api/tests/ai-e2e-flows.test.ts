@@ -228,7 +228,32 @@ describe("AI Features End-to-End Verification Suite (All 5 Core Subsystems)", ()
       { componentType: "psu", productName: "Corsair CV550 550W 80 Plus Bronze", price: 1190000, specs: { psu_wattage: "550W" } }
     ];
 
-    test("4.1 AI Audit Stream should detect hardware bottlenecks/issues and attach real DB replacement products", async () => {
+    test("4.1 AI Audit Stream should detect hardware bottlenecks/issues and attach real DB replacement products", async (t) => {
+      t.mock.method(unifiedLlmService, "generateText", async () => ({
+        provider: "qa-mock",
+        text: JSON.stringify({
+          auditScore: 68,
+          status: "NEEDS_OPTIMIZATION",
+          report: "Cấu hình có GPU RTX 4070 Super rất mạnh nhưng CPU Core i3-12100F (4 nhân) và RAM 8GB DDR4 sẽ gây nghẽn cổ chai rõ rệt khi chơi game 1080p, đồng thời nguồn 550W chưa có dư tải an toàn.",
+          summary: "Cần nâng cấp CPU lên Core i5/i7, tăng RAM lên tối thiểu 16GB và dùng nguồn 650W trở lên.",
+          bottleneckPercent: 28,
+          issues: [
+            {
+              componentType: "cpu",
+              severity: "high",
+              problem: "CPU Core i3-12100F yếu so với GPU RTX 4070 Super ở 1080p.",
+              advice: "Nâng cấp lên Intel Core i5-13400F hoặc i5-14400F (socket LGA1700) để khai thác hết hiệu năng GPU."
+            },
+            {
+              componentType: "psu",
+              severity: "medium",
+              problem: "Nguồn 550W chưa đủ biên độ an toàn cho RTX 4070 Super.",
+              advice: "Chuyển sang nguồn tối thiểu 650W chuẩn 80 Plus Bronze trở lên."
+            }
+          ]
+        })
+      }));
+
       const res = await request(app)
         .post("/api/pc-builder/ai-audit-stream")
         .send({
@@ -244,10 +269,29 @@ describe("AI Features End-to-End Verification Suite (All 5 Core Subsystems)", ()
       assert.ok(doneEvent, "Should emit a 'done' SSE event for audit");
       assert.ok(doneEvent.report && doneEvent.report.trim().length > 50, "Audit report should be non-empty");
       assert.ok(typeof doneEvent.auditScore === "number", "Should include numeric auditScore");
-      assert.ok(Array.isArray(doneEvent.issues), "Should include issues array");
+      assert.ok(Array.isArray(doneEvent.issues) && doneEvent.issues.length >= 2, "Should include issues array");
     });
 
-    test("4.2 AI Chat Stream should stream engineer replies and support cost-reduction replacement suggestions", async () => {
+    test("4.2 AI Chat Stream should stream engineer replies and support cost-reduction replacement suggestions", async (t) => {
+      t.mock.method(unifiedLlmService, "generateStreamText", async (_opts: any, onChunk: (c: string) => void) => {
+        const replyText = [
+          "Để tiết kiệm khoảng 2 triệu đồng mà vẫn giữ FPS ổn định ở 1080p, bạn có thể tối ưu bộ nguồn và cân nhắc CPU tầm trung phù hợp socket LGA1700.",
+          "```json",
+          JSON.stringify({
+            suggestedReplacements: [
+              {
+                componentType: "cpu",
+                advice: "Chọn CPU LGA1700 tối ưu chi phí/hiệu năng trong ngân sách.",
+                targetCriteria: { category: "cpu", keywords: ["Core i5"], priceMin: 2000000, priceMax: 6000000 }
+              }
+            ]
+          }),
+          "```"
+        ].join("\n");
+        onChunk(replyText);
+        return { text: replyText, provider: "qa-mock", isOfflineFallback: false };
+      });
+
       const res = await request(app)
         .post("/api/pc-builder/ai-chat-stream")
         .send({
@@ -262,7 +306,7 @@ describe("AI Features End-to-End Verification Suite (All 5 Core Subsystems)", ()
       const doneEvent = events.find((e) => e.type === "done");
       assert.ok(doneEvent, "Should emit a 'done' SSE event for chat");
       assert.ok(doneEvent.reply && doneEvent.reply.trim().length > 20, "Chat reply should be non-empty at root doneEvent.reply");
-      assert.ok(Array.isArray(doneEvent.replacements), "Should include replacements array");
+      assert.ok(Array.isArray(doneEvent.replacements) && doneEvent.replacements.length > 0, "Should include replacements array");
     });
 
     test("4.3 AI Chat Stream DIRECT_REPLY should return root-level reply and chunk event", async () => {

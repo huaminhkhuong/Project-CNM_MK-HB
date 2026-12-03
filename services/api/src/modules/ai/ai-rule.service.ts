@@ -886,7 +886,7 @@ export class AiRuleService {
       ruleName: matchedInjectRules.map((r) => r.name).join(" + ") || undefined,
       matchedRules: matchedInjectRules,
       promptInjections,
-      model: this.store?.systemConfig?.model || "gemini-3-flash-preview"
+      model: this.store?.systemConfig?.model || "gemini-2.5-flash"
     };
   }
 }
