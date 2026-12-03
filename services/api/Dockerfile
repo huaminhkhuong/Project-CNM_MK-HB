@@ -19,7 +19,7 @@ COPY services/ai-service/src/generation/builder_survey.json ./services/ai-servic
 COPY data/rules.json ./data/rules.json
 
 RUN npm run prisma:generate -w services/api
-RUN chmod +x ./services/api/docker-entrypoint.sh
+RUN sed -i 's/\r$//' ./services/api/docker-entrypoint.sh && chmod +x ./services/api/docker-entrypoint.sh
 
 WORKDIR /app/services/api
 

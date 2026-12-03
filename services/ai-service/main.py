@@ -1,6 +1,7 @@
 import os
 import sys
 import re
+import hmac
 import json
 import shutil
 from threading import Lock
@@ -10,9 +11,20 @@ from typing import List, Dict, Any, Optional
 from datetime import datetime
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, BackgroundTasks, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, BackgroundTasks, UploadFile, File, Form, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+
+def verify_internal_key(x_internal_key: Optional[str] = Header(default=None)):
+    expected = (os.environ.get("AI_SERVICE_INTERNAL_KEY") or "").strip()
+    is_prod = (os.environ.get("APP_ENV") or os.environ.get("NODE_ENV") or "").strip().lower() == "production"
+    if not expected:
+        if is_prod:
+            raise HTTPException(status_code=503, detail="AI_SERVICE_INTERNAL_KEY is not configured in production.")
+        return
+    provided = (x_internal_key or "").strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="Unauthorized internal AI service request.")
 
 # Thiết lập sys.path
 BASE_DIR = Path(__file__).resolve().parent
@@ -90,12 +102,18 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+_raw_origins = (os.environ.get("AI_ALLOWED_ORIGINS") or os.environ.get("ALLOWED_ORIGINS") or "").strip()
+_allowed_origins = (
+    [o.strip() for o in _raw_origins.split(",") if o.strip()]
+    if _raw_origins
+    else ["http://localhost:4000", "http://127.0.0.1:4000", "http://localhost:5173", "http://127.0.0.1:5173"]
+)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Internal-Key"],
 )
 
 # ----------------- SCHEMAS -----------------
@@ -153,7 +171,7 @@ def health():
         ]
     }
 
-@app.post("/v1/rag/retrieve", response_model=RetrieveResponse)
+@app.post("/v1/rag/retrieve", response_model=RetrieveResponse, dependencies=[Depends(verify_internal_key)])
 def retrieve(req: RetrieveRequest):
     if not hybrid_engine:
         raise HTTPException(status_code=503, detail="Hệ thống AI Service đang khởi tạo, vui lòng thử lại sau giây lát.")
@@ -232,7 +250,7 @@ def rebuild_library():
         reindex_status["message"] = f"Lỗi tái lập chỉ mục: {str(e)}"
         print(f"❌ [Reindex Error] {e}")
 
-@app.post("/v1/rag/reindex")
+@app.post("/v1/rag/reindex", dependencies=[Depends(verify_internal_key)])
 def trigger_reindex(background_tasks: BackgroundTasks):
     """Đồng bộ và vector hóa lại toàn bộ tài liệu trong background task để tránh timeout."""
     global reindex_status
@@ -254,8 +272,8 @@ def trigger_reindex(background_tasks: BackgroundTasks):
         "chroma_vectors": chroma_store.writable_collection().count() if chroma_store else 0
     }
 
-@app.get("/v1/rag/reindex/status")
-@app.get("/v1/rag/reindex-status")
+@app.get("/v1/rag/reindex/status", dependencies=[Depends(verify_internal_key)])
+@app.get("/v1/rag/reindex-status", dependencies=[Depends(verify_internal_key)])
 def get_reindex_status():
     global reindex_status
     return {
@@ -296,7 +314,7 @@ def document_info(record):
             "uploadedAt": record["uploadedAt"]}
 
 
-@app.get("/v1/rag/documents")
+@app.get("/v1/rag/documents", dependencies=[Depends(verify_internal_key)])
 def list_documents():
     documents = [document_info(record) for record in library.manifests(DOCS_DIR)]
     return {"success": True, "total": len(documents), "documents": sorted(documents, key=lambda d: d["uploadedAt"], reverse=True)}
@@ -330,7 +348,7 @@ def index_version(record):
     return {"success": True, "message": f"Đã lập chỉ mục {len(chunks)} phân đoạn.", "file": document_info(record)}
 
 
-@app.post("/v1/rag/documents/upload")
+@app.post("/v1/rag/documents/upload", dependencies=[Depends(verify_internal_key)])
 def upload_document(file: UploadFile = File(...), target_service: str = Form("all")):
     name = checked_name(file.filename)
     if target_service not in ("all", "chatbot", "pc_builder"):
@@ -345,7 +363,7 @@ def upload_document(file: UploadFile = File(...), target_service: str = Form("al
         return index_version(record)
 
 
-@app.post("/v1/rag/documents/{filename}/reindex")
+@app.post("/v1/rag/documents/{filename}/reindex", dependencies=[Depends(verify_internal_key)])
 def reindex_document(filename: str):
     with library_lock:
         record = record_for(filename)
@@ -357,7 +375,7 @@ def reindex_document(filename: str):
         return index_version(record)
 
 
-@app.delete("/v1/rag/documents/{filename}")
+@app.delete("/v1/rag/documents/{filename}", dependencies=[Depends(verify_internal_key)])
 def delete_document(filename: str):
     global all_cached_docs, hybrid_engine
     with library_lock:
@@ -387,7 +405,7 @@ def delete_document(filename: str):
     return {"success": True, "cleanupPending": not reclaimed, "message": message}
 
 
-@app.get("/v1/rag/documents/{filename}/chunks")
+@app.get("/v1/rag/documents/{filename}/chunks", dependencies=[Depends(verify_internal_key)])
 def preview_document_chunks(filename: str):
     record = record_for(filename)
     chunks = library.chunks_for(DOCS_DIR, record)
@@ -396,7 +414,7 @@ def preview_document_chunks(filename: str):
                         "text": c["text"], "targetService": record["scope"]} for c in chunks]}
 
 
-@app.get("/v1/rag/models")
+@app.get("/v1/rag/models", dependencies=[Depends(verify_internal_key)])
 def get_embedding_models_info():
     """
     Trả về thông tin chi tiết về các mô hình Vector Embedding và hồ sơ tài nguyên
@@ -475,7 +493,7 @@ def builder_survey_context(query: str):
             if "• chỉ mục SKU" not in d["text"]][:2]
 
 
-@app.post("/v1/rag/pc-builder/questions")
+@app.post("/v1/rag/pc-builder/questions", dependencies=[Depends(verify_internal_key)])
 def post_builder_questions(req: QuestionRequest):
     """
     Phân loại nhu cầu bằng LLM, sau đó chọn và diễn đạt câu hỏi theo những chủ đề còn thiếu.
@@ -490,7 +508,7 @@ def post_builder_questions(req: QuestionRequest):
         retrieve_context=builder_survey_context
     )
 
-@app.get("/v1/rag/pc-builder/questions")
+@app.get("/v1/rag/pc-builder/questions", dependencies=[Depends(verify_internal_key)])
 def get_builder_questions(purpose: str = "gaming", budget: int = 20000000, step: int = 1):
     """
     Endpoint tương thích ngược GET cho khảo sát nhanh.

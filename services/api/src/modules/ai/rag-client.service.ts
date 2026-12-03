@@ -10,13 +10,48 @@
 
 class RagClientService {
   private readonly baseUrl: string;
+  private consecutiveFailures = 0;
+  private circuitOpenUntil = 0;
+  private readonly failureThreshold = 3;
+  private readonly circuitCooldownMs = 30_000;
 
   constructor() {
     this.baseUrl = process.env.AI_SERVICE_URL || "http://127.0.0.1:5001";
   }
 
+  private getInternalHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    const headers: Record<string, string> = { ...extra };
+    const key = String(process.env.AI_SERVICE_INTERNAL_KEY || "").trim();
+    if (key) {
+      headers["X-Internal-Key"] = key;
+    }
+    return headers;
+  }
+
+  private isCircuitOpen(): boolean {
+    if (this.circuitOpenUntil <= 0) return false;
+    if (Date.now() >= this.circuitOpenUntil) {
+      this.circuitOpenUntil = 0;
+      return false;
+    }
+    return true;
+  }
+
+  private recordSuccess(): void {
+    this.consecutiveFailures = 0;
+    this.circuitOpenUntil = 0;
+  }
+
+  private recordFailure(): void {
+    this.consecutiveFailures += 1;
+    if (this.consecutiveFailures >= this.failureThreshold) {
+      this.circuitOpenUntil = Date.now() + this.circuitCooldownMs;
+    }
+  }
+
   /**
    * Truy vấn ngữ cảnh thực tế từ AI Service (Linh kiện, Quy tắc tương thích, Chính sách)
+   * Có Circuit Breaker chống treo (fail-fast 0ms khi AI Service không phản hồi)
    * @param {string} query Câu hỏi người dùng
    * @param {number} topK Số lượng tài liệu tối đa
    * @param {string|null} docType Bộ lọc loại tài liệu ('product', 'compatibility_rule', 'store_policy', 'custom_document')
@@ -24,12 +59,12 @@ class RagClientService {
    */
   async retrieve(query, topK = 4, docType = null, targetService?: "chatbot" | "pc_builder", fileName?: string) {
     const cleanQuery = String(query || "").trim();
-    if (!cleanQuery) return null;
+    if (!cleanQuery || this.isCircuitOpen()) return null;
 
     try {
       const response = await fetch(`${this.baseUrl}/v1/rag/retrieve`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.getInternalHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           query: cleanQuery,
           top_k: topK,
@@ -40,12 +75,15 @@ class RagClientService {
       });
 
       if (!response.ok) {
+        this.recordFailure();
         return null;
       }
 
       const data = await response.json();
+      this.recordSuccess();
       return data;
     } catch (err: any) {
+      this.recordFailure();
       return null;
     }
   }
@@ -55,7 +93,11 @@ class RagClientService {
       const response = await fetch(`${this.baseUrl}/health`, {
         signal: AbortSignal.timeout(2000)
       });
-      return response.ok;
+      if (response.ok) {
+        this.recordSuccess();
+        return true;
+      }
+      return false;
     } catch {
       return false;
     }
@@ -66,6 +108,7 @@ class RagClientService {
   async listDocuments() {
     const response = await fetch(`${this.baseUrl}/v1/rag/documents`, {
       method: "GET",
+      headers: this.getInternalHeaders(),
       signal: AbortSignal.timeout(5000)
     });
     if (!response.ok) {
@@ -82,6 +125,7 @@ class RagClientService {
 
     const response = await fetch(`${this.baseUrl}/v1/rag/documents/upload`, {
       method: "POST",
+      headers: this.getInternalHeaders(),
       body: formData,
       signal: AbortSignal.timeout(120000) // Cho phép 120s nếu file PDF nhiều trang cần tiền xử lý
     });
@@ -97,6 +141,7 @@ class RagClientService {
   async deleteDocument(filename) {
     const response = await fetch(`${this.baseUrl}/v1/rag/documents/${encodeURIComponent(filename)}`, {
       method: "DELETE",
+      headers: this.getInternalHeaders(),
       signal: AbortSignal.timeout(15000)
     });
 
@@ -111,6 +156,7 @@ class RagClientService {
   async previewChunks(filename) {
     const response = await fetch(`${this.baseUrl}/v1/rag/documents/${encodeURIComponent(filename)}/chunks`, {
       method: "GET",
+      headers: this.getInternalHeaders(),
       signal: AbortSignal.timeout(30000)
     });
 
@@ -124,7 +170,9 @@ class RagClientService {
 
   async reindexDocument(filename: string) {
     const result = await fetch(this.baseUrl + "/v1/rag/documents/" + encodeURIComponent(filename) + "/reindex", {
-      method: "POST", signal: AbortSignal.timeout(120000)
+      method: "POST",
+      headers: this.getInternalHeaders(),
+      signal: AbortSignal.timeout(120000)
     });
     const body = await result.json();
     if (!result.ok) throw new Error(body.detail || "Không thể lập chỉ mục tài liệu.");
@@ -134,6 +182,7 @@ class RagClientService {
   async triggerReindex() {
     const response = await fetch(`${this.baseUrl}/v1/rag/reindex`, {
       method: "POST",
+      headers: this.getInternalHeaders(),
       signal: AbortSignal.timeout(60000)
     });
 
@@ -147,6 +196,7 @@ class RagClientService {
   async getReindexStatus() {
     const response = await fetch(`${this.baseUrl}/v1/rag/reindex/status`, {
       method: "GET",
+      headers: this.getInternalHeaders(),
       signal: AbortSignal.timeout(5000)
     });
 
@@ -160,6 +210,7 @@ class RagClientService {
   async getEmbeddingModels() {
     const response = await fetch(`${this.baseUrl}/v1/rag/models`, {
       method: "GET",
+      headers: this.getInternalHeaders(),
       signal: AbortSignal.timeout(3000)
     });
 
@@ -176,7 +227,7 @@ class RagClientService {
     try {
       const response = await fetch(`${this.baseUrl}/v1/rag/pc-builder/questions`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.getInternalHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           purpose,
           step,

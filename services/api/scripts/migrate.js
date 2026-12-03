@@ -126,15 +126,19 @@ async function runCanonicalMigrations() {
     if (!hasUsers || !hasOrders || !hasOrderItems) {
       console.log("📦 [Migration] Fresh/empty database detected. Bootstrapping base schema via Prisma db push...");
       const apiRoot = path.resolve(__dirname, "..");
-      const prismaCli = path.join(apiRoot, "node_modules", "prisma", "build", "index.js");
-      if (fs.existsSync(prismaCli)) {
+      const prismaCliCandidates = [
+        path.join(apiRoot, "node_modules", "prisma", "build", "index.js"),
+        path.resolve(apiRoot, "..", "..", "node_modules", "prisma", "build", "index.js")
+      ];
+      const prismaCli = prismaCliCandidates.find((candidate) => fs.existsSync(candidate));
+      if (prismaCli) {
         execFileSync(process.execPath, [prismaCli, "db", "push", "--skip-generate"], {
           cwd: apiRoot,
           stdio: "inherit",
           env: process.env
         });
       } else {
-        execFileSync("npx", ["prisma", "db", "push", "--skip-generate"], {
+        execFileSync("npx", ["--no-install", "prisma", "db", "push", "--skip-generate"], {
           cwd: apiRoot,
           stdio: "inherit",
           env: process.env,

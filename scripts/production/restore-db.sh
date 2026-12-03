@@ -6,7 +6,16 @@ if [ $# -ne 1 ]; then
   exit 1
 fi
 
-DB_NAME="${MYSQL_DATABASE:-cnm_mk_hb}"
+if [ -f ".env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . ./.env
+  set +a
+fi
 
-docker exec -i cnm_mysql_prod sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"' < "$1"
+DB_NAME="${DB_NAME:-cnm_mk_hb}"
+DB_USER="${DB_USER:-root}"
+DB_PASSWORD="${DB_PASSWORD:?DB_PASSWORD must be set in .env}"
+
+docker exec -i cnm_mysql_prod sh -c 'mysql -u"$1" -p"$2" "$3"' _ "$DB_USER" "$DB_PASSWORD" "$DB_NAME" < "$1"
 echo "Database restored from: $1"

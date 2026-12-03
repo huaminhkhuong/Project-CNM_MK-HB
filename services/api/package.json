@@ -2,7 +2,7 @@
   "name": "@cnm/api",
   "version": "0.1.0",
   "private": true,
-  "main": "src/server.js",
+  "main": "src/server.ts",
   "scripts": {
     "dev": "npm run db:migrate && tsx --watch src/server.ts",
     "build": "tsc --noEmit",
@@ -13,7 +13,7 @@
     "test:api": "npm run test",
     "test:ai": "tsx --import ./tests/load-env.ts --test tests/ai-rule-engine.test.ts tests/ai-cache-feedback.test.ts tests/ai-e2e-flows.test.ts tests/unified-ai-orchestration.test.ts",
     "test:security": "tsx --import ./tests/load-env.ts --test tests/security-hardening.test.ts tests/token-blacklist.test.ts",
-    "db:sync-variants": "node scripts/sync-variant-triggers.js",
+    "db:sync-variants": "tsx scripts/sync-variant-triggers.js",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push --accept-data-loss",
     "prisma:migrate:dev": "prisma migrate dev",

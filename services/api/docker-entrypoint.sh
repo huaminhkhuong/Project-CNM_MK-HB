@@ -6,8 +6,7 @@
 set -e
 
 echo "🚀 [API Entrypoint] Running canonical database migrations..."
-node scripts/migrate.js
+npx --no-install tsx scripts/migrate.js
 
 echo "⚡ [API Entrypoint] Starting API server on port ${PORT:-4000}..."
-exec npx tsx src/server.ts
-
+exec npx --no-install tsx src/server.ts

@@ -91,7 +91,7 @@ services:
       MAIL_FROM: ${MAIL_FROM:-}
       SHIPPING_MOCK_MODE: ${SHIPPING_MOCK_MODE:-false}
       SHIPPING_PROVIDER: ${SHIPPING_PROVIDER:-manual}
-      CHAT_STORAGE_PATH: /app/data/chat-sessions.json
+      CHAT_STORAGE_PATH: /app/services/api/data/chat-sessions.json
       LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
       LLM_API_KEY: ${LLM_API_KEY:-${GEMINI_API_KEY:-}}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-${LLM_API_KEY:-}}
@@ -112,7 +112,8 @@ services:
       AI_SERVICE_INTERNAL_KEY: ${AI_SERVICE_INTERNAL_KEY:-}
       SENTRY_DSN: ${SENTRY_DSN:-}
     volumes:
-      - ./services/api/data:/app/data
+      - ./services/api/data:/app/services/api/data
+      - ./data/rules.json:/app/data/rules.json:ro
       - ./data/images:/app/data/images:ro
       - ./services/api/src/data:/app/services/api/src/data
       - ./services/api/uploads:/app/services/api/uploads
@@ -138,8 +139,10 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-${LLM_API_KEY:-}}
       LLM_API_KEY: ${LLM_API_KEY:-${GEMINI_API_KEY:-}}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-gemini-2.5-flash}
-      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-gemini-2.0-flash}
+      LLM_MODEL: ${AI_SURVEY_MODEL:-${GEMINI_MODEL:-gemini-2.5-flash}}
+      LLM_FALLBACK_MODEL: ${AI_SURVEY_FALLBACK_MODEL:-gemini-2.5-flash-lite}
+      RAG_DOCUMENT_DIR: /app/data_store/docs
+      RAG_WORKSPACE_ROOT: /app
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-gemini}
       AI_RAG_EMBEDDING_MODEL: ${AI_RAG_EMBEDDING_MODEL:-models/gemini-embedding-001}
       AI_SERVICE_INTERNAL_KEY: ${AI_SERVICE_INTERNAL_KEY:-}

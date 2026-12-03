@@ -58,7 +58,6 @@ services:
       - PAYMENT_MOCK_MODE=${PAYMENT_MOCK_MODE:-true}
       - SHIPPING_MOCK_MODE=${SHIPPING_MOCK_MODE:-true}
       - DATA_IMAGES_DIR=/app/data/images
-      - AI_SERVICE_URL=http://ai-service:5001
     volumes:
       - ./data/images:/app/data/images:ro
       - ./services/api/uploads:/app/services/api/uploads

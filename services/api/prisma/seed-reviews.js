@@ -1,4 +1,41 @@
-const { getDbPool } = require("../src/config/database");
+const path = require("path");
+const dotenv = require("dotenv");
+const mysql = require("mysql2/promise");
+
+dotenv.config({ path: path.resolve(__dirname, "../.env") });
+dotenv.config();
+
+function resolveDbConfig() {
+  const dbUrl = process.env.DATABASE_URL;
+  if (dbUrl) {
+    try {
+      const parsed = new URL(dbUrl);
+      return {
+        host: parsed.hostname || "127.0.0.1",
+        port: Number(parsed.port || 3306),
+        user: decodeURIComponent(parsed.username || "root"),
+        password: decodeURIComponent(parsed.password || ""),
+        database: parsed.pathname.replace(/^\//, "") || "cnm_mk_hb"
+      };
+    } catch {}
+  }
+  return {
+    host: process.env.DB_HOST || "127.0.0.1",
+    port: Number(process.env.DB_PORT || 3306),
+    user: process.env.DB_USER || "root",
+    password: process.env.DB_PASSWORD ?? "",
+    database: process.env.DB_NAME || "cnm_mk_hb"
+  };
+}
+
+function createSeedPool() {
+  return mysql.createPool({
+    ...resolveDbConfig(),
+    charset: "utf8mb4",
+    waitForConnections: true,
+    connectionLimit: 5
+  });
+}
 
 const SEED_REVIEWS = [
   {
@@ -34,7 +71,7 @@ const SEED_REVIEWS = [
 ];
 
 async function seedReviews() {
-  const pool = getDbPool();
+  const pool = createSeedPool();
   const connection = await pool.getConnection();
 
   try {
@@ -115,14 +152,13 @@ async function seedReviews() {
     console.error("❌ [Seed] Error seeding reviews:", err);
   } finally {
     connection.release();
+    await pool.end();
   }
 }
 
 if (require.main === module) {
   (async () => {
     await seedReviews();
-    const { getDbPool } = require("../src/config/database");
-    await getDbPool().end();
   })();
 }
 
