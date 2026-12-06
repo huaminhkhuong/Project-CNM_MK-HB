@@ -4554,6 +4554,13 @@
   padding: 1px 6px;
   border-radius: 6px;
 }
+.proposal-rag-snippet {
+  margin: 6px 0 0;
+  color: #465e77;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-line;
+}
 
 .pc-proposal__waiting {
   text-align: center;

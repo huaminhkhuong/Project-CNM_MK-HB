@@ -30,3 +30,4 @@ scratch/
 services/api/src/generated/
 services/ai-service/.venv/
 services/ai-service/data_store/chroma_db/
+apps/web/public/data/images/products/

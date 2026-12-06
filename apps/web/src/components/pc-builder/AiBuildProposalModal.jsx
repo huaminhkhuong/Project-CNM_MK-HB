@@ -271,6 +271,7 @@ function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditR
   const priorityPart = rows.find(row => row.type === priority?.[0]);
   const busy = proposal.isStreaming;
   const ready = !busy && rows.length > 0;
+  const ragSources = Array.isArray(proposal.sources) ? proposal.sources : [];
   const overage = candidate.requirements ? Math.max(0, total - budget) : 0;
   const limit = candidate.maximumProposalTotal ?? budget;
   const blocked = proposal.quoteExpired || compatibilityReport?.compatible === false || issues.some(check => check.severity === "BLOCKER") ||
@@ -461,6 +462,19 @@ function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditR
                 {c.key === "ram_slots" && changedRam && !alternateRam ? `${ramQuantity} thanh / ${boardSlots} khe RAM` : c.detail}
               </p>) :
                 <p>Chưa có kết quả kiểm tra cho phương án này.</p>}</details>
+            <details open={ragSources.length > 0}><summary>Tài liệu tham chiếu từ RAG ({ragSources.length})</summary>
+              {ragSources.length ? ragSources.map((doc, idx) => {
+                const meta = doc?.metadata || {};
+                const title = meta.title || meta.name || meta.label || meta.filename || doc?.id || `Tài liệu #${idx + 1}`;
+                const tag = meta.rule_id || meta.doc_type || meta.category || "RAG";
+                const snippet = String(doc?.text || "").trim();
+                return <div key={doc?.id || `${title}-${idx}`} className="proposal-check-item">
+                  <strong>{title}</strong> · <span className="proposal-rule-tag">{tag}</span>
+                  {snippet && <p className="proposal-rag-snippet">{snippet.length > 360 ? `${snippet.slice(0, 360)}…` : snippet}</p>}
+                </div>;
+              }) :
+                <p>Chưa có tài liệu RAG tham chiếu cho phương án này.</p>}
+            </details>
           </section>
         </> : <div className="pc-proposal__waiting" role="status">
           <div className="pc-proposal__waiting-orb" aria-hidden="true">{busy ? "⚙️" : "💡"}</div>
