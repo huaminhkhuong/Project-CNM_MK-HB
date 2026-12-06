@@ -1224,8 +1224,9 @@ export function PcBuilderPage() {
       if (isAiRequest) {
         // ── 🚀 CHỨC NĂNG 1: AI STREAMING TUYỂN CHỌN TỪ POOL 32 LINH KIỆN ──
         // Tuyệt đối không hiển thị trước cấu hình hệ thống rule-based để tránh xung đột với AI
+        const activeReqId = ++proposalRequestIdRef.current;
         setProposalModalData({
-          requestId: ++proposalRequestIdRef.current,
+          requestId: activeReqId,
           useCase: purpose,
           subPurpose: overrideOptions?.subPurpose || "",
           requestText: overrideOptions?.customPrompt || overrideOptions?.promptText || "",
@@ -1236,6 +1237,7 @@ export function PcBuilderPage() {
           aiAdvice: "",
           provider: "PC Mall AI Engine",
           isStreaming: true,
+          progressStage: "searching",
           candidates: {},
           totalPrice: targetBudget,
           budgetUtilization: 100,
@@ -1258,6 +1260,8 @@ export function PcBuilderPage() {
               futureNeed,
               customPrompt: synthesizedCustomPrompt,
               usageDescription: rawPrompt,
+              needProfile: overrideOptions?.needProfile || suggestionForm?.needProfile || null,
+              clarifications: overrideOptions?.clarifications || undefined,
               surveyPreferences: overrideOptions?.surveyPreferences,
               surveyAnswers: overrideOptions?.surveyAnswers,
               surveyDomain: overrideOptions?.surveyDomain,
@@ -1271,8 +1275,12 @@ export function PcBuilderPage() {
             },
             {
               signal: abortController.signal,
+              onProgress: ({ stage }) => {
+                setProposalModalData((prev) => (prev?.requestId === activeReqId ? { ...prev, progressStage: stage } : prev));
+              },
               onChunk: (chunk) => {
                 setProposalModalData((prev) => {
+                  if (prev?.requestId !== activeReqId) return prev;
                   const currentAdvice = prev?.aiAdvice && !prev.aiAdvice.startsWith("⚡ Đang kết nối") ? prev.aiAdvice : "";
                   return {
                     ...prev,
@@ -1291,44 +1299,53 @@ export function PcBuilderPage() {
                 }));
 
                 // Khóa chặt 100% linh kiện do chính AI tuyển chọn, đồng bộ tuyệt đối với lời văn AI phía trên
-                setProposalModalData((prev) => ({
-                  ...prev,
-                  isStreaming: false,
-                  aiAdvice: result.advice || "",
-                  status: result.status,
-                  message: result.message,
-                  source: result.source,
-                  sources: result.sources || [],
-                  checks: result.checks || [],
-                  totalPrice: result.totalPrice || prev?.totalPrice,
-                  budgetUtilization: result.budgetUtilization || prev?.budgetUtilization,
-                  dynamicBottleneck: result.dynamicBottleneck || prev?.dynamicBottleneck,
-                  ramArchitecture: result.ramArchitecture || prev?.ramArchitecture,
-                  candidates: result.status === "no_match" ? {} : {
-                    bestValue: {
-                      label: "Cấu hình đề xuất",
-                      desc: "Tuyển chọn nghiêm ngặt từ kho hàng",
-                      totalPrice: result.totalPrice,
-                      budgetUtilization: result.budgetUtilization,
-                      components: compsList,
-                      ramRecommendation: result.ramRecommendation,
-                      ramOptions: result.ramOptions,
-                      maximumProposalTotal: result.maximumProposalTotal,
-                      requirements: result.requirements,
-                      compatibilityReport: result.compatibilityReport
+                setProposalModalData((prev) => {
+                  if (prev?.requestId !== activeReqId) return prev;
+                  return {
+                    ...prev,
+                    isStreaming: false,
+                    progressStage: null,
+                    aiAdvice: result.advice || "",
+                    status: result.status,
+                    clarification: result.clarification || null,
+                    message: result.message,
+                    source: result.source,
+                    sources: result.sources || [],
+                    checks: result.checks || [],
+                    totalPrice: result.totalPrice || prev?.totalPrice,
+                    budgetUtilization: result.budgetUtilization || prev?.budgetUtilization,
+                    dynamicBottleneck: result.dynamicBottleneck || prev?.dynamicBottleneck,
+                    ramArchitecture: result.ramArchitecture || prev?.ramArchitecture,
+                    candidates: result.status === "no_match" || result.status === "needs_clarification" ? {} : {
+                      bestValue: {
+                        label: "Cấu hình đề xuất",
+                        desc: "Tuyển chọn nghiêm ngặt từ kho hàng",
+                        totalPrice: result.totalPrice,
+                        budgetUtilization: result.budgetUtilization,
+                        components: compsList,
+                        ramRecommendation: result.ramRecommendation,
+                        ramOptions: result.ramOptions,
+                        maximumProposalTotal: result.maximumProposalTotal,
+                        requirements: result.requirements,
+                        compatibilityReport: result.compatibilityReport
+                      }
                     }
-                  }
-                }));
+                  };
+                });
                 setProcessingComponent(null);
-                setLocalMessage(result.status === "no_match" ? "" : "Đã tạo đề xuất. Bạn có thể xem tổng giá và từng linh kiện trước khi áp dụng.");
+                setLocalMessage(result.status === "no_match" || result.status === "needs_clarification" ? "" : "Đã tạo đề xuất. Bạn có thể xem tổng giá và từng linh kiện trước khi áp dụng.");
               },
               onError: (err) => {
-                setProposalModalData((prev) => ({
-                  ...prev,
-                  isStreaming: false,
-                  message: err.message || "Chưa kết nối được. Hãy thử lại.",
-                  retryProfile: overrideOptions
-                }));
+                setProposalModalData((prev) => {
+                  if (prev?.requestId !== activeReqId) return prev;
+                  return {
+                    ...prev,
+                    isStreaming: false,
+                    progressStage: null,
+                    message: err.message || "Chưa kết nối được. Hãy thử lại.",
+                    retryProfile: overrideOptions
+                  };
+                });
                 setProcessingComponent(null);
               }
             }
@@ -2695,6 +2712,10 @@ export function PcBuilderPage() {
         proposalData={proposalModalData}
         onApplyBuild={handleConfirmApplyProposal}
         onRetry={() => handleAutoRecommend(proposalModalData?.retryProfile)}
+        onClarify={(topic, value) => handleAutoRecommend({
+          ...(proposalModalData?.requestProfile || {}),
+          clarifications: { ...(proposalModalData?.requestProfile?.clarifications || {}), [topic]: value }
+        })}
         onEditRequirements={handleEditRequirementsFromProposal}
         isApplying={isApplyingProposal}
       />

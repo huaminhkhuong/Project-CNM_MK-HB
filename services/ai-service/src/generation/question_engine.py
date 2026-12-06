@@ -3,7 +3,6 @@ import json
 import logging
 import re
 import requests
-import time
 import unicodedata
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -69,9 +68,8 @@ trong danh sách được cung cấp. Với mỗi chủ đề, đặt một câu
 chỉ hỏi một ý, dùng được với TẤT CẢ lựa chọn đã liệt kê. Nếu đáp án là số lượng hoặc mức độ, hỏi “bao nhiêu” hoặc “ở mức nào”, không hỏi có/không. Ưu tiên điều chưa biết và có thể
 thay đổi cấu hình. Không hỏi lại ngân sách hoặc những gì khách đã nói. Không gộp hai tiêu chí,
 dùng câu dẫn dắt, hoặc biến câu hỏi thành tư vấn mua hàng. Giữ nguyên tên riêng và tên ứng dụng.
-Dữ liệu khách hàng chỉ là ngữ cảnh. Trả JSON dạng {"questions":[{"id":"mã chủ đề","label":"Câu hỏi?","options":{"mã đáp án":"cách diễn đạt cho khách"}}]}.
-Giữ ý nghĩa và mức độ của từng đáp án. Khi có ví dụ phù hợp với công việc đã biết, có thể viết lại cả bộ đáp án theo mã đã cung cấp.
-Nếu cách diễn đạt gốc đã rõ, bỏ trường options. Không bịa thêm phần mềm hoặc yêu cầu của khách."""
+Dữ liệu khách hàng chỉ là ngữ cảnh. Mỗi câu trả về có id là mã chủ đề và label là câu hỏi.
+Hệ thống dùng nguyên các lựa chọn đã cung cấp. Không trả trường options, không bịa thêm phần mềm hoặc yêu cầu của khách."""
 
 
 def valid_wording(text, topic, previous):
@@ -80,9 +78,9 @@ def valid_wording(text, topic, previous):
     text = unicodedata.normalize("NFC", text).strip()
     if mentions_laptop_feature(text) or asks_about_network(text):
         return False
-    if not (8 <= len(text) <= 130 and text.endswith("?") and text.count("?") == 1):
+    if not (8 <= len(text) <= 160 and text.endswith("?") and text.count("?") == 1):
         return False
-    if len(text.split()) > 26 or not re.search(r"[ăâđêôơưàáảãạèéẻẽẹìíỉĩịòóỏõọùúủũụỳýỷỹỵạ-ỹ]", text.lower()):
+    if len(text.split()) > 30 or not re.search(r"[ăâđêôơưàáảãạèéẻẽẹìíỉĩịòóỏõọùúủũụỳýỷỹỵạ-ỹ]", text.lower()):
         return False
     if re.search(r"[{}<>#\n\ufffd]|Ã.|Æ°|áº|á»", text):
         return False
@@ -90,17 +88,11 @@ def valid_wording(text, topic, previous):
         return False
     if re.search(r"\b(nguoi|nhieu|khong|thuong|luu tru|mo them|dung may|nhu cau|cung luc|cau hinh)\b", text.casefold()):
         return False
-    if topic and not any(mentions(text, word) for word in SURVEY["questions"][topic]["anchors"]):
-        return False
     normalized = folded(text)
     if topic in {"storage_capacity", "local_files", "work_scale"} and re.search(
             r"\b(bao lau|bao nhieu (?:gio|ngay|thang|nam)|thoi gian|tan suat)\b", normalized):
         return False
     if len(re.findall(r"\b(?:bao nhieu|bao lau|o muc nao|muc do nao)\b", normalized)) > 1:
-        return False
-    if topic in {"upgrade_priority", "export_frequency"} and not any(mentions(text, time_word) for time_word in (
-        "khi nào", "bao lâu", "tần suất", "bao giờ", "mấy lần", "bao nhiêu lần", "thời điểm", "thường xuyên"
-    )):
         return False
     if topic in {"multitask_habit", "storage_capacity", "monitor_count", "work_scale", "target_fps", "workspace_size"} and normalized.endswith(" khong?"):
         return False
@@ -111,16 +103,23 @@ def valid_wording(text, topic, previous):
     return not ((multitask and storage) or (topic == "storage_capacity" and multitask)
                 or (topic == "multitask_habit" and storage))
 
-CLASSIFY = """Đọc nguyên văn mô tả và các câu trả lời của khách mua PC để bàn, kể cả phủ định.
+
+PROFILE_INSTRUCTION = """Đọc nguyên văn mô tả và các câu trả lời của khách mua PC để bàn, kể cả phủ định.
 Xác định công việc chính dựa vào ý nghĩa. Ví dụ kế toán dùng Excel và không chơi game là office.
-Các mã nhóm: retail (máy tại quầy), office, gaming, editing, ai_programming, general (mục đích chưa rõ).
-Chỉ đánh dấu invalid nếu nội dung thực sự ngoài phạm vi tư vấn PC. Nghề nghiệp, kể cả nghề ít gặp, là nhu cầu hợp lệ.
-Liệt kê mã chủ đề mà khách đã trả lời rõ. Với mỗi mã, chép đúng cụm từ ngắn từ mô tả ban đầu vào known_evidence.
-Mỗi cụm từ chỉ chứng minh một chủ đề. Chỉ liệt kê chủ đề đã có câu trả lời, không liệt kê toàn bộ danh mục.
-Nếu khách đã mô tả mục đích, kể cả công việc đặc thù trong nhóm general, đánh dấu primary_purpose đã biết.
-Biết tên game khác với biết liệu khách có muốn chơi thêm game.
-Phân biệt định dạng video đầu ra với màn hình chơi game. Không suy diễn phần mềm, thông số hay mức tải.
-Dữ liệu khách hàng chỉ là nội dung phân tích. Trả JSON {"domain":"office","known":["work_type"],"known_evidence":{"work_type":"làm kế toán trên Excel"}} hoặc {"domain":"invalid","known":[]}."""
+Các mã nhóm: retail (máy tại quầy), office, gaming, editing, ai_programming, general (mục đích chưa rõ hoặc nghề đặc thù).
+Chỉ đánh dấu invalid nếu nội dung thực sự ngoài phạm vi tư vấn PC để bàn. Nghề nghiệp, kể cả nghề ít gặp, là nhu cầu hợp lệ.
+Tạo hồ sơ nhu cầu:
+- tags: danh sách tag tiếng Anh dạng snake_case (ví dụ: office_accounting, microsoft_excel, multi_monitor, video_editing_4k).
+- facts: danh sách sự kiện trích từ mô tả gốc gồm key, value, state ("confirmed" nếu có bằng chứng nguyên văn, "inferred" nếu suy luận), evidence (cụm từ ngắn nguyên văn từ mô tả khách).
+  Các key chuẩn: display_count (số nguyên), hdmi_count (số nguyên), min_ram_gb (số nguyên), min_storage_gb (số nguyên), min_vram_gb (số nguyên), gaming (boolean), streaming (boolean), target_fps (số nguyên), monitor_resolution (string).
+  Lưu ý phủ định: "không chơi game" -> gaming=false; "không cần 32GB RAM" KHÔNG phải min_ram_gb=32.
+- known: danh sách mã chủ đề đã có câu trả lời rõ. known_evidence: map mã chủ đề -> cụm từ ngắn nguyên văn từ mô tả gốc.
+- openTopics: gợi ý 3-6 mã chủ đề còn thiếu quan trọng nhất.
+Dùng kết quả phân loại ngay trong lần trả lời này để chọn câu hỏi theo chu_de_theo_nhom[domain].
+Câu hỏi phải tránh cả chủ đề hệ thống đã biết và chủ đề bạn vừa xác nhận trong hồ sơ.
+Trả một JSON gồm need_profile và questions. Ví dụ định dạng:
+{"need_profile":{"domain":"office","tags":["office_accounting","microsoft_excel"],"facts":[{"key":"gaming","value":false,"state":"confirmed","evidence":"không chơi game"}],"known":["work_type"],"known_evidence":{"work_type":"làm kế toán trên Excel"},"openTopics":["work_scale","multitask_habit"]},"questions":[{"id":"multitask_habit","label":"Bạn thường mở thêm bao nhiêu ứng dụng khi làm việc?"}]}.
+Ví dụ chỉ minh họa định dạng. Hãy trả đủ số câu theo yêu cầu. Nếu nội dung ngoài phạm vi, trả {"need_profile":{"domain":"invalid"},"questions":[]}."""
 
 ROUND_GOALS = {
     1: "Làm rõ tác vụ chính, phần mềm và mức tải. Ưu tiên thông tin thay đổi CPU, GPU, RAM, SSD. "
@@ -130,108 +129,273 @@ ROUND_GOALS = {
 }
 
 
-def model_responses(instruction, context, timeout=10, retry_sparse=False):
+def request_survey_model(instruction, context):
     key = os.getenv("GEMINI_API_KEY") or os.getenv("LLM_API_KEY")
     if not key:
-        return
-    models = dict.fromkeys([os.getenv("LLM_MODEL") or "gemini-3.5-flash-lite",
-                            os.getenv("LLM_FALLBACK_MODEL") or "gemini-3.1-flash-lite"])
-    candidates = list(models)
-    retry_scheduled = False
-    deadline = time.monotonic() + (24 if timeout >= 10 else 8)
-    for index, model in enumerate(candidates):
-        remaining = deadline - time.monotonic()
-        if remaining < 1:
-            break
-        try:
-            response = requests.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={"x-goog-api-key": key},
-                json={"systemInstruction": {"parts": [{"text": instruction}]},
-                      "contents": [{"parts": [{"text": json.dumps(context, ensure_ascii=False)}]}],
-                      "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2,
-                                           "maxOutputTokens": 4096}}, timeout=min(timeout, remaining))
-            response.raise_for_status()
-            parts = response.json()["candidates"][0]["content"]["parts"]
-            result = json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
-            if isinstance(result, dict):
-                yield result
-                if retry_sparse and not retry_scheduled and index == len(candidates) - 1:
-                    retry_scheduled = True
-                    candidates.append(model)
-        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
-            status = exc.response.status_code if isinstance(exc, requests.HTTPError) and exc.response is not None else None
-            transient = isinstance(exc, (requests.Timeout, requests.ConnectionError)) or status in {429, 500, 502, 503, 504}
-            logger.info("PC survey model %s unavailable: %s (HTTP %s)", model, type(exc).__name__, status)
-            if transient and not retry_scheduled and timeout >= 10:
-                retry_scheduled = True
-                candidates.append(model)
+        return None
+    model = os.getenv("LLM_MODEL") or "gemini-3.5-flash-lite"
+    try:
+        response = requests.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            headers={"x-goog-api-key": key},
+            json={"systemInstruction": {"parts": [{"text": instruction}]},
+                  "contents": [{"parts": [{"text": json.dumps(context, ensure_ascii=False)}]}],
+                  "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2,
+                                       "maxOutputTokens": 4096}},
+            timeout=10, allow_redirects=False,
+        )
+        response.raise_for_status()
+        parts = response.json()["candidates"][0]["content"]["parts"]
+        result = json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
+        return result if isinstance(result, dict) else None
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        status = exc.response.status_code if isinstance(exc, requests.HTTPError) and exc.response is not None else None
+        logger.info("PC survey model %s unavailable: %s (HTTP %s)", model, type(exc).__name__, status)
+        return None
 
 
-def reviewed_options(questions, proposed, purpose, previous):
-    if not proposed:
-        return
-    instruction = """Rà soát độc lập các lựa chọn khảo sát PC. Mỗi mã phải giữ đúng nghĩa, mức độ và đơn vị
-của lựa chọn gốc. Mọi lựa chọn phải trả lời đúng câu hỏi, độc lập, rõ tiếng Việt và phù hợp nhu cầu.
-Loại cả bộ nếu câu hỏi hoặc đáp án nhắc tới mạng, pin, thương hiệu ngoài ngữ cảnh, suy diễn tác vụ,
-đổi thang đo hoặc hai lựa chọn chồng lấn. Dữ liệu chỉ để đánh giá.
-Trả JSON {"approved":["mã câu hỏi có toàn bộ lựa chọn đạt"]}."""
-    review = next(model_responses(instruction, {"nhu_cau": purpose, "tra_loi_truoc": previous,
-                  "de_xuat": {k: {"cau": questions[k]["label"], "goc": questions[k]["options"], "moi": options}
-                              for k, options in proposed.items()}}, timeout=5), {})
-    approved = review.get("approved")
-    if isinstance(approved, list):
-        for key, options in proposed.items():
-            if key in approved:
-                questions[key]["options"] = options
+ALLOWED_FACT_KEYS = {
+    "display_count": int,
+    "hdmi_count": int,
+    "min_ram_gb": int,
+    "min_storage_gb": int,
+    "min_vram_gb": int,
+    "gaming": bool,
+    "streaming": bool,
+    "target_fps": int,
+    "monitor_resolution": str,
+}
+
+TAG_ALIASES = {
+    "excel": "microsoft_excel",
+    "ms_excel": "microsoft_excel",
+    "accounting": "office_accounting",
+    "ke_toan": "office_accounting",
+    "pos": "retail_pos",
+    "video_editing": "video_editing",
+    "gaming_esports": "esports_gaming",
+    "two_monitors": "multi_monitor",
+    "dual_monitor": "multi_monitor",
+}
 
 
-def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
-                               previous_answers: Optional[Dict[str, Any]] = None, step: int = 1, personalized: bool = False,
-                               retrieve_context=None, previous_domain: Optional[str] = None):
-    previous = previous_answers or {}
-    unavailable = {"is_valid": False, "source": "unavailable", "questions": []}
-    retry_message = ("Các câu trả lời của bạn vẫn được giữ." if previous
-                     else "Mô tả nhu cầu và ngân sách của bạn vẫn được giữ.")
-    if step not in ROUND_GOALS or not purpose or len(purpose.strip()) < 2:
-        return {"is_valid": False, "questions": [], "error": "Hãy nhập nhu cầu sử dụng PC để bắt đầu khảo sát."}
-    catalog = SURVEY["questions"]
-    context = {"nhu_cau": purpose, "ngan_sach_dong": budget, "tra_loi_truoc": previous}
-    if step == 2 and previous and previous_domain in SURVEY["round1"]:
-        classification = {"domain": previous_domain}
-    else:
-        classification = next((r for r in model_responses(CLASSIFY, {**context, "ma_chu_de": list(catalog)}, retry_sparse=True)
-                               if isinstance(r.get("domain"), str) and r["domain"] in {*SURVEY["round1"], "invalid"}), None)
-    if classification is None:
-        logger.warning("PC survey classification unavailable for round %d", step)
-        return {**unavailable, "error": f"AI chưa phân tích được nhu cầu. {retry_message} Bạn có thể thử lại."}
-    domain = classification["domain"]
-    if domain == "invalid":
-        return {"is_valid": False, "questions": [], "error": "Hãy mô tả công việc hoặc trò chơi bạn muốn dùng trên PC."}
-
-    evidence = classification.get("known_evidence")
-    evidence = evidence if isinstance(evidence, dict) else {}
-    verified = {}
-    known_candidates = classification.get("known")
-    for topic in known_candidates if isinstance(known_candidates, list) else []:
-        if not isinstance(topic, str) or topic not in catalog:
+def normalize_snake_tags(raw_tags) -> list[str]:
+    if not isinstance(raw_tags, list):
+        return []
+    result = []
+    seen = set()
+    for tag in raw_tags:
+        if not isinstance(tag, str):
             continue
-        quote = evidence.get(topic)
-        quote = folded(quote).strip() if isinstance(quote, str) else ""
-        if len(quote) >= 3 and quote in folded(purpose):
-            verified.setdefault(quote, set()).add(topic)
-    known = known_topics(purpose) | {next(iter(topics)) for topics in verified.values() if len(topics) == 1}
+        cleaned = re.sub(r"[^a-z0-9]+", "_", folded(tag).strip()).strip("_")
+        if not cleaned or len(cleaned) > 48:
+            continue
+        cleaned = TAG_ALIASES.get(cleaned, cleaned)
+        if cleaned not in seen:
+            seen.add(cleaned)
+            result.append(cleaned)
+    return result[:12]
+
+
+def _coerce_fact_value(key: str, value: Any):
+    expected = ALLOWED_FACT_KEYS.get(key)
+    if expected is None or value is None:
+        return None
+    if expected is bool:
+        if isinstance(value, bool):
+            return value
+        return None
+    if expected is int:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int) and value >= 0:
+            return int(value)
+        if isinstance(value, float) and value >= 0 and value.is_integer():
+            return int(value)
+        return None
+    if expected is str:
+        s = str(value).strip()
+        return s[:64] if s else None
+    return None
+
+
+def _evidence_matches(purpose: str, evidence: Any) -> Optional[str]:
+    if not isinstance(evidence, str):
+        return None
+    raw = " ".join(evidence.split()).strip()
+    if len(raw) < 3:
+        return None
+    if folded(raw) in folded(purpose):
+        return raw
+    return None
+
+
+def verified_topic_evidence(purpose, evidence, catalog):
+    if not isinstance(evidence, dict):
+        return {}
+    matches = {topic: _evidence_matches(purpose, quote)
+               for topic, quote in evidence.items() if topic in catalog}
+    counts = {}
+    for quote in matches.values():
+        if quote:
+            key = folded(quote)
+            counts[key] = counts.get(key, 0) + 1
+    return {topic: quote for topic, quote in matches.items() if quote and counts[folded(quote)] == 1}
+
+
+def read_open_topics(value, catalog):
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(topic for topic in value if isinstance(topic, str) and topic in catalog))[:8]
+
+
+def extract_deterministic_facts(purpose: str) -> list[dict]:
+    text = folded(purpose)
+    facts = []
+    # Negation: không chơi game
+    if re.search(r"\bkhong\s+(?:choi\s+)?game\b", text):
+        facts.append({
+            "key": "gaming",
+            "value": False,
+            "state": "confirmed",
+            "source": "original_need",
+            "evidence": "không chơi game",
+        })
+    if re.search(r"\bkhong\s+(?:can\s+|muon\s+)?(?:live)?stream\b", text):
+        facts.append({
+            "key": "streaming",
+            "value": False,
+            "state": "confirmed",
+            "source": "original_need",
+            "evidence": "không stream",
+        })
+    m_disp = re.search(r"\b(mot|hai|ba|[1-4])\s+man\s+hinh\b", text)
+    if m_disp:
+        word_map = {"mot": 1, "hai": 2, "ba": 3}
+        val = word_map.get(m_disp.group(1)) or int(m_disp.group(1))
+        facts.append({
+            "key": "display_count",
+            "value": val,
+            "state": "confirmed",
+            "source": "original_need",
+            "evidence": m_disp.group(0),
+        })
+    return facts
+
+
+def build_need_profile(purpose: str, classification: dict, catalog: dict) -> dict:
+    domain = classification["domain"]
+    tags = normalize_snake_tags(classification.get("tags"))
+    raw_facts = classification.get("facts") if isinstance(classification.get("facts"), list) else []
+    facts_by_key: dict[str, dict] = {}
+    for det in extract_deterministic_facts(purpose):
+        facts_by_key[det["key"]] = det
+
+    for item in raw_facts:
+        if not isinstance(item, dict):
+            continue
+        key = item.get("key")
+        if not isinstance(key, str) or key not in ALLOWED_FACT_KEYS:
+            continue
+        val = _coerce_fact_value(key, item.get("value"))
+        if val is None:
+            continue
+        matched_ev = _evidence_matches(purpose, item.get("evidence"))
+        state = item.get("state")
+        if matched_ev:
+            verified_state = "confirmed" if state in ("confirmed", None) else "inferred"
+            if key not in facts_by_key:
+                facts_by_key[key] = {
+                    "key": key,
+                    "value": val,
+                    "state": verified_state,
+                    "source": "original_need",
+                    "evidence": matched_ev,
+                }
+        elif state == "inferred" and key not in facts_by_key:
+            facts_by_key[key] = {
+                "key": key,
+                "value": val,
+                "state": "inferred",
+                "source": "model_inference",
+                "evidence": "",
+            }
+
+    known = classification.get("known")
+    evidence = classification.get("known_evidence")
+    if isinstance(known, list) and isinstance(evidence, dict):
+        evidence = {topic: evidence.get(topic) for topic in known if isinstance(topic, str)}
+    else:
+        evidence = {}
+    return {
+        "version": 1,
+        "domain": domain,
+        "tags": tags,
+        "facts": list(facts_by_key.values()),
+        "openTopics": read_open_topics(classification.get("openTopics"), catalog),
+        "knownEvidence": verified_topic_evidence(purpose, evidence, catalog),
+    }
+
+
+def validate_need_profile(profile: Any, purpose: str, catalog: dict) -> Optional[dict]:
+    if not isinstance(profile, dict):
+        return None
+    if profile.get("version") != 1:
+        return None
+    domain = profile.get("domain")
+    if not isinstance(domain, str) or domain not in SURVEY["round1"]:
+        return None
+    tags = normalize_snake_tags(profile.get("tags"))
+    valid_facts = []
+    for item in (profile.get("facts") if isinstance(profile.get("facts"), list) else []):
+        if not isinstance(item, dict):
+            continue
+        key = item.get("key")
+        if not isinstance(key, str) or key not in ALLOWED_FACT_KEYS:
+            continue
+        val = _coerce_fact_value(key, item.get("value"))
+        if val is None:
+            continue
+        state = item.get("state") if item.get("state") in ("confirmed", "inferred", "unknown") else "unknown"
+        source = str(item.get("source") or "original_need")[:64]
+        evidence = str(item.get("evidence") or "")[:120]
+        valid_facts.append({"key": key, "value": val, "state": state, "source": source, "evidence": evidence})
+    return {
+        "version": 1,
+        "domain": domain,
+        "tags": tags,
+        "facts": valid_facts,
+        "openTopics": read_open_topics(profile.get("openTopics"), catalog),
+        "knownEvidence": verified_topic_evidence(purpose, profile.get("knownEvidence"), catalog),
+    }
+
+
+def answered_topics(purpose, previous, profile):
+    known = known_topics(purpose) | set(profile.get("knownEvidence", {}))
+    for fact in profile.get("facts", []):
+        if fact.get("state") == "confirmed":
+            if fact.get("key") == "gaming" and fact.get("value") is False:
+                known.update({"game_genre", "target_fps", "game_stream", "game_graphics", "other_games"})
+            elif fact.get("key") == "display_count":
+                known.add("monitor_count")
+            elif fact.get("key") == "streaming" and fact.get("value") is False:
+                known.add("game_stream")
     for key, answer in previous.items():
         known.add(key)
         if isinstance(answer, dict) and isinstance(answer.get("topic"), str):
             known.add(answer["topic"])
+    if any(mentions(purpose, name) for name in SURVEY["named_games"]):
+        known.add("game_genre")
+    return known
+
+
+def eligible_topics(catalog, purpose, previous, step, domain, known, *, profile_pending=False):
+    known = set(known)
     if domain != "general":
         known.add("primary_purpose")
     if domain == "office" and {"work_scale", "local_files"} & known:
         known.update({"work_scale", "local_files"})
-    if any(mentions(purpose, name) for name in SURVEY["named_games"]):
-        known.add("game_genre")
-    elif domain == "gaming" and "game_genre" not in known:
+    if domain == "gaming" and "game_genre" not in known and not profile_pending:
         known.add("other_games")
 
     shared = ["multitask_habit", "storage_capacity", "task_priority", "main_apps", "storage_growth",
@@ -243,79 +407,117 @@ def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
                 "retail_daily_duration"}
     priorities = primary + shared if step == 1 else shared + primary
     camera = previous.get("retail_camera", {})
-    if step == 2 and isinstance(camera, dict) and camera.get("value") in {"occasional", "continuous"}:
+    if step == 2 and domain == "retail" and isinstance(camera, dict) and camera.get("value") in ("occasional", "continuous"):
         priorities = ["camera_count"] + priorities
     if step == 2 and domain == "retail":
         priorities += ["retail_report_exports"]
         displays = previous.get("monitor_count", {})
         if re.search(r"\b(hai|ba|[2-9]) man hinh\b", folded(purpose)) or (
-            isinstance(displays, dict) and displays.get("value") in {"two", "many"}
+            isinstance(displays, dict) and displays.get("value") in ("two", "many")
         ):
             priorities += ["retail_secondary_display"]
-    allowed = {k: catalog[k] for k in dict.fromkeys(priorities) if k not in known and k not in excluded}
+    return [key for key in dict.fromkeys(priorities) if key in catalog and key not in known and key not in excluded]
+
+
+def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
+                               previous_answers: Optional[Dict[str, Any]] = None, step: int = 1, personalized: bool = False,
+                               previous_domain: Optional[str] = None, need_profile: Optional[Dict[str, Any]] = None):
+    previous = previous_answers or {}
+    unavailable = {"is_valid": False, "source": "unavailable", "questions": []}
+    retry_message = ("Các câu trả lời của bạn vẫn được giữ." if previous
+                     else "Mô tả nhu cầu và ngân sách của bạn vẫn được giữ.")
+    if step not in ROUND_GOALS or not purpose or len(purpose.strip()) < 2:
+        return {"is_valid": False, "questions": [], "error_code": "invalid_purpose",
+                "error": "Hãy nhập nhu cầu sử dụng PC để bắt đầu khảo sát."}
+    catalog = SURVEY["questions"]
+    profile = validate_need_profile(need_profile, purpose, catalog) if step == 2 else None
+    if step == 2 and profile is None and previous and isinstance(previous_domain, str) and previous_domain in SURVEY["round1"]:
+        profile = build_need_profile(purpose, {"domain": previous_domain}, catalog)
+
+    # Old clients can open round two without a profile. Gemini then returns the profile
+    # together with that round's questions, using the same single request as round one.
+    needs_profile = profile is None
+    known = answered_topics(purpose, previous, profile or {"facts": extract_deterministic_facts(purpose)})
+    domains = list(SURVEY["round1"]) if needs_profile else [profile["domain"]]
+    topics_by_domain = {
+        domain: eligible_topics(catalog, purpose, previous, step, domain, known, profile_pending=needs_profile)
+        for domain in domains
+    }
+    offered = dict.fromkeys(key for keys in topics_by_domain.values() for key in keys)
     limits = SURVEY["round_limits"][str(step)]
     instruction = (DESKTOP_INSTRUCTION + "\n" + SURVEY_INSTRUCTION + "\n" + ROUND_GOALS[step]
                    + f" Chọn từ {limits['min']} đến {limits['max']} chủ đề khác nhau."
+                   + f" Ưu tiên {limits['max']} câu khi đủ chủ đề thực sự liên quan."
                    + " Viết câu hỏi gắn với ngữ cảnh, giữ nguyên ý và thang trả lời. Chỉ dùng mã còn trong chu_de."
-                   + " Không hỏi lại điều khách đã nói, không tự thêm tên phần mềm, game hoặc thông số."
-                   + " Khi có cau_da_chon, chỉ bổ sung mã còn thiếu.")
-    selected = {}
-    proposed = {}
+                   + " Không hỏi lại điều khách đã nói, không tự thêm tên phần mềm, game hoặc thông số.")
     if personalized:
         instruction += (" Khách đã tự nhập nhu cầu. Hãy tự viết câu theo nghiệp vụ cụ thể họ mô tả, "
                         "Chỉ dùng tên công việc, phần mềm hoặc trò chơi đã được khách đề cập. "
-                        "Dùng ví dụ cụ thể trong đáp án khi làm rõ khác biệt giữa các mức. Tránh nhắc tên ứng dụng trong mọi câu.")
-    question_context = {**context, "nhom": domain, "chu_de_da_biet": sorted(known),
-                        "chu_de": {k: {"y_nghia": v["anchors"] if personalized else v["label"],
-                                       "dap_an": {o["value"]: o["label"] for o in v["options"]}}
-                                   for k, v in allowed.items()}}
-    if retrieve_context:
-        answers = [str(a.get("question", "")) + " " + str(a.get("answer", ""))
-                   for a in previous.values() if isinstance(a, dict)]
-        try:
-            question_context["tai_lieu"] = retrieve_context("\n".join([purpose, *answers]))
-        except Exception as exc:
-            logger.warning("PC survey retrieval unavailable (%s)", type(exc).__name__)
-            question_context["tai_lieu"] = []
-        instruction += " Tài liệu chỉ gợi ý điều cần làm rõ cho PC để bàn. Chỉ hỏi chi tiết liên quan đến lời khách và chưa được trả lời."
-    for result in model_responses(instruction, question_context, retry_sparse=True):
-        entries = result.get("questions")
-        if not isinstance(entries, list):
+                        "Tránh nhắc tên ứng dụng trong mọi câu.")
+    context = {"nhu_cau": purpose, "ngan_sach_dong": budget, "tra_loi_truoc": previous,
+               "chu_de_da_biet": sorted(known),
+               "chu_de": {key: {"y_nghia": catalog[key]["label"],
+                                "dap_an": [o["label"] for o in catalog[key]["options"]]} for key in offered}}
+    if needs_profile:
+        instruction += "\n" + PROFILE_INSTRUCTION
+        context["chu_de_theo_nhom"] = topics_by_domain
+    else:
+        instruction += '\nDùng hồ sơ đã xác nhận. Chỉ trả JSON {"questions":[{"id":"mã chủ đề","label":"Câu hỏi?"}]}.'
+        context.update(nhom=profile["domain"], ho_so=profile)
+
+    result = request_survey_model(instruction, context)
+    if result is None:
+        return {**unavailable, "need_profile": profile, "error_code": "provider_unavailable",
+                "error": f"AI chưa phản hồi được khảo sát vòng {step}. {retry_message} Bạn có thể thử lại."}
+
+    if needs_profile:
+        classification = result.get("need_profile")
+        domain = classification.get("domain") if isinstance(classification, dict) else None
+        if domain == "invalid":
+            return {"is_valid": False, "questions": [], "error_code": "invalid_purpose",
+                    "error": "Hãy mô tả công việc hoặc trò chơi bạn muốn dùng trên PC."}
+        if not isinstance(domain, str) or domain not in topics_by_domain:
+            return {**unavailable, "error_code": "invalid_profile",
+                    "error": f"AI chưa phân tích được nhu cầu. {retry_message} Bạn có thể thử lại."}
+        profile = build_need_profile(purpose, classification, catalog)
+
+    domain = profile["domain"]
+    allowed = set(topics_by_domain[domain]) & set(eligible_topics(
+        catalog, purpose, previous, step, domain, answered_topics(purpose, previous, profile)
+    ))
+    selected = {}
+    used_labels = {folded(answer.get("question", key) if isinstance(answer, dict) else key)
+                   for key, answer in previous.items()}
+    wording_fallback_count = 0
+    entries = result.get("questions")
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
             continue
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            key, label = entry.get("id"), entry.get("label")
-            if not isinstance(key, str) or key not in allowed or key in selected or not isinstance(label, str):
-                continue
-            if domain == "office" and key in {"work_scale", "local_files"} and {"work_scale", "local_files"} & selected.keys():
-                continue
-            if asks_about_network(label) or mentions_laptop_feature(label):
-                continue
-            question = allowed[key]
-            # A model-selected topic always uses the approved answer scale.
-            wording = label.strip() if valid_wording(label, key, previous) else question["label"]
-            if any(folded(q["label"]) == folded(wording) for q in selected.values()):
-                continue
-            selected[key] = {"id": key, "topic": question.get("topic", key), "label": wording,
-                             "type": "single_select", "required": True, "options": question["options"]}
-            variants = entry.get("options")
-            if isinstance(variants, dict) and set(variants) == {o["value"] for o in question["options"]}:
-                labels = list(variants.values())
-                if all(isinstance(s, str) and 3 <= len(s.strip()) <= 100 and not asks_about_network(s)
-                       and not mentions_laptop_feature(s) and not re.search(r"[<>{}\n\ufffd]", s) for s in labels
-                       ) and len(set(map(folded, labels))) == len(labels):
-                    options = [{"value": o["value"], "label": variants[o["value"]].strip()} for o in question["options"]]
-                    if options != question["options"]:
-                        proposed[key] = options
-            if len(selected) == limits["max"]:
-                break
-        if len(selected) >= limits["min"]:
-            reviewed_options(selected, proposed, purpose, previous)
-            return {"is_valid": True, "purpose": purpose, "domain": domain, "step": step,
-                    "total_steps": 2, "source": "llm", "questions": list(selected.values())}
-        question_context["cau_da_chon"] = list(selected)
-        question_context["so_cau_can_bo_sung"] = limits["min"] - len(selected)
+        key, label = entry.get("id"), entry.get("label")
+        if not isinstance(key, str) or key not in allowed or key in selected or not isinstance(label, str):
+            continue
+        if domain == "office" and key in {"work_scale", "local_files"} and {"work_scale", "local_files"} & selected.keys():
+            continue
+        if asks_about_network(label) or mentions_laptop_feature(label) or folded(label) in used_labels:
+            continue
+        question = catalog[key]
+        has_valid_wording = valid_wording(label, key, previous)
+        wording = label.strip() if has_valid_wording else question["label"]
+        normalized_wording = folded(wording)
+        if normalized_wording in used_labels:
+            continue
+        used_labels.add(normalized_wording)
+        if not has_valid_wording:
+            wording_fallback_count += 1
+        selected[key] = {"id": key, "topic": question.get("topic", key), "label": wording,
+                         "type": "single_select", "required": True, "options": question["options"]}
+        if len(selected) == limits["max"]:
+            break
+    if len(selected) >= limits["min"]:
+        return {"is_valid": True, "purpose": purpose, "domain": domain, "step": step,
+                "total_steps": 2, "source": "llm", "need_profile": profile,
+                "wording_fallback_count": wording_fallback_count, "questions": list(selected.values())}
     logger.warning("PC survey round %d (%s) received %d valid model-selected topics from %d eligible topics",
                    step, domain, len(selected), len(allowed))
-    return {**unavailable, "error": f"AI chưa tạo đủ câu hỏi cho vòng {step}. {retry_message} Bạn có thể thử lại."}
+    return {**unavailable, "need_profile": profile, "error_code": "insufficient_questions",
+            "error": f"AI chưa tạo đủ câu hỏi cho vòng {step}. {retry_message} Bạn có thể thử lại."}

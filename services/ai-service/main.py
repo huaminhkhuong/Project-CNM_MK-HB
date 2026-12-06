@@ -143,6 +143,7 @@ class QuestionRequest(BaseModel):
     step: Optional[int] = 1
     previous_answers: Optional[Dict[str, Any]] = None
     previous_domain: Optional[str] = None
+    need_profile: Optional[Dict[str, Any]] = None
     personalized: bool = False
 
 class BuildRecommendRequest(BaseModel):
@@ -485,27 +486,19 @@ def get_embedding_models_info():
 
 # ----------------- DYNAMIC PC BUILDER QUESTIONNAIRE (100% LLM GENERATED) -----------------
 
-def builder_survey_context(query: str):
-    if not hybrid_engine:
-        return []
-    documents = hybrid_engine.search(query[:2400], top_k=4, doc_type_filter="custom_document", target_service="pc_builder")
-    return [{"id": d["id"], "text": d["text"][:700]} for d in documents
-            if "• chỉ mục SKU" not in d["text"]][:2]
-
-
 @app.post("/v1/rag/pc-builder/questions", dependencies=[Depends(verify_internal_key)])
 def post_builder_questions(req: QuestionRequest):
     """
-    Phân loại nhu cầu bằng LLM, sau đó chọn và diễn đạt câu hỏi theo những chủ đề còn thiếu.
+    Mỗi vòng gọi Gemini một lần. Vòng đầu trả cả hồ sơ và bộ câu hỏi.
     """
     return generate_dynamic_questions(
         purpose=req.purpose,
         budget=req.budget,
         previous_answers=req.previous_answers,
         previous_domain=req.previous_domain,
+        need_profile=req.need_profile,
         step=req.step or 1,
         personalized=req.personalized,
-        retrieve_context=builder_survey_context
     )
 
 @app.get("/v1/rag/pc-builder/questions", dependencies=[Depends(verify_internal_key)])
@@ -518,7 +511,6 @@ def get_builder_questions(purpose: str = "gaming", budget: int = 20000000, step:
         budget=budget,
         previous_answers=None,
         step=step,
-        retrieve_context=builder_survey_context
     )
 
 if __name__ == "__main__":

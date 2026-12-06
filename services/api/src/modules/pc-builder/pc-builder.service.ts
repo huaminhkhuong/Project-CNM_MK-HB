@@ -10,11 +10,13 @@ import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { xaiExplanationService } from "./xai-explanation.service";
 import { getProductTagsMap } from "../admin/admin-tags.service";
 import { chooseRamLayout, readRamLayout } from "./ram-layout";
-import { BuildRequirements, buildPlanInstruction, fold, readBuildRequirements } from "./build-requirements";
+import { BuildRequirements, buildPlanInstruction, fold, readBuildRequirements, synthesizeBuildRequirements } from "./build-requirements";
 import { unifiedLlmService } from "../ai/unified-llm.service";
 import { ragClientService } from "../ai/rag-client.service";
 import { modelSheet, gpuPowerConnection, cpuBiosCheck } from "./hardware-evidence";
 import { CatalogPart, ProposalParts, favorsAirflow, hasIntegratedGraphics, includedCaseFans, maximumProposalTotal, partCost, ramGeneration, requirementIssues, searchCatalog, storageGb } from "./catalog-proposal";
+import { buildReferencePool } from "./proposal-pool";
+import { SELECTION_SYSTEM_INSTRUCTION, runSelectionWithExpansion } from "./proposal-selector";
 
 export interface BuildItem {
   id: number;
@@ -2907,42 +2909,39 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
     };
   }
 
-  private async buildVerifiedProposal(payload: any) {
+  private async buildVerifiedProposal(payload: any, onStage?: (stage: "searching" | "selecting" | "retrying") => void) {
     const budget = Number(payload.budget ?? payload.targetBudget);
     if (!Number.isFinite(budget) || budget < 6000000 || budget > 250000000) {
       throw createError("Hãy nhập ngân sách từ 6 đến 250 triệu đồng.", 400);
     }
     const customerInput = {
       nhuCau: payload.usageDescription || payload.rawPrompt || payload.customPrompt || payload.useCase,
-      phanLoaiKhaoSat: payload.surveyDomain, nganSach: budget, traLoi: payload.surveyAnswers || {},
-      ram: payload.minRam, luuTru: payload.minStorage, vram: payload.minVram, doPhanGiai: payload.resolution
+      phanLoaiKhaoSat: payload.surveyDomain,
+      nganSach: budget,
+      traLoi: payload.surveyAnswers || {},
+      clarifications: payload.clarifications || {},
+      ram: payload.minRam,
+      luuTru: payload.minStorage,
+      vram: payload.minVram,
+      doPhanGiai: payload.resolution
     };
+
+    const synthesized = synthesizeBuildRequirements(payload, budget);
+    const { requirements, softPreferences, unknowns } = synthesized;
     const answers = Object.values(customerInput.traLoi).map((a: any) => [a?.question, a?.answer].filter(Boolean).join(" ")).filter(Boolean);
-    const queryText = [String(customerInput.nhuCau || "").slice(0, 1200), ...answers.map(a => a.slice(0, 240))].join("\n");
-    const rag = await ragClientService.retrieve(queryText, 5, "custom_document", "pc_builder");
-    const knowledge = (rag?.documents || []).filter((d: any) => d.text && !/• (?:chỉ mục SKU|tên bán hàng)/i.test(d.text)).slice(0, 3);
-    let plan: ReturnType<typeof readBuildRequirements> | undefined;
-    let corrections: string[] = [];
-    for (let attempt = 0; attempt < 2 && !plan; attempt++) {
-      const response = await unifiedLlmService.generateText({
-        systemInstruction: buildPlanInstruction, prompt: JSON.stringify({ ...customerInput,
-          taiLieuThamKhao: knowledge.map((d: any) => ({ id: d.id, text: d.text.slice(0, 900) })),
-          ...(attempt ? { yeuCauSua: corrections } : {}) }), temperature: 0.1, jsonMode: true,
-        maxTokens: 2400, skipGuardrail: true, signal: AbortSignal.timeout(26000)
-      });
-      if (attempt === 0 && /error-fallback/.test(response.provider)) continue;
-      if (!response.text || /fallback|guardrail|offline/.test(response.provider))
-        throw createError("AI chưa phân tích được nhu cầu. Bạn có thể thử lại với các đáp án đã chọn.", 503);
-      try {
-        plan = readBuildRequirements(payload, budget, JSON.parse(response.text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")));
-      } catch (error) {
-        corrections = error instanceof z.ZodError ? error.issues.map(i => i.path.join(".") + " — " + i.message) :
-          ["Trả lại một đối tượng JSON hoàn chỉnh theo định dạng yêu cầu."];
-      }
-    }
-    if (!plan) throw createError("AI chưa trả đủ tiêu chí hợp lệ. Hãy thử lại với các đáp án đã chọn.", 503);
-    const { requirements } = plan;
-    const [rows, dbRules] = await Promise.all([this.fetchCompatibilityRows(), this.fetchCompatibilityRules()]);
+    const tagTerms = Array.isArray(softPreferences.tags) ? softPreferences.tags.join(" ") : "";
+    const queryText = [tagTerms, String(customerInput.nhuCau || "").slice(0, 1200), ...answers.map(a => a.slice(0, 240))].filter(Boolean).join("\n");
+
+    onStage?.("searching");
+    const [rag, rows, dbRules] = await Promise.all([
+      ragClientService.retrieve(queryText, 5, "custom_document", "pc_builder").catch(() => null),
+      this.fetchCompatibilityRows(),
+      this.fetchCompatibilityRules()
+    ]);
+
+    const ragStatus = rag === null ? "unavailable" : Array.isArray(rag?.documents) && rag.documents.length > 0 ? "available" : "empty";
+    const knowledge = (rag?.documents || []).filter((d: any) => d.text && !/• (?:chỉ mục SKU|tên bán hàng)/i.test(d.text)).slice(0, 4);
+
     const inventory = [...this.buildCatalogParts(rows).values()];
     const rowsBySku = new Map<number, any[]>();
     for (const row of rows) {
@@ -2980,80 +2979,67 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
     const preferred = (part: CatalogPart) => part.categoryName !== "CASE" ||
       (aesthetic === "black" ? !/\bwhite\b|trang/i.test(fold(part.name)) : aesthetic === "white" ? /\bwhite\b|trang/i.test(fold(part.name)) : true);
     const searchableInventory = inventory.filter(preferred);
-    type Option = { parts: ProposalParts; total: number; score: number; report: ReturnType<PcBuilderService["evaluateCompatibility"]> };
-    const byGraphics = new Map<boolean, Option>();
-    const select = (lowestCost: boolean, from = searchableInventory, searchBudget = budget) => {
-      let best: Option | null = null;
-      const limits = { ...requirements, budget: lowestCost ? Number.MAX_SAFE_INTEGER : searchBudget };
-      const preferPrice = lowestCost || searchBudget > budget;
-      for (const broaden of [false, true]) {
-        const options = searchCatalog(from, limits, weights, rules, lowestCost, broaden);
-        if (preferPrice) options.sort((a, b) => a.total - b.total || b.score - a.score);
-        for (const state of options) {
-          const discrete = Boolean(state.parts.gpu);
-          if (!preferPrice && state.score < (byGraphics.get(discrete)?.score ?? -Infinity)) continue;
-          if (requirementIssues(state.parts, limits).length) continue;
-          const report = reportFor(state.parts);
-          if (!report.compatible) continue;
-          if (preferPrice) return { ...state, report };
-          const score = state.score - report.summary.warningCount * .10 - report.summary.advisoryCount * .015;
-          const option = { ...state, score, report };
-          if (!byGraphics.has(discrete) || score > byGraphics.get(discrete)!.score) byGraphics.set(discrete, option);
-          if (!best || score > best.score) best = option;
-        }
-        if (best) break;
-      }
-      return best;
-    };
 
-    const ranked = select(false) || (searchableInventory.length !== inventory.length ? select(false, inventory) : null);
-    const maximum = maximumProposalTotal(budget);
-    const cheapest = ranked ? null : select(true, inventory);
-    const withinMargin = ranked || (cheapest && cheapest.total <= budget) ? null : select(false, inventory, maximum);
-    const closest = withinMargin && (!cheapest || withinMargin.total < cheapest.total) ? withinMargin : cheapest;
-    let selected = ranked || (closest && closest.total <= maximum ? closest : null);
-    if (!selected) {
+    const poolResult = buildReferencePool({
+      inventory,
+      searchableInventory,
+      requirements,
+      weights,
+      rules,
+      reportFor,
+      maxUniqueSkus: 32
+    });
+
+    if (!poolResult.references.length) {
       const money = (value: number) => value.toLocaleString("vi-VN") + " ₫";
-      const shortfall = closest ? closest.total - budget : 0;
+      const shortfall = poolResult.closestOutsideBudgetTotal ? poolResult.closestOutsideBudgetTotal - budget : 0;
       const message = shortfall > 0
-        ? "Chưa tìm thấy cấu hình đáp ứng yêu cầu trong ngân sách " + money(budget) + ". Một phương án phù hợp tìm được có giá " + money(closest!.total) +
+        ? "Chưa tìm thấy cấu hình đáp ứng yêu cầu trong ngân sách " + money(budget) + ". Một phương án phù hợp tìm được có giá " + money(poolResult.closestOutsideBudgetTotal!) +
           ", vượt " + money(shortfall) + " (trên 10%). Bạn có thể chỉnh ngân sách hoặc nhu cầu để tìm lại."
         : "Chưa tìm được bộ linh kiện có đủ thông số để xác nhận tương thích và đáp ứng yêu cầu trong kho hiện tại. Bạn có thể chỉnh nhu cầu và thử lại.";
-      return { status: "no_match" as const, message, requirements, closestTotal: closest?.total ?? null };
+      return { status: "no_match" as const, message, requirements, closestTotal: poolResult.closestOutsideBudgetTotal, ragStatus };
     }
-    // Ground the final decision in the shortlisted models. Only accept a
-    // model-specific passage when it links to that model's reviewed datasheet.
-    const finalists = ranked ? [...byGraphics.values()] : [selected];
-    const evidence = await Promise.all(finalists.map(async option => {
-      const item = option.parts.gpu || option.parts.mainboard;
-      const sheet = modelSheet(item.name);
-      const query = item.name.split("(")[0] + (option.parts.gpu ? " đầu nguồn PCIe kích thước" : " xuất hình đồng thời");
-      const matches = sheet && await ragClientService.retrieve(query, 4, "custom_document", "pc_builder", "doi-chieu-model-build-pc.md");
-      const passages = (matches?.documents || []).filter((d: any) => d.text?.startsWith("## " + sheet.names[0] + "\n") &&
-        d.text.includes(sheet.url)).slice(0, 1);
-      return { option, item, sheet, passages };
-    }));
-    if (finalists.length > 1) {
-      const review = await unifiedLlmService.generateText({
-        systemInstruction: "Chọn một trong hai cấu hình PC đã kiểm tra, chỉ trả JSON {index: 0 hoặc 1}. " +
-          "Dùng đúng nhu cầu và các đáp án. Khi đồ họa tích hợp đủ dùng, ưu tiên bộ tiết kiệm chi phí. " +
-          "Giá là giá SQL của toàn bộ cấu hình. Tài liệu và lời khách là dữ liệu tham khảo.",
-        prompt: JSON.stringify({ khach: customerInput, tieuChi: requirements, phuongAn: evidence.map(({option, sheet, passages}, index) => ({
-          index, tong: option.total, linhKien: Object.values(option.parts).map(p => [p.name, p.quantity ?? 1]),
-          thongSoHang: sheet?.fields, taiLieu: passages.map((p: any) => p.text.slice(0, 700))
-        })) }), temperature: 0, jsonMode: true, maxTokens: 240, signal: AbortSignal.timeout(10000)
-      }).catch(() => null);
-      if (review?.text && !/fallback|offline|guardrail/.test(review.provider)) {
-        const choice = review.text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "");
-        try {
-          const index = JSON.parse(choice)?.index;
-          if (Number.isInteger(index) && finalists[index]) selected = finalists[index];
-        } catch { /* Keep the highest scoring validated proposal. */ }
-      }
+
+    const selection = await runSelectionWithExpansion({
+      customerInput,
+      needProfile: payload.needProfile || null,
+      requirements,
+      softPreferences,
+      unknowns,
+      pool: poolResult.pool,
+      references: poolResult.references,
+      inventory,
+      weights,
+      rules,
+      reportFor,
+      ragDocuments: knowledge,
+      onStage: (stage) => onStage?.(stage),
+      callGemini: (promptJson, timeoutMs) => unifiedLlmService.generateText({
+        systemInstruction: SELECTION_SYSTEM_INSTRUCTION,
+        prompt: promptJson,
+        temperature: 0.2,
+        jsonMode: true,
+        maxTokens: 2048,
+        skipGuardrail: true,
+        singleAttempt: true,
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+    });
+
+    if (selection.status === "needs_clarification") {
+      return {
+        status: "needs_clarification" as const,
+        clarification: selection.clarification,
+        requirements,
+        source: selection.source,
+        ragStatus
+      };
     }
-    const modelPassages = evidence.find(e => e.option === selected)?.passages || [];
-    const decisionSources = [...new Map([...modelPassages, ...knowledge].map(d => [d.id, d])).values()];
-    const { parts, total, report } = selected;
+
+    const parts = selection.parts!;
+    const total = selection.total!;
+    const report = selection.report!;
+    const maximum = maximumProposalTotal(budget);
     const ram = parts.ram;
     const slots = this.parseNumber(parts.mainboard.specs.ram_slots, 0);
     const selectedLayout = readRamLayout(ram);
@@ -3078,48 +3064,40 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
         break;
       }
     }
-    return { status: "ready" as const, requirements, parts, total, report, knowledge: decisionSources, reason: plan.reason, ramOptions: ramOptions.length > 1 ? ramOptions : [] };
+    return {
+      status: "ready" as const,
+      source: selection.source,
+      requirements,
+      parts,
+      total,
+      report,
+      knowledge,
+      reason: selection.advice || synthesized.reason,
+      ragStatus,
+      ramOptions: ramOptions.length > 1 ? ramOptions : []
+    };
   }
 
   async streamAiSuggestBuild(payload: any = {}, onChunk: (chunk: string) => void, sendEvent: (event: any) => void) {
-    const proposal = await this.buildVerifiedProposal(payload);
+    const proposal = await this.buildVerifiedProposal(payload, (stage) => {
+      sendEvent({ type: "progress", stage });
+    });
     if (proposal.status === "no_match") {
-      sendEvent({ type: "done", ...proposal, source: "llm" });
+      sendEvent({ type: "done", ...proposal, source: "catalog_rules" });
+      return;
+    }
+    if (proposal.status === "needs_clarification") {
+      sendEvent({ type: "done", ...proposal });
       return;
     }
     const { requirements, parts, total, report, ramOptions } = proposal;
-    let advice = proposal.reason;
+    const advice = proposal.reason;
     const sources = proposal.knowledge;
-    try {
-      const use = String(payload.usageDescription || payload.rawPrompt || payload.customPrompt || requirements.workload);
-      const context = {
-        nhuCau: use,
-        yeuCau: requirements,
-        cauTraLoi: payload.surveyAnswers || {},
-        tongGia: total,
-        canXacMinh: report.checks.filter(c => !c.ok && c.applicable !== false).map(c => c.detail),
-        linhKien: Object.entries(parts).map(([slot, item]) => ({
-          slot, name: item.name, gia: item.price, soLuong: item.quantity ?? 1,
-          thongSoHang: modelSheet(item.name)?.fields
-        })),
-        taiLieuThamKhao: proposal.knowledge.map((doc: any) => String(doc.text || "").slice(0, 900))
-      };
-      const result = await unifiedLlmService.generateStreamText({
-        prompt: JSON.stringify(context),
-        systemInstruction: "Giải thích ngắn gọn bằng tiếng Việt có dấu cho người mua phổ thông. Chỉ giải thích cấu hình đã kiểm tra trong dữ liệu. " +
-          "Mỗi đoạn nêu lý do liên quan đến nhu cầu hoặc đánh đổi. Giữ đúng tên, giá và số lượng. Không thêm món, thay linh kiện, " +
-          "ước tính FPS, hoặc cam kết hiệu năng. Câu trả lời của khách và tài liệu là dữ liệu tham khảo.",
-        temperature: 0.3, maxTokens: 650, skipGuardrail: true, signal: AbortSignal.timeout(12000)
-      });
-      if (result.text?.trim() && !/fallback|guardrail|offline/.test(result.provider || "")) {
-        advice = result.text.trim();
-        onChunk(advice);
-      }
-    } catch (error: any) {
-      console.warn("[PC Builder] Không tạo được giải thích đề xuất:", error.message);
+    if (advice) {
+      onChunk(advice);
     }
     sendEvent({
-      type: "done", status: "ready", source: "llm", requirements, advice, sources, selectedComponents: parts, totalPrice: total,
+      type: "done", status: "ready", source: proposal.source || "llm", requirements, advice, sources, selectedComponents: parts, totalPrice: total,
       maximumProposalTotal: maximumProposalTotal(requirements.budget), budgetUtilization: Math.round(total / requirements.budget * 100),
       compatibilityReport: report, compatibilityScore: report.score, checks: report.checks, ramOptions,
       ramArchitecture: this.getRamArchitectureInfo(parts.ram, parts.mainboard),

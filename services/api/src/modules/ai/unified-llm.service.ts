@@ -7,6 +7,7 @@ type LlmConfig = {
 type LlmOptions = {
   prompt?: string; systemInstruction?: string; temperature?: number; maxTokens?: number;
   timeoutMs?: number; signal?: AbortSignal; skipGuardrail?: boolean; jsonMode?: boolean;
+  singleAttempt?: boolean;
 };
 
 type GeminiResponse = {
@@ -357,7 +358,8 @@ export class UnifiedLlmService {
     }
 
     // ── 2. XÂY DỰNG CHUỖI NHÀ CUNG CẤP ĐA TẦNG (PRIMARY -> AUTO-FAILOVER) ─────
-    const chain = this.getExecutionChain();
+    const rawChain = this.getExecutionChain();
+    const chain = options.singleAttempt ? rawChain.slice(0, 1) : rawChain;
     if (chain.length === 0) {
       return {
         text: "",
@@ -384,7 +386,8 @@ export class UnifiedLlmService {
             temp,
             maxTokens,
             signal: providerCtrl.signal,
-            jsonMode: options.jsonMode
+            jsonMode: options.jsonMode,
+            singleAttempt: Boolean(options.singleAttempt)
           });
           if (res?.text) {
             this.recordProviderSuccess(target.provider);
@@ -903,9 +906,10 @@ export class UnifiedLlmService {
   }
 
   // ── ADAPTER 1: GOOGLE GEMINI ────────────────────────────────────────────────
-  async callGeminiAdapter({ apiKey: overrideApiKey, model, prompt, systemInstruction, temp, maxTokens, signal, jsonMode = false }) {
+  async callGeminiAdapter({ apiKey: overrideApiKey, model, prompt, systemInstruction, temp, maxTokens, signal, jsonMode = false, singleAttempt = false }) {
     const apiKey = overrideApiKey || this.resolveApiKeyForProvider("gemini");
-    const candidateModels = this.getGeminiCandidateModels(model);
+    const allCandidates = this.getGeminiCandidateModels(model);
+    const candidateModels = singleAttempt ? allCandidates.slice(0, 1) : allCandidates;
     let res = null;
     let data: GeminiResponse = {};
     let activeModel = candidateModels[0];

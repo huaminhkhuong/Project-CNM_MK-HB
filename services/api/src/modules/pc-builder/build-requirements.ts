@@ -151,3 +151,184 @@ export function readBuildRequirements(payload: any, budget: number, modelPlan: u
   if (requirements.minVram || requirements.gpuBrand) requirements.graphics = "discrete";
   return { requirements, reason };
 }
+
+export type SynthesizedRequirementsResult = {
+  requirements: BuildRequirements;
+  softPreferences: {
+    multitask?: string;
+    storageGrowth?: string;
+    taskPriority?: string;
+    peakLoad?: string;
+    tags: string[];
+  };
+  unknowns: string[];
+  reason: string;
+};
+
+function mapDomainToWorkload(domain: unknown, text: string): Workload {
+  const raw = fold(domain);
+  if (raw === "office" || raw === "retail") return "office";
+  if (raw === "gaming") return "gaming";
+  if (raw === "editing") return "editing";
+  if (raw === "ai" || raw === "ai_programming") return "ai";
+  if (raw === "general") return "general";
+  if (/\b(game|gaming|valorant|lol|lmht|tft|cs2|pubg|gta|fifa|wukong)\b/.test(text)) return "gaming";
+  if (/\b(premiere|photoshop|blender|autocad|render|dung video|chinh anh|do hoa)\b/.test(text)) return "editing";
+  if (/\b(docker|python|machine learning|deep learning|lap trinh|chay ai)\b/.test(text)) return "ai";
+  if (/\b(excel|word|ke toan|van phong|thu ngan|kiotviet|ban hang|quan ly quan)\b/.test(text)) return "office";
+  return "general";
+}
+
+export function synthesizeBuildRequirements(payload: any, budget: number): SynthesizedRequirementsResult {
+  const answersMap = (payload.surveyAnswers && typeof payload.surveyAnswers === "object" ? payload.surveyAnswers : {}) as Record<string, any>;
+  const answers = Object.values(answersMap) as Array<{ answer?: string; question?: string; topic?: string; value?: string }>;
+  const rawUsage = fold(payload.usageDescription || payload.rawPrompt || payload.customPrompt || payload.useCase);
+  const statements = [{ label: "", value: rawUsage }, ...answers.map(a => ({ label: fold(a?.question), value: fold(a?.answer) }))];
+  const text = statements.map(s => s.value).join(". ");
+
+  const profile = payload.needProfile && typeof payload.needProfile === "object" && payload.needProfile.version === 1
+    ? payload.needProfile
+    : null;
+  const facts = Array.isArray(profile?.facts) ? profile.facts : [];
+  const confirmedFact = (key: string) => facts.find((f: any) => f?.key === key && f?.state === "confirmed");
+
+  const workload = mapDomainToWorkload(profile?.domain || payload.surveyDomain || payload.useCase, text);
+
+  const findAnswer = (topic: string) =>
+    answersMap[topic] || answers.find(a => a?.topic === topic);
+
+  const monitorAnswer = findAnswer("monitor_count");
+  const resolutionAnswer = findAnswer("monitor_resolution");
+  const ramExpAnswer = findAnswer("ram_expansion");
+  const storageAnswer = findAnswer("storage_capacity");
+  const multitaskAnswer = findAnswer("multitask_habit");
+  const priorityAnswer = findAnswer("task_priority");
+  const peakAnswer = findAnswer("peak_load");
+  const storageGrowthAnswer = findAnswer("storage_growth");
+  const cameraAnswer = findAnswer("retail_camera");
+  const clarifications = (payload.clarifications && typeof payload.clarifications === "object" ? payload.clarifications : {}) as Record<string, string>;
+
+  // Resolution: explicit monitor resolution or payload.resolution (do not confuse video output 4K with monitor 4K unless stated)
+  let resolution: "1080p" | "2k" | "4k" = "1080p";
+  const resText = fold(resolutionAnswer?.value || resolutionAnswer?.answer || payload.resolution || "");
+  if (/\b(4k|2160p)\b/.test(resText)) resolution = "4k";
+  else if (/\b(2k|1440p)\b/.test(resText)) resolution = "2k";
+
+  // Display & HDMI counts
+  const factDisplays = Number(confirmedFact("display_count")?.value || 0);
+  const factHdmi = Number(confirmedFact("hdmi_count")?.value || 0);
+  const minHdmiFromText = Math.max(0, ...statements.map(s => statedHdmiCount(s.value)));
+  const minHdmi = Math.max(
+    minHdmiFromText,
+    factHdmi,
+    clarifications.display_ports === "two_native_hdmi" ? 2 : 0
+  );
+  const explicitDisplays = Math.max(0, ...statements.map(s => statedDisplayCount(s.value)));
+  const minDisplays = Math.max(
+    minHdmi,
+    explicitDisplays,
+    factDisplays,
+    monitorAnswer?.value === "many" ? 3 : monitorAnswer?.value === "two" ? 2 : 0,
+    clarifications.display_ports === "two_native_hdmi" || clarifications.display_ports === "mixed_ports" ? 2 : 0
+  );
+
+  // Explicit capacities (RAM, Storage, VRAM)
+  const extractHardMin = (component: keyof typeof componentPatterns, formVal: unknown, factKey: string) => {
+    const explicit = statements.flatMap(({ label, value }) =>
+      /\b(?:can|toi thieu|it nhat|bat buoc|yeu cau|tu)\b/.test(label + " " + value)
+        ? statedCapacities(value, label, component)
+        : []);
+    const allStated = statements.flatMap(({ label, value }) => statedCapacities(value, label, component));
+    const factVal = Number(confirmedFact(factKey)?.value || 0);
+    return Math.max(
+      explicit.length ? Math.max(...explicit) : 0,
+      allStated.length === 1 ? allStated[0] : 0,
+      factVal > 0 ? factVal : 0,
+      memoryGb(formVal)
+    );
+  };
+
+  const minRam = extractHardMin("ram", payload.minRam, "min_ram_gb");
+  const minStorage = extractHardMin("storage", payload.minStorage, "min_storage_gb");
+  const minVram = extractHardMin("vram", payload.minVram, "min_vram_gb");
+
+  const ramType: "DDR4" | "DDR5" | undefined = /\bddr5\b/.test(text) ? "DDR5" : /\bddr4\b/.test(text) ? "DDR4" : undefined;
+  const gpuBrand: "nvidia" | "amd" | "intel" | undefined =
+    /\b(?:nvidia|geforce|rtx|gtx)\b/.test(text) ? "nvidia" :
+    /\b(?:amd|radeon)\b/.test(text) ? "amd" :
+    /\bintel\s+arc\b/.test(text) ? "intel" : undefined;
+
+  const keepRamSlot = Boolean(
+    payload.futureNeed === "upgrade_ram" ||
+    ramExpAnswer?.value === "reserve" ||
+    /\b(?:trong khe|khe trong|de danh khe|chua khe)\b/.test(text)
+  );
+
+  let graphics: "integrated" | "discrete" | "either" = "either";
+  if (minVram > 0 || gpuBrand) {
+    graphics = "discrete";
+  } else if (/\b(?:do hoa tich hop|onboard|khong can card roi|khong dung card roi)\b/.test(text)) {
+    graphics = "integrated";
+  } else if (workload === "gaming" || workload === "editing") {
+    graphics = "discrete";
+  } else if (workload === "ai") {
+    graphics = budget >= 15_000_000 ? "discrete" : "either";
+  }
+
+  // Soft preferences
+  let preferredRam = workload === "editing" || workload === "ai" ? 32 : 16;
+  if (budget <= 11_000_000 && workload === "office") preferredRam = 8;
+  if (multitaskAnswer?.value === "heavy" || peakAnswer?.value === "heavy" || cameraAnswer?.value === "continuous") {
+    preferredRam = Math.max(preferredRam, 16);
+  }
+  if (minRam > preferredRam) preferredRam = minRam;
+
+  let preferredStorage = workload === "editing" || workload === "ai" ? 1000 : 512;
+  const storageAnswerGb = memoryGb(storageAnswer?.value || storageAnswer?.answer);
+  if (storageAnswerGb > 0) preferredStorage = Math.max(preferredStorage, storageAnswerGb);
+  if (storageGrowthAnswer?.value === "high" || storageGrowthAnswer?.value === "large") {
+    preferredStorage = Math.max(preferredStorage, 1000);
+  }
+  if (minStorage > preferredStorage) preferredStorage = minStorage;
+
+  let priority: "balanced" | "cpu" | "gpu" = "balanced";
+  if (workload === "gaming") priority = "gpu";
+  else if (workload === "office" || priorityAnswer?.value === "cpu" || multitaskAnswer?.value === "heavy") priority = "cpu";
+  else if (priorityAnswer?.value === "gpu") priority = "gpu";
+
+  const unknowns: string[] = [];
+  if (minDisplays >= 2 && minHdmi === 0 && !clarifications.display_ports) {
+    unknowns.push("display_ports");
+  }
+
+  const requirements: BuildRequirements = {
+    budget,
+    workload,
+    resolution,
+    minRam,
+    minStorage,
+    minVram,
+    ramType,
+    gpuBrand,
+    graphics,
+    keepRamSlot,
+    minDisplays: minDisplays || undefined,
+    minHdmi: minHdmi || undefined,
+    preferredRam,
+    preferredStorage,
+    priority
+  };
+
+  return {
+    requirements,
+    softPreferences: {
+      multitask: multitaskAnswer?.value,
+      storageGrowth: storageGrowthAnswer?.value,
+      taskPriority: priorityAnswer?.value,
+      peakLoad: peakAnswer?.value,
+      tags: Array.isArray(profile?.tags) ? profile.tags : []
+    },
+    unknowns,
+    reason: `Tổng hợp yêu cầu cho tác vụ ${workload} trong ngân sách ${budget.toLocaleString("vi-VN")} ₫.`
+  };
+}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getAiBuilderQuestions } from "../../services/ai.service";
 
-const SURVEY_VERSION = 10;
+const SURVEY_VERSION = 11;
 
 const POPULAR_PRESETS = [
   {
@@ -116,6 +116,7 @@ function RequirementWizard({ suggestionForm, onClose, onSubmitProfile }) {
   const [answers, setAnswers] = useState(survey?.answers || [{}, {}]);
   const [sources, setSources] = useState(survey?.sources || []);
   const [domain, setDomain] = useState(survey?.domain);
+  const [needProfile, setNeedProfile] = useState(survey?.needProfile || null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [hintIdx, setHintIdx] = useState(0);
@@ -125,6 +126,7 @@ function RequirementWizard({ suggestionForm, onClose, onSubmitProfile }) {
   const dialog = useRef(null);
   const textareaRef = useRef(null);
   const mounted = useRef(false);
+  const requestIdRef = useRef(0);
   const purpose = POPULAR_PRESETS.find(item => item.id === presetId)?.label || custom;
   const list = questions[round - 1] || [];
   const question = list[index];
@@ -159,8 +161,17 @@ function RequirementWizard({ suggestionForm, onClose, onSubmitProfile }) {
     mounted.current = true;
     const element = dialog.current;
     element.showModal();
-    return () => { mounted.current = false; element.close(); };
+    return () => {
+      mounted.current = false;
+      requestIdRef.current += 1;
+      element.close();
+    };
   }, []);
+
+  function stableAnswersKey(ansObj) {
+    const entries = Object.keys(ansObj || {}).sort().map(k => [k, ansObj[k]]);
+    return JSON.stringify(entries);
+  }
 
   function finish() {
     const [first, second] = answers;
@@ -172,34 +183,52 @@ function RequirementWizard({ suggestionForm, onClose, onSubmitProfile }) {
     onSubmitProfile({
       purpose: presetId || purpose, customPrompt: purpose, budget,
       resolution: readResolution(purpose, displayAnswer?.answer),
-      surveyAnswers, surveyDomain: domain,
+      surveyAnswers, surveyDomain: domain, needProfile,
       aesthetic: /white|trắng/.test(style) ? "white" : /aquarium|bể cá|kính/.test(style) ? "fish_tank" : /black|đen/.test(style) ? "black" : "auto",
       surveyPreferences: Object.values({ ...answerLabels(questions[0], first), ...answerLabels(questions[1], second) }),
       engineType: "ai", preference: "value", step1Answers: first, step2Answers: second, answers: merged,
-      survey: { version: SURVEY_VERSION, inputMode: presetId ? "preset" : "custom", questions, answers, sources, domain, purpose, budget, secondKey }
+      survey: { version: SURVEY_VERSION, inputMode: presetId ? "preset" : "custom", questions, answers, sources, domain, needProfile, purpose, budget, secondKey }
     });
   }
 
-  const [surveyKey, setSurveyKey] = useState(() => JSON.stringify([survey?.purpose, survey?.budget]));
+  const [surveyKey, setSurveyKey] = useState(() => JSON.stringify([survey?.inputMode, survey?.purpose, survey?.budget]));
   const [secondKey, setSecondKey] = useState(() => survey?.secondKey || "");
 
   async function loadRound(nextRound) {
     setError("");
-    const key = JSON.stringify([purpose, budget]);
-    const firstKey = JSON.stringify(answers[0]);
+    const key = JSON.stringify([presetId ? "preset" : "custom", purpose, budget]);
+    const firstKey = stableAnswersKey(answers[0]);
+    if (key !== surveyKey && nextRound === 1) {
+      setNeedProfile(null);
+      setQuestions([[], []]);
+      setAnswers([{}, {}]);
+      setSources([]);
+      setSecondKey("");
+    }
     if ((presetId || nextRound === 2) && key === surveyKey && questions[nextRound - 1].length &&
         sources[nextRound - 1] === "llm" && (nextRound === 1 || secondKey === firstKey)) {
       setRound(nextRound);
       setIndex(0);
       return;
     }
+    const reqId = ++requestIdRef.current;
     setBusy(true);
     try {
-      const response = await getAiBuilderQuestions(purpose, nextRound, budget,
-        nextRound === 2 ? surveyContext(questions[0], answers[0]) : null, !presetId,
-        nextRound === 2 ? domain : undefined);
-      if (!mounted.current) return;
+      const profileForCall = key === surveyKey ? needProfile : null;
+      const response = await getAiBuilderQuestions(
+        purpose,
+        nextRound,
+        budget,
+        nextRound === 2 ? surveyContext(questions[0], answers[0]) : null,
+        !presetId,
+        nextRound === 2 ? domain : undefined,
+        profileForCall
+      );
+      if (!mounted.current || requestIdRef.current !== reqId) return;
       const data = response?.data || response;
+      if (data?.need_profile) {
+        setNeedProfile(data.need_profile);
+      }
       if (data?.is_valid === false) throw new Error(data.error || "Vui lòng mô tả lại nhu cầu sử dụng PC.");
       if (!data?.questions?.length) {
         throw new Error("Chưa có câu hỏi phù hợp. Hãy mô tả rõ hơn nhu cầu sử dụng.");
@@ -213,9 +242,11 @@ function RequirementWizard({ suggestionForm, onClose, onSubmitProfile }) {
       setIndex(0);
       setRound(nextRound);
     } catch (err) {
-      if (mounted.current) setError(err.response?.data?.message || err.message || "Chưa tải được câu hỏi. Vui lòng thử lại.");
+      if (mounted.current && requestIdRef.current === reqId) {
+        setError(err.response?.data?.message || err.message || "Chưa tải được câu hỏi. Vui lòng thử lại.");
+      }
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current && requestIdRef.current === reqId) setBusy(false);
     }
   }
 

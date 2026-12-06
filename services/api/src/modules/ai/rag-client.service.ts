@@ -223,7 +223,15 @@ class RagClientService {
 
   // ==================== DYNAMIC PC BUILDER QUESTIONS ====================
 
-  async getBuilderQuestions(purpose = "gaming", step = 1, budget = 20000000, previous_answers = null, personalized = false, previousDomain?: string) {
+  async getBuilderQuestions(
+    purpose = "gaming",
+    step = 1,
+    budget = 20000000,
+    previous_answers = null,
+    personalized = false,
+    previousDomain?: string,
+    needProfile?: Record<string, any> | null
+  ) {
     try {
       const response = await fetch(`${this.baseUrl}/v1/rag/pc-builder/questions`, {
         method: "POST",
@@ -234,7 +242,8 @@ class RagClientService {
           budget: Number(budget) || 20000000,
           previous_answers: previous_answers || {},
           personalized,
-          previous_domain: previousDomain
+          previous_domain: previousDomain,
+          need_profile: needProfile || undefined
         }),
         signal: AbortSignal.timeout(65000)
       });
@@ -242,7 +251,7 @@ class RagClientService {
       if (!response.ok) throw new Error("Dịch vụ câu hỏi trả về HTTP " + response.status);
       return await response.json();
     } catch {
-      return { is_valid: false, source: "unavailable", questions: [], error: "Chưa kết nối được dịch vụ AI. Bạn có thể thử lại vòng này." };
+      return { is_valid: false, source: "unavailable", questions: [], error_code: "provider_unavailable", error: "Chưa kết nối được dịch vụ AI. Bạn có thể thử lại vòng này." };
     }
   }
 }

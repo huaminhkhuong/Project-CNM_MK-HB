@@ -11,7 +11,7 @@
 
 import { getStoredAuth } from "./storage";
 
-export async function streamAiResponse(endpoint, payload, { onChunk, onDone, onError, signal }) {
+export async function streamAiResponse(endpoint, payload, { onChunk, onProgress, onDone, onError, signal }) {
   const baseUrl = import.meta.env.VITE_API_BASE_URL || "/api";
   const url = `${baseUrl}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
 
@@ -56,6 +56,10 @@ export async function streamAiResponse(endpoint, payload, { onChunk, onDone, onE
         if (parsed.type === "chunk" && parsed.text) {
           if (typeof onChunk === "function") {
             onChunk(parsed.text);
+          }
+        } else if (parsed.type === "progress" && parsed.stage) {
+          if (typeof onProgress === "function") {
+            onProgress(parsed);
           }
         } else if (parsed.type === "done") {
           finished = true;

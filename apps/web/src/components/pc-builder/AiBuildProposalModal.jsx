@@ -185,7 +185,7 @@ export default function AiBuildProposalModal({ isOpen, proposalData, ...props })
   return isOpen && proposalData ? <Proposal key={proposalData.requestId} proposal={proposalData} {...props} /> : null;
 }
 
-function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditRequirements, onRetry, isApplying }) {
+function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditRequirements, onRetry, onClarify, isApplying }) {
   const dialog = useRef(null);
   const [tab, setTab] = useState("bestValue");
   const [ramOption, setRamOption] = useState(null);
@@ -476,9 +476,32 @@ function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditR
                 <p>Chưa có tài liệu RAG tham chiếu cho phương án này.</p>}
             </details>
           </section>
-        </> : <div className="pc-proposal__waiting" role="status">
+        </> : !busy && proposal.status === "needs_clarification" && proposal.clarification ? (
+          <div className="pc-proposal__waiting" role="status">
+            <div className="pc-proposal__waiting-orb" aria-hidden="true">❓</div>
+            <h3>Cần bạn xác nhận thêm một ý</h3>
+            <p>{proposal.clarification.question}</p>
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "14px", width: "100%", maxWidth: "420px" }}>
+              {(proposal.clarification.options || []).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className="pc-proposal__secondary"
+                  style={{ textAlign: "left", padding: "10px 14px" }}
+                  onClick={() => onClarify?.(proposal.clarification.topic, opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : <div className="pc-proposal__waiting" role="status">
           <div className="pc-proposal__waiting-orb" aria-hidden="true">{busy ? "⚙️" : "💡"}</div>
-          <h3>{busy ? "AI đang đối chiếu kho hàng theo ngân sách…" : "Chưa tạo được cấu hình"}</h3>
+          <h3>{busy ? (
+            proposal.progressStage === "selecting" ? "Đang chọn cấu hình…" :
+            proposal.progressStage === "retrying" ? "Đang kiểm tra lại phương án…" :
+            "Đang tìm linh kiện phù hợp…"
+          ) : "Chưa tạo được cấu hình"}</h3>
           <p>{busy ? "Hệ thống đang kiểm tra tồn kho, độ tương thích phần cứng và phương án RAM tối ưu." : proposal.message || "Bạn có thể quay lại nhu cầu để thử lại."}</p>
         </div>}
       </div>

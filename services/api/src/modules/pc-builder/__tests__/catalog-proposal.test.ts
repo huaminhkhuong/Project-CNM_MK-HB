@@ -3,6 +3,9 @@ import { test } from "node:test";
 import { readBuildRequirements } from "../build-requirements";
 import { cpuBiosCheck, gpuPowerConnection, modelSheet } from "../hardware-evidence";
 import { CatalogPart, gpuMemoryGb, hasIntegratedGraphics, partCost, ramGeneration, requirementIssues, searchCatalog } from "../catalog-proposal";
+import { synthesizeBuildRequirements } from "../build-requirements";
+import { buildReferencePool } from "../proposal-pool";
+import { runSelectionWithExpansion } from "../proposal-selector";
 
 function part(id: number, categoryName: string, name: string, price: number, specs = {}): CatalogPart {
   return { id, skuId: id, variantId: id, productId: id, name, productName: name, price, categoryName, specs, stock: 2, imageUrl: null };
@@ -229,4 +232,147 @@ test("excludes cable tie accessories from cases, mechanical HDDs from SSDs, and 
   assert.equal(options[0].parts.case.skuId, 8, "Must pick a real PC case, never a Velcro cable tie");
   assert.equal(options[0].parts.storage.skuId, 5, "Must pick a real SSD, never a mis-filed NAS HDD");
   assert.equal(options[0].parts.cooling.skuId, 10, "Must pick a real CPU cooler, never a standalone case fan");
+});
+
+test("synthesizeBuildRequirements extracts profile facts, negations and unknowns without LLM", () => {
+  const res = synthesizeBuildRequirements({
+    usageDescription: "Làm Excel, hai màn hình, không chơi game",
+    needProfile: {
+      version: 1,
+      domain: "office",
+      tags: ["office_accounting", "microsoft_excel", "multi_monitor"],
+      facts: [
+        { key: "display_count", value: 2, state: "confirmed", source: "original_need", evidence: "hai màn hình" },
+        { key: "gaming", value: false, state: "confirmed", source: "original_need", evidence: "không chơi game" }
+      ],
+      openTopics: []
+    },
+    surveyAnswers: {
+      ram_expansion: { topic: "ram_expansion", value: "reserve", answer: "Để dành khe nâng cấp" }
+    }
+  }, 15_000_000);
+  assert.equal(res.requirements.workload, "office");
+  assert.equal(res.requirements.minDisplays, 2);
+  assert.equal(res.requirements.keepRamSlot, true);
+  assert.ok(res.unknowns.includes("display_ports"));
+});
+
+test("buildReferencePool caps unique SKUs at 32 and runSelectionWithExpansion respects 2-turn & 16-SKU limits", async () => {
+  const inventory: CatalogPart[] = [
+    part(101, "CPU", "AMD Ryzen 5 5600G", 3_000_000, { socket: "AM4" }),
+    part(201, "MAINBOARD", "Mainboard B550M", 2_000_000, { socket: "AM4", ram_type: "DDR4", ram_slots: "2", max_displays: "2", hdmi_outputs: "1" }),
+    part(202, "MAINBOARD", "Mainboard B550M Dual HDMI", 2_400_000, { socket: "AM4", ram_type: "DDR4", ram_slots: "4", max_displays: "2", hdmi_outputs: "2" }),
+    part(301, "RAM", "RAM DDR4 1x16GB", 1_000_000),
+    part(401, "SSD", "SSD 512GB", 900_000),
+    part(501, "PSU", "PSU 550W", 800_000),
+    part(601, "CASE", "Case mATX", 500_000),
+    part(701, "COOLING", "Cooler", 400_000)
+  ];
+  const rules = {
+    cpuSocket: (p: CatalogPart) => p.specs.socket,
+    boardSocket: (p: CatalogPart) => p.specs.socket,
+    boardRam: (p: CatalogPart) => p.specs.ram_type,
+    fitsBoard: () => true, fitsCase: () => true, fitsCooler: () => true, fitsPower: () => true
+  };
+  const reportFor = () => ({ compatible: true, score: 95, checks: [], summary: { warningCount: 0, advisoryCount: 0 } });
+  const { requirements, softPreferences, unknowns } = synthesizeBuildRequirements({
+    usageDescription: "Làm văn phòng hai màn hình"
+  }, 15_000_000);
+
+  const poolResult = buildReferencePool({
+    inventory,
+    searchableInventory: inventory,
+    requirements,
+    weights: {},
+    rules,
+    reportFor,
+    maxUniqueSkus: 32
+  });
+  assert.ok(poolResult.references.length >= 1);
+  assert.ok(poolResult.pool.length <= 32);
+
+  // Case 1: Model returns SKU outside pool on turn 1 -> retries turn 2 -> succeeds (2 calls total)
+  let calls = 0;
+  const retryRes = await runSelectionWithExpansion({
+    customerInput: { nhuCau: "Làm văn phòng" },
+    needProfile: null,
+    requirements,
+    softPreferences,
+    unknowns,
+    pool: poolResult.pool,
+    references: poolResult.references,
+    inventory,
+    weights: {},
+    rules,
+    reportFor,
+    ragDocuments: [{ id: "office-01", text: "Ưu tiên RAM 16GB cho đa nhiệm." }],
+    callGemini: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          provider: "gemini",
+          text: JSON.stringify({
+            status: "selected",
+            items: [
+              { slot: "cpu", skuId: 9999, quantity: 1 },
+              { slot: "mainboard", skuId: 201, quantity: 1 },
+              { slot: "ram", skuId: 301, quantity: 1 },
+              { slot: "storage", skuId: 401, quantity: 1 },
+              { slot: "psu", skuId: 501, quantity: 1 },
+              { slot: "case", skuId: 601, quantity: 1 }
+            ],
+            summary: "Sai SKU",
+            reasons: []
+          })
+        };
+      }
+      return {
+        provider: "gemini",
+        text: JSON.stringify({
+          status: "selected",
+          items: [
+            { slot: "cpu", skuId: 101, quantity: 1 },
+            { slot: "mainboard", skuId: 201, quantity: 1 },
+            { slot: "ram", skuId: 301, quantity: 1 },
+            { slot: "storage", skuId: 401, quantity: 1 },
+            { slot: "psu", skuId: 501, quantity: 1 },
+            { slot: "case", skuId: 601, quantity: 1 }
+          ],
+          summary: "Cấu hình văn phòng tối ưu chi phí.",
+          reasons: [{ slot: "cpu", text: "Đồ họa tích hợp đủ dùng.", sourceIds: ["office-01"] }]
+        })
+      };
+    }
+  });
+  assert.equal(retryRes.status, "ready");
+  assert.equal(retryRes.source, "llm");
+  assert.equal(retryRes.providerCalls, 2);
+
+  // Case 2: Model requests clarification for display_ports
+  const clarifyRes = await runSelectionWithExpansion({
+    customerInput: { nhuCau: "Làm văn phòng hai màn hình" },
+    needProfile: null,
+    requirements,
+    softPreferences,
+    unknowns,
+    pool: poolResult.pool,
+    references: poolResult.references,
+    inventory,
+    weights: {},
+    rules,
+    reportFor,
+    ragDocuments: [],
+    callGemini: async () => ({
+      provider: "gemini",
+      text: JSON.stringify({
+        status: "need_clarification",
+        topic: "display_ports",
+        question: "Bạn có cần cắm cả hai màn hình bằng HDMI không?",
+        whyItMatters: "Ảnh hưởng lựa chọn mainboard hoặc GPU."
+      })
+    })
+  });
+  assert.equal(clarifyRes.status, "needs_clarification");
+  assert.equal(clarifyRes.clarification?.topic, "display_ports");
+  assert.equal(clarifyRes.providerCalls, 1);
 });

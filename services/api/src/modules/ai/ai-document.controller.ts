@@ -114,9 +114,17 @@ class AiDocumentController {
       const step = parseInt(req.body?.step || req.query.step, 10) || 1;
       const budget = Number(req.body?.budget || req.query.budget || 20000000);
       const previousAnswers = req.body?.previous_answers || req.body?.previousAnswers || null;
+      const needProfile = req.body?.need_profile || req.body?.needProfile || null;
 
-      const result = await ragClientService.getBuilderQuestions(purpose, step, budget, previousAnswers,
-        req.body?.personalized === true, typeof req.body?.previous_domain === "string" ? req.body.previous_domain : undefined);
+      const result = await ragClientService.getBuilderQuestions(
+        purpose,
+        step,
+        budget,
+        previousAnswers,
+        req.body?.personalized === true,
+        typeof req.body?.previous_domain === "string" ? req.body.previous_domain : undefined,
+        needProfile
+      );
       return res.json({ success: true, data: result });
     } catch (err: any) {
       return res.status(500).json({

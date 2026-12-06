@@ -20,14 +20,23 @@ export async function getAiBuildAdvice(buildId, payload) {
   return response.data;
 }
 
-export async function getAiBuilderQuestions(purpose = "gaming", step = 1, budget = 20000000, previousAnswers = null, personalized = false, previousDomain) {
+export async function getAiBuilderQuestions(
+  purpose = "gaming",
+  step = 1,
+  budget = 20000000,
+  previousAnswers = null,
+  personalized = false,
+  previousDomain = undefined,
+  needProfile = undefined
+) {
   const response = await httpClient.post("/ai/builder/questions", {
     purpose,
     step,
     budget,
     previous_answers: previousAnswers,
     personalized,
-    previous_domain: previousDomain
+    previous_domain: previousDomain,
+    need_profile: needProfile
   }, { timeout: 70000 });
   return response.data;
 }
