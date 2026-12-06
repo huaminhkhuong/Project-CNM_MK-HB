@@ -6,6 +6,7 @@ import { getDbPool } from "../src/config/database";
 import { ragClientService } from "../src/modules/ai/rag-client.service";
 import { UnifiedLlmService, unifiedLlmService } from "../src/modules/ai/unified-llm.service";
 import { pcBuilderService } from "../src/modules/pc-builder/pc-builder.service";
+import { beforeProposalDeadline } from "../src/modules/pc-builder/proposal-timing";
 
 const app = createApp();
 
@@ -119,10 +120,11 @@ test("Gemini uses the configured proposal model and requests structured JSON", (
   assert.equal(llm.getGeminiCandidateModels()[0], "gemini-3.5-flash-lite");
   assert.ok(!llm.getGeminiCandidateModels().includes("gemini-2.0-flash"));
   const body = JSON.parse(llm.buildGeminiRequestBody({
-    prompt: "Mô tả nhu cầu", systemInstruction: "Trả JSON", temp: 0, maxTokens: 2400,
+    prompt: "Mô tả nhu cầu", systemInstruction: "Trả JSON", temp: 0, maxTokens: 2400, maxOutputTokens: 1536,
     model: "gemini-3.5-flash-lite", jsonMode: true
   }));
   assert.equal(body.generationConfig.responseMimeType, "application/json");
+  assert.equal(body.generationConfig.maxOutputTokens, 1536);
 });
 
 for (const method of ["get", "post"] as const) {
@@ -175,4 +177,45 @@ test("proposal emits verified RAG evidence and advice in a single turn without e
   assert.equal(done.status, "ready");
   assert.equal(done.advice, reason);
   assert.deepEqual(done.sources.map(source => source.id), [evidence.id]);
+});
+
+test("proposal stream returns a retryable timeout without calling Gemini when pricing data stalls", async t => {
+  const store = pcBuilderService as unknown as {
+    fetchCompatibilityRows: () => Promise<unknown[]>;
+    fetchCompatibilityRules: () => Promise<unknown[]>;
+  };
+  t.mock.method(store, "fetchCompatibilityRows", async () => new Promise(() => {}));
+  t.mock.method(store, "fetchCompatibilityRules", async () => []);
+  t.mock.method(ragClientService, "retrieve", async () => ({ documents: [] }));
+  const model = t.mock.method(unifiedLlmService, "generateText", async () => { throw new Error("Unexpected model call"); });
+  const events: Array<{ type: string; code?: string }> = [];
+  const start = performance.now();
+  await pcBuilderService.streamAiSuggestBuild({ budget: 15_000_000, usageDescription: "Dùng Excel" }, () => {}, event => events.push(event));
+  assert.deepEqual(events.map(event => event.type), ["progress", "error"]);
+  assert.equal(events.at(-1)?.code, "PROPOSAL_TIMEOUT");
+  assert.equal(model.mock.callCount(), 0);
+  assert.ok(performance.now() - start < 10_000);
+});
+
+test("proposal deadline discards a dependency result that arrives after expiry", async () => {
+  assert.equal(await beforeProposalDeadline(Promise.resolve("late"), performance.now() - 1), undefined);
+});
+
+test("proposal SSE returns an error instead of a system build when the AI does not select one", async t => {
+  const service = pcBuilderService as unknown as { buildVerifiedProposal: () => Promise<unknown> };
+  for (const [result, code] of [
+    [{ status: "ai_unavailable" }, "PROPOSAL_AI_UNAVAILABLE"],
+    [{ status: "ai_selection_failed" }, "PROPOSAL_AI_SELECTION_FAILED"],
+    [{ status: "ready", source: "catalog_rules", parts: { cpu: { skuId: 42 } } }, "PROPOSAL_AI_SELECTION_FAILED"]
+  ] as const) {
+    await t.test(code, async testContext => {
+      testContext.mock.method(service, "buildVerifiedProposal", async () => result);
+      const events: unknown[] = [];
+      await pcBuilderService.streamAiSuggestBuild({}, () => assert.fail("No advice from an unselected build"), event => events.push(event));
+      assert.equal(events.length, 1);
+      assert.equal((events[0] as { type: string }).type, "error");
+      assert.equal((events[0] as { code: string }).code, code);
+      assert.equal("selectedComponents" in (events[0] as object), false);
+    });
+  }
 });

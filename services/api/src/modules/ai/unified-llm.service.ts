@@ -7,7 +7,7 @@ type LlmConfig = {
 type LlmOptions = {
   prompt?: string; systemInstruction?: string; temperature?: number; maxTokens?: number;
   timeoutMs?: number; signal?: AbortSignal; skipGuardrail?: boolean; jsonMode?: boolean;
-  singleAttempt?: boolean;
+  singleAttempt?: boolean; maxOutputTokens?: number;
 };
 
 type GeminiResponse = {
@@ -385,6 +385,7 @@ export class UnifiedLlmService {
             systemInstruction,
             temp,
             maxTokens,
+            maxOutputTokens: options.maxOutputTokens,
             signal: providerCtrl.signal,
             jsonMode: options.jsonMode,
             singleAttempt: Boolean(options.singleAttempt)
@@ -592,10 +593,10 @@ export class UnifiedLlmService {
     this.modelCooldownUntil.set(model, Date.now() + durationMs);
   }
 
-  buildGeminiRequestBody({ prompt, systemInstruction, temp, maxTokens, model, jsonMode = false }) {
+  buildGeminiRequestBody({ prompt, systemInstruction, temp, maxTokens, maxOutputTokens = 0, model, jsonMode = false }) {
     const generationConfig = {
       temperature: temp,
-      maxOutputTokens: Math.max(Number(maxTokens || 2048), 8192),
+      maxOutputTokens: maxOutputTokens > 0 ? maxOutputTokens : Math.max(Number(maxTokens || 2048), 8192),
       ...(jsonMode ? { responseMimeType: "application/json" } : {}),
       ...(/^gemini-3-flash/i.test(String(model || "")) ? { thinkingConfig: { thinkingBudget: 0 } } : {})
     };
@@ -906,7 +907,7 @@ export class UnifiedLlmService {
   }
 
   // ── ADAPTER 1: GOOGLE GEMINI ────────────────────────────────────────────────
-  async callGeminiAdapter({ apiKey: overrideApiKey, model, prompt, systemInstruction, temp, maxTokens, signal, jsonMode = false, singleAttempt = false }) {
+  async callGeminiAdapter({ apiKey: overrideApiKey, model, prompt, systemInstruction, temp, maxTokens, maxOutputTokens, signal, jsonMode = false, singleAttempt = false }) {
     const apiKey = overrideApiKey || this.resolveApiKeyForProvider("gemini");
     const allCandidates = this.getGeminiCandidateModels(model);
     const candidateModels = singleAttempt ? allCandidates.slice(0, 1) : allCandidates;
@@ -924,6 +925,7 @@ export class UnifiedLlmService {
           systemInstruction,
           temp,
           maxTokens,
+          maxOutputTokens,
           model: candidate,
           jsonMode
         });

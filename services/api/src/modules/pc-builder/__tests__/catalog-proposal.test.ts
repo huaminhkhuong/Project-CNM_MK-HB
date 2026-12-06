@@ -330,14 +330,7 @@ test("buildReferencePool caps unique SKUs at 32 and runSelectionWithExpansion re
         provider: "gemini",
         text: JSON.stringify({
           status: "selected",
-          items: [
-            { slot: "cpu", skuId: 101, quantity: 1 },
-            { slot: "mainboard", skuId: 201, quantity: 1 },
-            { slot: "ram", skuId: 301, quantity: 1 },
-            { slot: "storage", skuId: 401, quantity: 1 },
-            { slot: "psu", skuId: 501, quantity: 1 },
-            { slot: "case", skuId: 601, quantity: 1 }
-          ],
+          referenceId: poolResult.references[0].referenceId,
           summary: "Cấu hình văn phòng tối ưu chi phí.",
           reasons: [{ slot: "cpu", text: "Đồ họa tích hợp đủ dùng.", sourceIds: ["office-01"] }]
         })
@@ -375,4 +368,252 @@ test("buildReferencePool caps unique SKUs at 32 and runSelectionWithExpansion re
   assert.equal(clarifyRes.status, "needs_clarification");
   assert.equal(clarifyRes.clarification?.topic, "display_ports");
   assert.equal(clarifyRes.providerCalls, 1);
+});
+
+test("Đợt 1: synthesizeBuildRequirements handles CPU AMD, old PC RAM, negation, soft NVIDIA preference and ungrounded facts", () => {
+  const amdCpu = synthesizeBuildRequirements({
+    usageDescription: "CPU AMD Ryzen 5 5600G, dùng đồ họa tích hợp"
+  }, 15_000_000);
+  assert.equal(amdCpu.requirements.graphics, "integrated");
+  assert.equal(amdCpu.requirements.gpuBrand, undefined);
+
+  const oldPc = synthesizeBuildRequirements({
+    usageDescription: "Máy cũ có RAM 32 GB, máy mới để làm Excel",
+    needProfile: {
+      version: 1, domain: "office", tags: [],
+      facts: [{ key: "min_ram_gb", value: 32, state: "confirmed", evidence: "máy cũ có RAM 32 GB" }],
+      openTopics: []
+    }
+  }, 15_000_000);
+  assert.equal(oldPc.requirements.minRam, 0);
+
+  const dualCap = synthesizeBuildRequirements({
+    usageDescription: "Cần RAM 32 GB và SSD 1 TB"
+  }, 25_000_000);
+  assert.equal(dualCap.requirements.minRam, 32);
+  assert.equal(dualCap.requirements.minStorage, 1000);
+
+  const negatedRam = synthesizeBuildRequirements({
+    usageDescription: "Máy mới không cần tới 32 GB RAM"
+  }, 20_000_000);
+  assert.equal(negatedRam.requirements.minRam, 0);
+
+  const softNvidia = synthesizeBuildRequirements({
+    usageDescription: "Chơi game nhẹ, ưu tiên NVIDIA nếu vừa tiền"
+  }, 18_000_000);
+  assert.equal(softNvidia.requirements.gpuBrand, undefined);
+  assert.equal(softNvidia.softPreferences.preferredGpuBrand, "nvidia");
+
+  const badFact = synthesizeBuildRequirements({
+    usageDescription: "Dùng một màn hình làm việc",
+    needProfile: {
+      version: 1, domain: "office", tags: [],
+      facts: [{ key: "hdmi_count", value: 2, state: "confirmed", evidence: "dùng một màn hình" }],
+      openTopics: []
+    }
+  }, 15_000_000);
+  assert.equal(badFact.requirements.minDisplays, 1);
+  assert.equal(badFact.requirements.minHdmi, undefined);
+
+  const conflict = synthesizeBuildRequirements({
+    usageDescription: "Dùng đồ họa tích hợp và cần card đồ họa rời"
+  }, 15_000_000);
+  assert.ok(conflict.unknowns.includes("graphics_mode"));
+});
+
+test("Đợt 2: mixed_ports requires both 1 HDMI and 1 DisplayPort across searchCatalog and requirementIssues", () => {
+  const base = [
+    part(1, "CPU", "AMD Ryzen 5 5600G", 3_000_000, { socket: "AM4" }),
+    part(3, "RAM", "RAM DDR4 1x16GB", 1_000_000),
+    part(4, "SSD", "SSD 512GB", 900_000),
+    part(5, "PSU", "PSU 550W", 800_000),
+    part(6, "CASE", "Case mATX", 500_000),
+    part(7, "COOLING", "Cooler", 400_000)
+  ];
+  const board2Hdmi = part(201, "MAINBOARD", "Board 2 HDMI 0 DP", 2_000_000, {
+    socket: "AM4", ram_type: "DDR4", ram_slots: "2", max_displays: "2", hdmi_outputs: "2", displayport_outputs: "0"
+  });
+  const boardMixed = part(202, "MAINBOARD", "Board 1 HDMI 1 DP", 2_100_000, {
+    socket: "AM4", ram_type: "DDR4", ram_slots: "2", max_displays: "2", hdmi_outputs: "1", displayport_outputs: "1"
+  });
+  const boardUnknownDp = part(203, "MAINBOARD", "Board 1 HDMI unknown DP", 1_900_000, {
+    socket: "AM4", ram_type: "DDR4", ram_slots: "2", max_displays: "2", hdmi_outputs: "1"
+  });
+  const rules = {
+    cpuSocket: (p: CatalogPart) => p.specs.socket,
+    boardSocket: (p: CatalogPart) => p.specs.socket,
+    boardRam: (p: CatalogPart) => p.specs.ram_type,
+    fitsBoard: () => true, fitsCase: () => true, fitsCooler: () => true, fitsPower: () => true
+  };
+  const { requirements } = synthesizeBuildRequirements({
+    usageDescription: "Làm văn phòng hai màn hình",
+    clarifications: { display_ports: "mixed_ports" }
+  }, 15_000_000);
+  assert.equal(requirements.minHdmi, 1);
+  assert.equal(requirements.minDisplayPort, 1);
+
+  const options = searchCatalog([...base, board2Hdmi, boardMixed, boardUnknownDp], requirements, {}, rules);
+  assert.ok(options.length >= 1);
+  assert.ok(options.every(o => o.parts.mainboard.skuId === 202));
+  assert.ok(requirementIssues({ ...options[0].parts, mainboard: board2Hdmi }, requirements).length > 0);
+  assert.ok(requirementIssues({ ...options[0].parts, mainboard: boardUnknownDp }, requirements).length > 0);
+  assert.deepEqual(requirementIssues(options[0].parts, requirements), []);
+});
+
+test("Đợt 3 & Đợt 4: rejects ungrounded gaps/clarifications, expands grounded gapIds, and preserves GPU diversity in 32-SKU pool", async () => {
+  const inventory: CatalogPart[] = [
+    part(101, "CPU", "Intel Core i5-12400F", 3_000_000, { socket: "LGA1700" }),
+    part(201, "MAINBOARD", "Board B760M 2-slot", 2_000_000, { socket: "LGA1700", ram_type: "DDR4", ram_slots: "2" }),
+    part(202, "MAINBOARD", "Board B760M 4-slot", 2_600_000, { socket: "LGA1700", ram_type: "DDR4", ram_slots: "4" }),
+    part(301, "RAM", "RAM DDR4 1x16GB", 1_000_000),
+    part(401, "SSD", "SSD 512GB", 900_000),
+    part(501, "PSU", "PSU 650W", 1_000_000),
+    part(601, "CASE", "Case ATX", 500_000),
+    part(701, "COOLING", "Cooler", 400_000),
+    part(801, "GPU", "GeForce RTX 4060 8GB", 7_500_000),
+    part(802, "GPU", "Radeon RX 7600 8GB", 7_000_000)
+  ];
+  const rules = {
+    cpuSocket: (p: CatalogPart) => p.specs.socket,
+    boardSocket: (p: CatalogPart) => p.specs.socket,
+    boardRam: (p: CatalogPart) => p.specs.ram_type,
+    fitsBoard: () => true, fitsCase: () => true, fitsCooler: () => true, fitsPower: () => true
+  };
+  const reportFor = () => ({ compatible: true, score: 95, checks: [], summary: { warningCount: 0, advisoryCount: 0 } });
+
+  // Đợt 4: both RTX 4060 and RX 7600 should be represented in 32-SKU pool
+  const { requirements: gameReqs } = synthesizeBuildRequirements({
+    usageDescription: "Chơi game 1080p một màn hình"
+  }, 20_000_000);
+  const diversePool = buildReferencePool({
+    inventory, searchableInventory: inventory, requirements: gameReqs, weights: {}, rules, reportFor, maxUniqueSkus: 32
+  });
+  const gpuSkusInPool = new Set(diversePool.references.map(r => r.parts.gpu?.skuId).filter(Boolean));
+  assert.ok(gpuSkusInPool.has(801) && gpuSkusInPool.has(802), "Pool should keep both valid GPU families");
+
+  // An invented gap never adds SKUs or returns a build without model approval.
+  const ungroundedRes = await runSelectionWithExpansion({
+    customerInput: { nhuCau: "Chơi game 1080p một màn hình" },
+    needProfile: null,
+    requirements: gameReqs,
+    softPreferences: {},
+    unknowns: [],
+    expandablePreferences: [],
+    pool: diversePool.pool,
+    references: diversePool.references,
+    inventory,
+    weights: {},
+    rules,
+    reportFor,
+    ragDocuments: [],
+    callGemini: async () => ({
+      provider: "gemini",
+      text: JSON.stringify({
+        status: "need_more_candidates",
+        gapIds: ["invented_dual_hdmi"]
+      })
+    })
+  });
+  assert.equal(ungroundedRes.status, "ai_selection_failed");
+  assert.equal(ungroundedRes.addedSkuCount, 0);
+  assert.equal(ungroundedRes.providerCalls, 2);
+  assert.equal("parts" in ungroundedRes, false);
+
+  // Đợt 3b: grounded expandablePreference (ram_upgrade_room) expands pool with 4-slot board when initial pool only had 2-slot full-RAM builds
+  const fullSlotInventory = [
+    ...inventory.filter(p => p.skuId !== 301),
+    part(302, "RAM", "RAM DDR4 2x8GB", 1_000_000)
+  ];
+  const fullSlotPool = buildReferencePool({
+    inventory: fullSlotInventory, searchableInventory: fullSlotInventory, requirements: gameReqs, weights: {}, rules, reportFor, maxUniqueSkus: 32
+  });
+  const initialSmallPool = fullSlotPool.pool.filter(p => p.skuId !== 202);
+  const initialSmallRefs = fullSlotPool.references.filter(r => r.parts.mainboard.skuId !== 202);
+  let turn = 0;
+  const expandedRes = await runSelectionWithExpansion({
+    customerInput: { nhuCau: "Chơi game, muốn chừa khe RAM" },
+    needProfile: null,
+    requirements: { ...gameReqs, keepRamSlot: false },
+    softPreferences: {},
+    unknowns: [],
+    expandablePreferences: [{ id: "ram_upgrade_room", kind: "reserve_ram_slot", value: true, source: "survey.ram_expansion" }],
+    pool: initialSmallPool,
+    references: initialSmallRefs,
+    inventory: fullSlotInventory,
+    weights: {},
+    rules,
+    reportFor,
+    ragDocuments: [],
+    callGemini: async (promptJson) => {
+      turn += 1;
+      if (turn === 1) {
+        return {
+          provider: "gemini",
+          text: JSON.stringify({ status: "need_more_candidates", gapIds: ["ram_upgrade_room"] })
+        };
+      }
+      const sent = JSON.parse(promptJson);
+      assert.ok(sent.pool.some((p: any) => p.skuId === 202), "Merged pool must include 4-slot mainboard 202");
+      return {
+        provider: "gemini",
+        text: JSON.stringify({
+          status: "selected",
+          items: [
+            { slot: "cpu", skuId: 101, quantity: 1 },
+            { slot: "mainboard", skuId: 202, quantity: 1 },
+            { slot: "ram", skuId: 302, quantity: 1 },
+            { slot: "storage", skuId: 401, quantity: 1 },
+            { slot: "psu", skuId: 501, quantity: 1 },
+            { slot: "case", skuId: 601, quantity: 1 },
+            { slot: "gpu", skuId: 801, quantity: 1 },
+            { slot: "cooling", skuId: 701, quantity: 1 }
+          ],
+          summary: "Đã nâng sang bo 4 khe để chừa khe nâng cấp RAM.",
+          reasons: []
+        })
+      };
+    }
+  });
+  assert.equal(expandedRes.status, "ready");
+  assert.equal(expandedRes.providerCalls, 2);
+  assert.ok(expandedRes.addedSkuCount >= 1 && expandedRes.addedSkuCount <= 16);
+  assert.ok(expandedRes.finalPoolSize <= 48);
+  assert.deepEqual(expandedRes.acceptedGapIds, ["ram_upgrade_room"]);
+});
+
+test("office searches integrated first and never returns a reference build if Gemini stalls", async () => {
+  const inventory = [
+    part(1, "CPU", "AMD Ryzen 5 5600G", 3_000_000, { socket: "AM4" }),
+    part(2, "MAINBOARD", "B550M", 2_000_000, { socket: "AM4", ram_type: "DDR4", ram_slots: "4" }),
+    part(3, "RAM", "DDR4 1x16GB", 1_000_000), part(4, "SSD", "SSD 512GB", 900_000),
+    part(5, "PSU", "PSU 550W", 800_000), part(6, "CASE", "Case mATX", 500_000),
+    part(7, "COOLING", "Cooler", 400_000), part(8, "GPU", "RTX 4060 8GB", 4_000_000),
+    part(9, "GPU", "RX 7600 8GB", 4_000_000)
+  ];
+  const { requirements } = synthesizeBuildRequirements({ usageDescription: "Dùng Excel", surveyDomain: "office" }, 15_000_000);
+  const rules = {
+    cpuSocket: (p: CatalogPart) => p.specs.socket, boardSocket: (p: CatalogPart) => p.specs.socket,
+    boardRam: (p: CatalogPart) => p.specs.ram_type, fitsBoard: () => true, fitsCase: () => true, fitsCooler: () => true,
+    fitsPower: (_cpu: CatalogPart, gpu: CatalogPart | undefined) => { assert.equal(gpu, undefined); return true; }
+  };
+  const reportFor = () => ({ compatible: true, score: 95, checks: [], summary: { warningCount: 0, advisoryCount: 0 } });
+  const params = { inventory, searchableInventory: inventory, requirements, weights: {}, rules, reportFor };
+  const pool = buildReferencePool(params);
+  assert.ok(pool.references.length > 0);
+  assert.ok(pool.references.every(ref => !ref.parts.gpu));
+  const expired = buildReferencePool({ ...params, deadlineAt: performance.now() - 1 });
+  assert.equal(expired.timedOut, true);
+  assert.deepEqual(expired.references, []);
+
+  const start = performance.now();
+  const result = await runSelectionWithExpansion({
+    ...params, customerInput: {}, needProfile: null, softPreferences: {}, unknowns: [], ragDocuments: [],
+    pool: pool.pool, references: pool.references,
+    deadlineAt: start + 1_700,
+    callGemini: async () => new Promise(() => {})
+  });
+  assert.equal(result.status, "timeout");
+  assert.equal(result.providerCalls, 1);
+  assert.equal("parts" in result, false);
+  assert.ok(performance.now() - start < 2_300);
 });

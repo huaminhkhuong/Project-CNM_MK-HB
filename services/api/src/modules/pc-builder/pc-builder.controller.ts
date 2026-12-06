@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { sendSuccess } from "../../utils/api-response";
 import { asyncHandler } from "../../utils/async-handler";
 import pcBuilderService from "./pc-builder.service";
+import { PROPOSAL_RESPONSE_MS } from "./proposal-timing";
 
 function getAuthUserId(req: Request) {
   const rawUserId = (req as any)?.user?.userId;
@@ -86,6 +87,7 @@ export const getAiAdvice = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const streamAiSuggestBuild = async (req: Request, res: Response) => {
+  const deadlineAt = performance.now() + PROPOSAL_RESPONSE_MS;
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("Connection", "keep-alive");
@@ -93,6 +95,7 @@ export const streamAiSuggestBuild = async (req: Request, res: Response) => {
   res.flushHeaders?.();
 
   const sendEvent = (data: any) => {
+    if (res.destroyed || res.writableEnded) return;
     res.write(`data: ${JSON.stringify(data)}\n\n`);
     (res as any).flush?.();
   };
@@ -118,7 +121,8 @@ export const streamAiSuggestBuild = async (req: Request, res: Response) => {
     await pcBuilderService.streamAiSuggestBuild(
       { ...(req.body || {}), rulePromptInjection },
       (chunk: string) => sendEvent({ type: "chunk", text: chunk }),
-      sendEvent
+      sendEvent,
+      deadlineAt
     );
   } catch (err: any) {
     sendEvent({ type: "error", error: err.message || "Lỗi xử lý AI suggest stream" });

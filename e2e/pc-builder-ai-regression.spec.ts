@@ -115,7 +115,7 @@ for (const stalePrice of [false, true]) test(stalePrice
   }
 });
 
-async function openWizard(page: Page, interrupt: boolean, rejectApply = false) {
+async function openWizard(page: Page, interrupt: boolean, rejectApply = false, legacyFallback = false) {
   const surveyRequests: { step: number; purpose: string; previous_answers: Record<string, unknown> | null; previous_domain?: string }[] = [];
   const proposalRequests: { usageDescription: string; surveyAnswers: Record<string, unknown> }[] = [];
   const writes: { acceptedTotal?: number; items: { componentType: string; productVariantId: number; quantity: number; expectedPrice: number }[] }[] = [];
@@ -136,7 +136,8 @@ async function openWizard(page: Page, interrupt: boolean, rejectApply = false) {
     if (path.endsWith("/pc-builder/ai-suggest-stream")) {
       proposalRequests.push(req.postDataJSON());
       const refreshed = rejectApply && proposalRequests.length > 1;
-      const event = interrupt && proposalRequests.length === 1 ? { type: "error", error: "Chưa tạo được đề xuất." } :
+      const event = legacyFallback && proposalRequests.length === 1 ? { ...offer, source: "catalog_rules" } :
+        interrupt && proposalRequests.length === 1 ? { type: "error", error: "Chưa tạo được đề xuất." } :
         refreshed ? { ...offer, selectedComponents: { ...selectedComponents, cpu: { ...selectedComponents.cpu, price: 5_200_000 } },
           totalPrice: baseTotal + 200_000, ramOptions: offer.ramOptions.map(option => ({ ...option, totalPrice: option.totalPrice + 200_000 })) } : offer;
       return route.fulfill({ contentType: "text/event-stream", body: "data: " + JSON.stringify(event) + "\n\n" });
@@ -170,6 +171,27 @@ async function openWizard(page: Page, interrupt: boolean, rejectApply = false) {
   await wizard.getByRole("button", { name: "Tiếp tục làm rõ nhu cầu" }).click();
   return { surveyRequests, proposalRequests, writes };
 }
+
+test("AI wizard rejects a catalog-only fallback and retries with the same answers", async ({ page }) => {
+  const { proposalRequests, writes } = await openWizard(page, false, false, true);
+  for (const [roundIndex, round] of rounds.entries()) {
+    for (const [index, question] of round.entries()) {
+      const wizard = page.locator("dialog.builder-wizard");
+      await wizard.getByRole("radio", { name: question.options[0].label, exact: true }).check();
+      const last = roundIndex === 1 && index === round.length - 1;
+      await wizard.getByRole("button", { name: last ? "Tạo cấu hình đề xuất" : "Tiếp tục", exact: true }).click();
+    }
+  }
+
+  const modal = page.getByRole("dialog", { name: "Cấu hình đề xuất cho bạn" });
+  await expect(modal.getByRole("alert")).toContainText("AI chưa chọn được cấu hình");
+  await expect(modal.getByRole("button", { name: "Áp dụng cấu hình", exact: true })).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+  await modal.getByRole("button", { name: "Thử tạo lại đề xuất", exact: true }).click();
+  await expect(modal.getByRole("button", { name: "Áp dụng cấu hình", exact: true })).toBeVisible();
+  expect(proposalRequests).toHaveLength(2);
+  expect(proposalRequests[1]).toEqual(proposalRequests[0]);
+});
 
 test("editing a round-one answer reloads round two with the changed context", async ({ page }) => {
   const { surveyRequests, proposalRequests } = await openWizard(page, false);

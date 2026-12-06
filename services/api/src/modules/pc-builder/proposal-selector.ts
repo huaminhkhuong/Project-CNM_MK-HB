@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { BuildRequirements, fold } from "./build-requirements";
+import { BuildRequirements, ExpandablePreference, fold } from "./build-requirements";
 import { CatalogPart, ProposalParts, maximumProposalTotal, partCost, requirementIssues } from "./catalog-proposal";
-import { CompatibilityReportLike, ReferenceBuild, SelectionGap, expandPoolForGaps, isGapAlreadySatisfied } from "./proposal-pool";
-import { modelSheet } from "./hardware-evidence";
+import { CompatibilityReportLike, ReferenceBuild, expandPoolForPreferences } from "./proposal-pool";
+import { beforeProposalDeadline, PROPOSAL_RESPONSE_MS } from "./proposal-timing";
 
 const VALID_SLOTS = ["cpu", "mainboard", "ram", "storage", "psu", "case", "cooling", "gpu"] as const;
 type SlotName = typeof VALID_SLOTS[number];
@@ -24,22 +24,24 @@ const selectedResponseSchema = z.object({
     slot: z.enum(VALID_SLOTS),
     skuId: z.number().int().positive(),
     quantity: z.number().int().min(1).max(4).default(1)
-  })).min(6).max(8),
+  })).min(6).max(8).optional(),
+  referenceId: z.string().trim().min(1).max(64).optional(),
   summary: z.string().trim().min(5).max(800),
   reasons: z.array(z.object({
     slot: z.enum(VALID_SLOTS),
     text: z.string().trim().min(3).max(400),
     sourceIds: z.array(z.string()).default([])
-  })).default([])
+  })).max(8).default([])
 });
 
 const needMoreSchema = z.object({
   status: z.literal("need_more_candidates"),
+  gapIds: z.array(z.string().trim().min(1).max(64)).min(1).max(4).optional(),
   gaps: z.array(z.object({
     slot: z.string().trim().min(1).max(32),
     criterion: z.string().trim().min(1).max(120),
     evidenceRef: z.string().trim().max(160).optional()
-  })).min(1).max(4)
+  })).min(1).max(4).optional()
 });
 
 const needClarificationSchema = z.object({
@@ -59,14 +61,16 @@ export const SELECTION_SYSTEM_INSTRUCTION = `Bạn là chuyên gia tư vấn l�
 Nhiệm vụ: Chọn một cấu hình PC hoàn chỉnh từ danh sách SKU trong "pool" (tối đa 32 hoặc 48 SKU) và giải thích ngắn gọn bằng tiếng Việt dễ hiểu cho người mua phổ thông.
 Quy tắc bắt buộc:
 1. Chỉ chọn skuId có mặt trong "pool". Đủ 6 nhóm bắt buộc: cpu, mainboard, ram, storage, psu, case (thêm gpu nếu cần card rời, cooling nếu có trong pool/tham chiếu).
-2. Tôn trọng tuyệt đối các yêu cầu cứng trong "requirements" (RAM tối thiểu, SSD tối thiểu, VRAM, cổng xuất hình, chừa khe RAM).
+2. Tôn trọng tuyệt đối các yêu cầu cứng trong "requirements" (RAM tối thiểu, SSD tối thiểu, VRAM, cổng xuất hình HDMI/DisplayPort, chừa khe RAM).
 3. Không bịa giá bán, tồn kho, thông số hoặc hiệu năng/FPS. Nếu nêu nguồn tham khảo trong sourceIds, chỉ dùng id có trong "ragSources".
-4. Nếu một yêu cầu hoặc ưu tiên có căn cứ từ khách chưa có lựa chọn phù hợp trong pool, trả status="need_more_candidates" kèm gaps cụ thể.
-5. Chỉ trả status="need_clarification" khi thực sự thiếu một quyết định của khách làm thay đổi tính hợp lệ của build (ví dụ loại cổng xuất hình khi dùng nhiều màn hình) và chưa có câu trả lời trong hồ sơ/đáp án.
-6. Có thể chọn trực tiếp một trong các "references" đã kiểm tra hoặc kết hợp SKU hợp lệ trong pool.
-Trả đúng JSON theo một trong 3 dạng:
+4. Chỉ trả status="need_more_candidates" kèm gapIds lấy từ danh sách "expandablePreferences" do backend cung cấp nếu pool chưa có phương án đáp ứng ưu tiên đó.
+5. Chỉ trả status="need_clarification" khi chủ đề nằm trong "unknowns" và ảnh hưởng đến tính hợp lệ của cấu hình.
+6. Nếu chọn nguyên một cấu hình trong "references", chỉ trả referenceId thay cho danh sách items. Chỉ trả items khi tự kết hợp SKU.
+Viết một câu tóm tắt và tối đa 3 lý do, mỗi lý do một câu ngắn.
+Trả đúng JSON theo một trong các dạng:
+- {"status":"selected","referenceId":"ref-1","summary":"...","reasons":[{"slot":"cpu","text":"...","sourceIds":["..."]}]}
 - {"status":"selected","items":[{"slot":"cpu","skuId":101,"quantity":1},...],"summary":"...","reasons":[{"slot":"cpu","text":"...","sourceIds":["..."]}]}
-- {"status":"need_more_candidates","gaps":[{"slot":"mainboard","criterion":"2_native_hdmi","evidenceRef":"..."}]}
+- {"status":"need_more_candidates","gapIds":["ram_upgrade_room"]}
 - {"status":"need_clarification","topic":"display_ports","question":"...","whyItMatters":"..."}`;
 
 export function serializePoolForPrompt(pool: CatalogPart[]) {
@@ -76,13 +80,18 @@ export function serializePoolForPrompt(pool: CatalogPart[]) {
     name: p.name,
     price: p.price,
     stock: p.stock,
-    specs: p.specs,
-    modelSheet: modelSheet(p.name)?.fields
+    specs: p.specs
   }));
 }
 
 export function serializeReferencesForPrompt(refs: ReferenceBuild[]) {
-  return refs.map(r => ({
+  const covered = new Set<number>();
+  return refs.filter(ref => {
+    const ids = Object.values(ref.parts).map(p => p.skuId);
+    if (ids.every(id => covered.has(id))) return false;
+    for (const id of ids) covered.add(id);
+    return true;
+  }).map(r => ({
     referenceId: r.referenceId,
     label: r.label,
     total: r.total,
@@ -96,17 +105,28 @@ export function serializeReferencesForPrompt(refs: ReferenceBuild[]) {
 export function validateSelectedBuild(params: {
   parsed: z.infer<typeof selectedResponseSchema>;
   pool: CatalogPart[];
+  references: ReferenceBuild[];
   requirements: BuildRequirements;
   reportFor: (parts: ProposalParts) => CompatibilityReportLike;
   validSourceIds: Set<string>;
 }): { ok: true; parts: ProposalParts; total: number; report: CompatibilityReportLike; advice: string } | { ok: false; errors: string[] } {
-  const { parsed, pool, requirements, reportFor, validSourceIds } = params;
+  const { parsed, pool, references, requirements, reportFor, validSourceIds } = params;
+  if (Boolean(parsed.referenceId) === Boolean(parsed.items)) {
+    return { ok: false, errors: ["Chọn một referenceId hoặc trả một danh sách items."] };
+  }
+  const reference = parsed.referenceId && references.find(ref => ref.referenceId === parsed.referenceId);
+  if (parsed.referenceId && !reference) {
+    return { ok: false, errors: ["referenceId không có trong danh sách cấu hình đã gửi."] };
+  }
+  const items = reference
+    ? Object.entries(reference.parts).map(([slot, part]) => ({ slot: slot as SlotName, skuId: part.skuId, quantity: part.quantity ?? 1 }))
+    : parsed.items!;
   const poolBySku = new Map<number, CatalogPart>(pool.map(p => [p.skuId, p]));
   const errors: string[] = [];
   const parts: ProposalParts = {};
   const skuQtyUsed = new Map<number, number>();
 
-  for (const item of parsed.items) {
+  for (const item of items) {
     if (parts[item.slot]) {
       errors.push(`Trùng vị trí ${item.slot}.`);
       continue;
@@ -141,8 +161,7 @@ export function validateSelectedBuild(params: {
     return { ok: false, errors };
   }
 
-  const reqCheckLimits = total > requirements.budget ? { ...requirements } : requirements;
-  const reqIssues = requirementIssues(parts, reqCheckLimits, total > requirements.budget ? total : undefined);
+  const reqIssues = requirementIssues(parts, requirements, total > requirements.budget ? total : undefined);
   if (reqIssues.length) {
     return { ok: false, errors: reqIssues };
   }
@@ -153,7 +172,6 @@ export function validateSelectedBuild(params: {
     return { ok: false, errors: blockers.length ? blockers : ["Tổ hợp linh kiện không tương thích."] };
   }
 
-  // Filter reasons to only verified slots and valid sourceIds
   const verifiedReasons = parsed.reasons
     .filter(r => Boolean(parts[r.slot]))
     .map(r => ({
@@ -168,28 +186,56 @@ export function validateSelectedBuild(params: {
   return { ok: true, parts, total, report, advice };
 }
 
-export function buildClarificationPayload(topic: string, question?: string) {
-  if (fold(topic) === "display_ports" || fold(question).includes("hdmi")) {
+const SUPPORTED_CLARIFICATION_TOPICS = new Set(["display_ports", "graphics_mode"]);
+
+export function buildClarificationPayload(topic: string) {
+  if (topic === "display_ports") {
     return {
       topic: "display_ports",
-      question: question || "Bạn có cần cắm cả hai màn hình bằng dây HDMI trực tiếp không?",
+      question: "Bạn đang dùng cổng kết nối nào cho hai màn hình?",
       options: [
-        { value: "two_native_hdmi", label: "Có, cả hai màn hình dùng HDMI" },
-        { value: "mixed_ports", label: "Một màn dùng được dây DisplayPort" },
+        { value: "two_native_hdmi", label: "Cả hai màn hình đều cắm HDMI" },
+        { value: "mixed_ports", label: "Một màn cắm HDMI, một màn cắm DisplayPort" },
         { value: "unknown", label: "Mình chưa chắc" }
       ]
     };
   }
   return {
-    topic,
-    question: question || "Bạn vui lòng làm rõ thêm yêu cầu này để hệ thống chọn cấu hình chính xác hơn.",
+    topic: "graphics_mode",
+    question: "Nhu cầu của bạn đang có cả ý đồ họa tích hợp và card đồ họa rời. Bạn muốn ưu tiên hướng nào?",
     options: [
-      { value: "yes", label: "Có, đây là yêu cầu bắt buộc" },
-      { value: "no", label: "Không bắt buộc" },
-      { value: "unknown", label: "Mình chưa chắc" }
+      { value: "integrated", label: "Dùng đồ họa tích hợp (tiết kiệm chi phí)" },
+      { value: "discrete", label: "Dùng card đồ họa rời" }
     ]
   };
 }
+
+function canSingleReferenceCoverAllDisplayModes(
+  references: ReferenceBuild[],
+  requirements: BuildRequirements
+): boolean {
+  if ((requirements.minDisplays || 0) < 2) return true;
+  const dualHdmiReqs: BuildRequirements = { ...requirements, minHdmi: 2, minDisplayPort: undefined };
+  const mixedReqs: BuildRequirements = { ...requirements, minHdmi: 1, minDisplayPort: 1 };
+  return references.some(ref =>
+    requirementIssues(ref.parts, dualHdmiReqs, ref.total > requirements.budget ? ref.total : undefined).length === 0 &&
+    requirementIssues(ref.parts, mixedReqs, ref.total > requirements.budget ? ref.total : undefined).length === 0
+  );
+}
+
+type SelectionStats = {
+  providerCalls: number;
+  addedSkuCount: number;
+  finalPoolSize: number;
+  acceptedGapIds: string[];
+  rejectedGapReasons: Record<string, string>;
+};
+
+type SelectionResult = SelectionStats & (
+  | { status: "ready"; source: "llm"; parts: ProposalParts; total: number; report: CompatibilityReportLike; advice: string }
+  | { status: "needs_clarification"; source: "llm"; clarification: ReturnType<typeof buildClarificationPayload> }
+  | { status: "timeout" | "ai_unavailable" | "ai_selection_failed" }
+);
 
 export async function runSelectionWithExpansion(params: {
   customerInput: Record<string, any>;
@@ -197,6 +243,7 @@ export async function runSelectionWithExpansion(params: {
   requirements: BuildRequirements;
   softPreferences: Record<string, any>;
   unknowns: string[];
+  expandablePreferences?: ExpandablePreference[];
   pool: CatalogPart[];
   references: ReferenceBuild[];
   inventory: CatalogPart[];
@@ -206,25 +253,15 @@ export async function runSelectionWithExpansion(params: {
   ragDocuments: Array<{ id: string; text: string }>;
   callGemini: (promptJson: string, timeoutMs: number) => Promise<{ text?: string; provider?: string }>;
   onStage?: (stage: "selecting" | "retrying") => void;
-  deadlineMs?: number;
-}): Promise<{
-  status: "ready" | "needs_clarification";
-  parts?: ProposalParts;
-  total?: number;
-  report?: CompatibilityReportLike;
-  advice?: string;
-  source: "llm" | "catalog_rules";
-  clarification?: { topic: string; question: string; options: Array<{ value: string; label: string }> };
-  providerCalls: number;
-  addedSkuCount: number;
-  finalPoolSize: number;
-}> {
+  deadlineAt?: number;
+}): Promise<SelectionResult> {
   const {
     customerInput,
     needProfile,
     requirements,
     softPreferences,
     unknowns,
+    expandablePreferences = [],
     pool: initialPool,
     references: initialRefs,
     inventory,
@@ -234,40 +271,53 @@ export async function runSelectionWithExpansion(params: {
     ragDocuments,
     callGemini,
     onStage,
-    deadlineMs = 45000
+    deadlineAt = performance.now() + PROPOSAL_RESPONSE_MS
   } = params;
 
-  const startedAt = Date.now();
   const validSourceIds = new Set(ragDocuments.map(d => d.id));
+  const prefById = new Map(expandablePreferences.map(p => [p.id, p]));
   let currentPool = initialPool;
   let currentRefs = initialRefs;
   let providerCalls = 0;
   let addedSkuCount = 0;
+  let acceptedGapIds: string[] = [];
+  let rejectedGapReasons: Record<string, string> = {};
   let retryFeedback: Record<string, any> | undefined;
+  const selectionDeadline = deadlineAt - 350;
+  const stats = (): SelectionStats => ({
+    providerCalls, addedSkuCount, finalPoolSize: currentPool.length, acceptedGapIds, rejectedGapReasons
+  });
+  const fail = (status: "timeout" | "ai_unavailable" | "ai_selection_failed"): SelectionResult => ({ status, ...stats() });
 
   for (let turn = 1; turn <= 2; turn++) {
-    const remaining = deadlineMs - (Date.now() - startedAt);
-    if (remaining < 3000) break;
+    if (selectionDeadline - performance.now() < 1_000) return fail("timeout");
 
-    onStage?.(turn === 1 ? "selecting" : "retrying");
-    providerCalls += 1;
-
+    const promptReferences = serializeReferencesForPrompt(currentRefs);
+    const sentReferenceIds = new Set(promptReferences.map(ref => ref.referenceId));
     const promptPayload = {
       customerInput,
       needProfile,
       requirements,
       softPreferences,
       unknowns,
+      expandablePreferences,
       ragSources: ragDocuments.map(d => ({ id: d.id, text: String(d.text || "").slice(0, 800) })),
       pool: serializePoolForPrompt(currentPool),
-      references: serializeReferencesForPrompt(currentRefs),
+      references: promptReferences,
       ...(retryFeedback ? { retryFeedback } : {})
     };
 
     let rawText = "";
     let provider = "";
     try {
-      const res = await callGemini(JSON.stringify(promptPayload), Math.min(24000, remaining));
+      const prompt = JSON.stringify(promptPayload);
+      const now = performance.now();
+      const callDeadline = Math.min(selectionDeadline, now + (turn === 1 ? 4_800 : 3_000));
+      if (callDeadline - now < 1_000) return fail("timeout");
+      onStage?.(turn === 1 ? "selecting" : "retrying");
+      providerCalls += 1;
+      const res = await beforeProposalDeadline(callGemini(prompt, Math.floor(callDeadline - now)), callDeadline);
+      if (!res || performance.now() >= selectionDeadline) return fail("timeout");
       rawText = res?.text || "";
       provider = res?.provider || "";
     } catch {
@@ -276,8 +326,7 @@ export async function runSelectionWithExpansion(params: {
     }
 
     if (!rawText || /fallback|guardrail|offline/.test(provider)) {
-      retryFeedback = { reason: "Lượt trước không nhận được phản hồi hợp lệ từ model. Hãy chọn từ pool hoặc references." };
-      continue;
+      return fail("ai_unavailable");
     }
 
     let parsed: z.infer<typeof geminiSelectionSchema> | null = null;
@@ -293,11 +342,13 @@ export async function runSelectionWithExpansion(params: {
       const check = validateSelectedBuild({
         parsed,
         pool: currentPool,
+        references: currentRefs.filter(ref => sentReferenceIds.has(ref.referenceId)),
         requirements,
         reportFor,
         validSourceIds
       });
       if (check.ok) {
+        if (performance.now() >= selectionDeadline) return fail("timeout");
         return {
           status: "ready",
           parts: check.parts,
@@ -305,9 +356,7 @@ export async function runSelectionWithExpansion(params: {
           report: check.report,
           advice: check.advice,
           source: "llm",
-          providerCalls,
-          addedSkuCount,
-          finalPoolSize: currentPool.length
+          ...stats()
         };
       } else {
         retryFeedback = {
@@ -320,49 +369,51 @@ export async function runSelectionWithExpansion(params: {
 
     if (parsed.status === "need_clarification") {
       const topicFolded = fold(parsed.topic);
+      const isSupported = SUPPORTED_CLARIFICATION_TOPICS.has(topicFolded);
+      const isUnknown = unknowns.includes(topicFolded);
       const alreadyAnswered = Boolean(
         customerInput.clarifications?.[topicFolded] ||
         customerInput.traLoi?.[topicFolded]
       );
-      if (alreadyAnswered || (!unknowns.includes(topicFolded) && turn === 2)) {
-        retryFeedback = {
-          reason: `Thông tin về "${parsed.topic}" đã có hoặc không chặn build. Hãy chọn cấu hình tốt nhất từ pool.`
-        };
-        continue;
-      }
-      if (unknowns.includes(topicFolded) || topicFolded === "display_ports") {
+      const displayAlreadyCovered =
+        topicFolded === "display_ports" &&
+        ((requirements.minDisplays || 0) < 2 || canSingleReferenceCoverAllDisplayModes(currentRefs, requirements));
+
+      if (isSupported && isUnknown && !alreadyAnswered && !displayAlreadyCovered) {
         return {
           status: "needs_clarification",
-          clarification: buildClarificationPayload(parsed.topic, parsed.question),
+          clarification: buildClarificationPayload(topicFolded),
           source: "llm",
-          providerCalls,
-          addedSkuCount,
-          finalPoolSize: currentPool.length
+          ...stats()
         };
       }
-      retryFeedback = {
-        reason: "Hãy chọn cấu hình từ pool hoặc dùng references thay vì hỏi thêm."
-      };
+
+      retryFeedback = { reason: "Không cần hỏi thêm về chủ đề này. Hãy chọn cấu hình từ pool hiện có." };
       continue;
     }
 
     if (parsed.status === "need_more_candidates" && turn === 1) {
-      const normalizedGaps: SelectionGap[] = parsed.gaps.map(g => ({
-        slot: String(g.slot || ""),
-        criterion: String(g.criterion || ""),
-        evidenceRef: g.evidenceRef
-      }));
-      const unsatisfiedGaps: SelectionGap[] = normalizedGaps.filter(
-        g => !isGapAlreadySatisfied(currentRefs, g)
-      );
-      if (!unsatisfiedGaps.length) {
-        retryFeedback = {
-          reason: "Các điều kiện bạn nêu đã có sẵn trong references của pool hiện tại. Hãy chọn từ pool."
-        };
+      const requestedIds = Array.isArray(parsed.gapIds) ? parsed.gapIds : [];
+      const verifiedPrefs: ExpandablePreference[] = [];
+      for (const id of requestedIds) {
+        const pref = prefById.get(id);
+        if (pref) {
+          verifiedPrefs.push(pref);
+        } else {
+          rejectedGapReasons[id] = "gapId không nằm trong danh sách expandablePreferences được backend xác minh.";
+        }
+      }
+
+      if (!verifiedPrefs.length) {
+        retryFeedback = { reason: "Lý do bổ sung SKU chưa được xác nhận. Hãy chọn từ pool hiện có." };
         continue;
       }
-      const expanded = expandPoolForGaps({
-        gaps: unsatisfiedGaps,
+
+      const expansionDeadline = Math.min(performance.now() + 650, selectionDeadline - 1_000);
+      if (performance.now() >= expansionDeadline) return fail("timeout");
+
+      const expanded = expandPoolForPreferences({
+        requestedPreferences: verifiedPrefs,
         currentPool,
         currentReferences: currentRefs,
         inventory,
@@ -371,34 +422,24 @@ export async function runSelectionWithExpansion(params: {
         rules,
         reportFor,
         maxAddedSkus: 16,
-        maxTotalSkus: 48
+        maxTotalSkus: 48,
+        deadlineAt: expansionDeadline
       });
       addedSkuCount = expanded.addedCount;
       currentPool = expanded.updatedPool;
       currentRefs = expanded.updatedReferences;
-      retryFeedback = expanded.addedCount > 0
-        ? {
-            reason: `Đã bổ sung ${expanded.addedCount} SKU mới liên quan trực tiếp đến yêu cầu vào pool.`,
-            addedSkuIds: expanded.addedSkus.map(s => s.skuId)
-          }
-        : {
-            reason: "Không có thêm SKU mới trong kho đáp ứng điều kiện mà vẫn hợp lệ trong ngân sách. Hãy chọn cấu hình tốt nhất từ pool hiện có."
-          };
+      acceptedGapIds = expanded.acceptedGapIds;
+      rejectedGapReasons = { ...rejectedGapReasons, ...expanded.rejectedGapReasons };
+
+      retryFeedback = expanded.addedCount ? {
+        reason: `Đã bổ sung ${expanded.addedCount} SKU mới liên quan trực tiếp đến yêu cầu vào pool.`,
+        addedSkuIds: expanded.addedSkus.map(s => s.skuId)
+      } : {
+        reason: "Pool đã có lựa chọn phù hợp hoặc không tìm được SKU bổ sung. Hãy chọn từ pool hiện có."
+      };
       continue;
     }
   }
 
-  // Fallback to top verified reference build if model exhausted 2 turns or failed
-  const fallbackRef = currentRefs[0];
-  return {
-    status: "ready",
-    parts: fallbackRef.parts,
-    total: fallbackRef.total,
-    report: fallbackRef.report,
-    advice: `${fallbackRef.label}. ${fallbackRef.strengths.join(". ")}.`,
-    source: "catalog_rules",
-    providerCalls,
-    addedSkuCount,
-    finalPoolSize: currentPool.length
-  };
+  return fail(performance.now() >= selectionDeadline ? "timeout" : "ai_selection_failed");
 }

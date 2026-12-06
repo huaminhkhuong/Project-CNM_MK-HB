@@ -16,7 +16,8 @@ import { ragClientService } from "../ai/rag-client.service";
 import { modelSheet, gpuPowerConnection, cpuBiosCheck } from "./hardware-evidence";
 import { CatalogPart, ProposalParts, favorsAirflow, hasIntegratedGraphics, includedCaseFans, maximumProposalTotal, partCost, ramGeneration, requirementIssues, searchCatalog, storageGb } from "./catalog-proposal";
 import { buildReferencePool } from "./proposal-pool";
-import { SELECTION_SYSTEM_INSTRUCTION, runSelectionWithExpansion } from "./proposal-selector";
+import { SELECTION_SYSTEM_INSTRUCTION, buildClarificationPayload, runSelectionWithExpansion } from "./proposal-selector";
+import { beforeProposalDeadline, PROPOSAL_RESPONSE_MS } from "./proposal-timing";
 
 export interface BuildItem {
   id: number;
@@ -355,7 +356,8 @@ class PcBuilderService {
         minRam: z.number().nonnegative(), minStorage: z.number().nonnegative(), minVram: z.number().nonnegative(),
         ramType: z.enum(["DDR4", "DDR5"]).optional(), gpuBrand: z.enum(["nvidia", "amd", "intel"]).optional(),
         graphics: z.enum(["integrated", "discrete", "either"]), keepRamSlot: z.boolean(),
-        minDisplays: z.number().int().min(0).max(16).optional(), minHdmi: z.number().int().min(0).max(16).optional()
+        minDisplays: z.number().int().min(0).max(16).optional(), minHdmi: z.number().int().min(0).max(16).optional(),
+        minDisplayPort: z.number().int().min(0).max(16).optional()
       }).optional(),
       items: z.array(z.object({
         componentType: z.enum(["cpu", "mainboard", "gpu", "ram", "storage", "storage_2", "psu", "case", "cooling", "monitor"]),
@@ -2909,7 +2911,12 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
     };
   }
 
-  private async buildVerifiedProposal(payload: any, onStage?: (stage: "searching" | "selecting" | "retrying") => void) {
+  private async buildVerifiedProposal(
+    payload: any,
+    onStage: (stage: "searching" | "selecting" | "retrying") => void,
+    deadlineAt: number
+  ) {
+    if (performance.now() >= deadlineAt) return { status: "timeout" as const };
     const budget = Number(payload.budget ?? payload.targetBudget);
     if (!Number.isFinite(budget) || budget < 6000000 || budget > 250000000) {
       throw createError("Hãy nhập ngân sách từ 6 đến 250 triệu đồng.", 400);
@@ -2927,19 +2934,34 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
     };
 
     const synthesized = synthesizeBuildRequirements(payload, budget);
-    const { requirements, softPreferences, unknowns } = synthesized;
+    const { requirements, softPreferences, unknowns, expandablePreferences } = synthesized;
+    if (unknowns.includes("graphics_mode")) {
+      return {
+        status: "needs_clarification" as const,
+        clarification: buildClarificationPayload("graphics_mode"),
+        requirements,
+        source: "catalog_rules" as const,
+        ragStatus: "empty" as const
+      };
+    }
     const answers = Object.values(customerInput.traLoi).map((a: any) => [a?.question, a?.answer].filter(Boolean).join(" ")).filter(Boolean);
     const tagTerms = Array.isArray(softPreferences.tags) ? softPreferences.tags.join(" ") : "";
     const queryText = [tagTerms, String(customerInput.nhuCau || "").slice(0, 1200), ...answers.map(a => a.slice(0, 240))].filter(Boolean).join("\n");
 
     onStage?.("searching");
-    const [rag, rows, dbRules] = await Promise.all([
-      ragClientService.retrieve(queryText, 5, "custom_document", "pc_builder").catch(() => null),
+    const loadStartedAt = performance.now();
+    const catalogData = await beforeProposalDeadline(Promise.all([
+      beforeProposalDeadline(
+        ragClientService.retrieve(queryText, 5, "custom_document", "pc_builder", undefined, 1_500).catch(() => null),
+        Math.min(deadlineAt, loadStartedAt + 1_500)
+      ),
       this.fetchCompatibilityRows(),
       this.fetchCompatibilityRules()
-    ]);
+    ]), Math.min(deadlineAt, loadStartedAt + 2_500));
+    if (!catalogData || performance.now() >= deadlineAt) return { status: "timeout" as const };
+    const [rag, rows, dbRules] = catalogData;
 
-    const ragStatus = rag === null ? "unavailable" : Array.isArray(rag?.documents) && rag.documents.length > 0 ? "available" : "empty";
+    const ragStatus = rag == null ? "unavailable" : Array.isArray(rag.documents) && rag.documents.length > 0 ? "available" : "empty";
     const knowledge = (rag?.documents || []).filter((d: any) => d.text && !/• (?:chỉ mục SKU|tên bán hàng)/i.test(d.text)).slice(0, 4);
 
     const inventory = [...this.buildCatalogParts(rows).values()];
@@ -2948,23 +2970,57 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       if (!rowsBySku.has(row.skuId)) rowsBySku.set(row.skuId, []);
       rowsBySku.get(row.skuId)!.push(row);
     }
+    const cpuTdp = new Map<number, number>();
+    const gpuPower = new Map<number, { tdp: number; recommended: number }>();
+    const psuWattage = new Map<number, number>();
+    const formFactors = new Map<number, string>();
+    const boardCompatibility = new Map<string, boolean>();
+    const gpuConnections = new Map<string, boolean>();
+    for (const part of inventory) {
+      switch (part.categoryName.toUpperCase()) {
+        case "CPU": cpuTdp.set(part.skuId, this.getCpuTdp(part)); break;
+        case "GPU": gpuPower.set(part.skuId, { tdp: this.getGpuTdp(part), recommended: Number(part.specs.recommended_psu || 0) }); break;
+        case "PSU": psuWattage.set(part.skuId, this.getPsuWattage(part)); break;
+        case "MAINBOARD": formFactors.set(part.skuId, this.getMainboardFormFactor(part)); break;
+        case "CASE": formFactors.set(part.skuId, this.getCaseFormFactor(part)); break;
+      }
+    }
     const rules = {
       cpuSocket: (cpu: CatalogPart) => this.getCpuSocket(cpu),
       boardSocket: (board: CatalogPart) => this.getMainboardSocket(board),
       boardRam: (board: CatalogPart) => this.getMainboardRamType(board),
-      fitsBoard: (cpu: CatalogPart, board: CatalogPart) =>
-        cpuBiosCheck(cpu.name, board.specs).status !== "fail" && !(this.isHighPowerBuildCpu(cpu.name) && this.isEntryLevelBoard(board.name)),
+      fitsBoard: (cpu: CatalogPart, board: CatalogPart) => {
+        const key = `${cpu.skuId}:${board.skuId}`;
+        let fits = boardCompatibility.get(key);
+        if (fits === undefined) {
+          fits = cpuBiosCheck(cpu.name, board.specs).status !== "fail" &&
+            !(this.isHighPowerBuildCpu(cpu.name) && this.isEntryLevelBoard(board.name));
+          boardCompatibility.set(key, fits);
+        }
+        return fits;
+      },
       fitsCase: (board: CatalogPart, part: CatalogPart, gpu?: CatalogPart) =>
-        this.isFormFactorCompatible(this.getMainboardFormFactor(board), this.getCaseFormFactor(part)) &&
+        this.isFormFactorCompatible(formFactors.get(board.skuId) || "", formFactors.get(part.skuId) || "") &&
         (!gpu || (parseFloat(gpu.specs.gpu_length) > 0 && parseFloat(part.specs.case_gpu_clearance) >= parseFloat(gpu.specs.gpu_length))),
       fitsCooler: (cpu: CatalogPart, part: CatalogPart, chassis: CatalogPart) => !/fan case|quạt case|tản nhiệt ssd/i.test(part.name)
         && !(parseFloat(part.specs.cooler_height) > parseFloat(chassis.specs.case_cooler_clearance))
         && !(parseFloat(part.specs.radiator_size) > parseFloat(chassis.specs.case_radiator_support))
         && this.socketMatches(this.getCpuSocket(cpu), this.getCoolerSockets(part.name, part.specs))
         && (!this.isHighPowerBuildCpu(cpu.name) || this.isHighCapacityCooler(part.name)),
-      fitsPower: (cpu: CatalogPart, gpu: CatalogPart | undefined, psu: CatalogPart) =>
-        (!gpu || gpuPowerConnection(gpu.specs, psu.specs).status === "pass") &&
-        this.getPsuWattage(psu) >= Math.max(450, Number(gpu?.specs.recommended_psu || 0), gpu ? (this.getCpuTdp(cpu) + this.getGpuTdp(gpu) + 100) * 1.25 : 0)
+      fitsPower: (cpu: CatalogPart, gpu: CatalogPart | undefined, psu: CatalogPart) => {
+        const wattage = psuWattage.get(psu.skuId) ?? 0;
+        if (!gpu) return wattage >= 450;
+        const power = gpuPower.get(gpu.skuId)!;
+        if (!(wattage >= Math.max(450, power.recommended, ((cpuTdp.get(cpu.skuId) ?? 0) + power.tdp + 100) * 1.25))) return false;
+        // Cable compatibility is the same for this GPU and PSU even when the CPU changes.
+        const key = `${gpu.skuId}:${psu.skuId}`;
+        let connects = gpuConnections.get(key);
+        if (connects === undefined) {
+          connects = gpuPowerConnection(gpu.specs, psu.specs).status === "pass";
+          gpuConnections.set(key, connects);
+        }
+        return connects;
+      }
     };
     const profiles = this.getCentralizedRules()?.budgetProfiles;
     const profileKey = requirements.workload === "gaming" && requirements.resolution !== "1080p" ? "aaa" :
@@ -2987,10 +3043,12 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       weights,
       rules,
       reportFor,
-      maxUniqueSkus: 32
+      maxUniqueSkus: 32,
+      deadlineAt: Math.min(deadlineAt - 500, performance.now() + 2_800)
     });
 
     if (!poolResult.references.length) {
+      if (poolResult.timedOut) return { status: "timeout" as const };
       const money = (value: number) => value.toLocaleString("vi-VN") + " ₫";
       const shortfall = poolResult.closestOutsideBudgetTotal ? poolResult.closestOutsideBudgetTotal - budget : 0;
       const message = shortfall > 0
@@ -3006,6 +3064,7 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       requirements,
       softPreferences,
       unknowns,
+      expandablePreferences,
       pool: poolResult.pool,
       references: poolResult.references,
       inventory,
@@ -3013,15 +3072,17 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       rules,
       reportFor,
       ragDocuments: knowledge,
+      deadlineAt,
       onStage: (stage) => onStage?.(stage),
       callGemini: (promptJson, timeoutMs) => unifiedLlmService.generateText({
         systemInstruction: SELECTION_SYSTEM_INSTRUCTION,
         prompt: promptJson,
         temperature: 0.2,
         jsonMode: true,
-        maxTokens: 2048,
+        maxOutputTokens: 1_536,
         skipGuardrail: true,
         singleAttempt: true,
+        timeoutMs,
         signal: AbortSignal.timeout(timeoutMs)
       })
     });
@@ -3035,17 +3096,16 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
         ragStatus
       };
     }
+    if (selection.status !== "ready") return { status: selection.status };
 
-    const parts = selection.parts!;
-    const total = selection.total!;
-    const report = selection.report!;
+    const { parts, total, report } = selection;
     const maximum = maximumProposalTotal(budget);
     const ram = parts.ram;
     const slots = this.parseNumber(parts.mainboard.specs.ram_slots, 0);
     const selectedLayout = readRamLayout(ram);
     const totalRamGb = selectedLayout.capacity * (ram.quantity ?? 1);
     const ramOptions = [{ item: ram, quantity: ram.quantity ?? 1, compatibilityReport: report, totalPrice: total }];
-    if (slots >= 2) {
+    if (slots >= 2 && performance.now() < deadlineAt - 100) {
       const targetSticks = selectedLayout.sticks * (ram.quantity ?? 1) === 1 ? 2 : 1;
       const candidates = inventory.flatMap(item => {
         if (item.categoryName !== "RAM" || ramGeneration(item) !== ramGeneration(ram) || /so[ -]?dimm|\brdimm\b|\becc\b/i.test(item.name)) return [];
@@ -3056,6 +3116,7 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
         return [{ ...item, quantity }];
       }).sort((a, b) => partCost(a) - partCost(b));
       for (const item of candidates) {
+        if (performance.now() >= deadlineAt - 100) break;
         const alternative = { ...parts, ram: item };
         if (requirementIssues(alternative, { ...requirements, budget: maximum }).length) continue;
         const alternativeReport = reportFor(alternative);
@@ -3078,16 +3139,34 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
     };
   }
 
-  async streamAiSuggestBuild(payload: any = {}, onChunk: (chunk: string) => void, sendEvent: (event: any) => void) {
-    const proposal = await this.buildVerifiedProposal(payload, (stage) => {
-      sendEvent({ type: "progress", stage });
-    });
+  async streamAiSuggestBuild(
+    payload: any = {}, onChunk: (chunk: string) => void, sendEvent: (event: any) => void,
+    deadlineAt = performance.now() + PROPOSAL_RESPONSE_MS
+  ) {
+    const proposal = await beforeProposalDeadline(this.buildVerifiedProposal(payload, stage => {
+      if (performance.now() < deadlineAt) sendEvent({ type: "progress", stage });
+    }, deadlineAt), deadlineAt);
+    if (!proposal || proposal.status === "timeout") {
+      sendEvent({ type: "error", code: "PROPOSAL_TIMEOUT", error: "Chưa tìm xong cấu hình trong thời gian cho phép. Bạn có thể thử lại với các đáp án đã chọn." });
+      return;
+    }
     if (proposal.status === "no_match") {
-      sendEvent({ type: "done", ...proposal, source: "catalog_rules" });
+      sendEvent({ type: "done", ...proposal });
       return;
     }
     if (proposal.status === "needs_clarification") {
       sendEvent({ type: "done", ...proposal });
+      return;
+    }
+    if (proposal.status !== "ready" || proposal.source !== "llm") {
+      const unavailable = proposal.status === "ai_unavailable";
+      sendEvent({
+        type: "error",
+        code: unavailable ? "PROPOSAL_AI_UNAVAILABLE" : "PROPOSAL_AI_SELECTION_FAILED",
+        error: unavailable
+          ? "AI chưa phản hồi được. Bạn có thể thử lại với các đáp án đã chọn."
+          : "AI chưa chọn được cấu hình vượt qua kiểm tra. Bạn có thể thử lại với các đáp án đã chọn."
+      });
       return;
     }
     const { requirements, parts, total, report, ramOptions } = proposal;
@@ -3097,7 +3176,7 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
       onChunk(advice);
     }
     sendEvent({
-      type: "done", status: "ready", source: proposal.source || "llm", requirements, advice, sources, selectedComponents: parts, totalPrice: total,
+      type: "done", status: "ready", source: proposal.source, requirements, advice, sources, selectedComponents: parts, totalPrice: total,
       maximumProposalTotal: maximumProposalTotal(requirements.budget), budgetUtilization: Math.round(total / requirements.budget * 100),
       compatibilityReport: report, compatibilityScore: report.score, checks: report.checks, ramOptions,
       ramArchitecture: this.getRamArchitectureInfo(parts.ram, parts.mainboard),

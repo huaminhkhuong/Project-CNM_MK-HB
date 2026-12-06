@@ -57,10 +57,11 @@ class RagClientService {
    * @param {string|null} docType Bộ lọc loại tài liệu ('product', 'compatibility_rule', 'store_policy', 'custom_document')
    * @returns {Promise<{ query: string, grounded_system_prompt: string, documents: Array } | null>}
    */
-  async retrieve(query, topK = 4, docType = null, targetService?: "chatbot" | "pc_builder", fileName?: string) {
+  async retrieve(query, topK = 4, docType = null, targetService?: "chatbot" | "pc_builder", fileName?: string, timeoutMs = 4000) {
     const cleanQuery = String(query || "").trim();
     if (!cleanQuery || this.isCircuitOpen()) return null;
 
+    const signal = AbortSignal.timeout(timeoutMs);
     try {
       const response = await fetch(`${this.baseUrl}/v1/rag/retrieve`, {
         method: "POST",
@@ -71,7 +72,7 @@ class RagClientService {
           doc_type: docType || undefined,
           target_service: targetService, file_name: fileName
         }),
-        signal: AbortSignal.timeout(4000)
+        signal
       });
 
       if (!response.ok) {
@@ -82,8 +83,9 @@ class RagClientService {
       const data = await response.json();
       this.recordSuccess();
       return data;
-    } catch (err: any) {
-      this.recordFailure();
+    } catch {
+      // A route can stop waiting early without marking the shared RAG service as unhealthy.
+      if (timeoutMs >= 4000 || !signal.aborted) this.recordFailure();
       return null;
     }
   }

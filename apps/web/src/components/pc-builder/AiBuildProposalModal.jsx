@@ -495,7 +495,7 @@ function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditR
               ))}
             </div>
           </div>
-        ) : <div className="pc-proposal__waiting" role="status">
+        ) : <div className="pc-proposal__waiting" role={proposal.status === "error" ? "alert" : "status"}>
           <div className="pc-proposal__waiting-orb" aria-hidden="true">{busy ? "⚙️" : "💡"}</div>
           <h3>{busy ? (
             proposal.progressStage === "selecting" ? "Đang chọn cấu hình…" :

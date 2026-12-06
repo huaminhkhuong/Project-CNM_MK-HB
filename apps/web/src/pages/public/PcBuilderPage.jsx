@@ -1249,6 +1249,21 @@ export function PcBuilderPage() {
         });
         setIsProposalModalOpen(true);
 
+        const handleProposalError = (err) => {
+          if (proposalRequestIdRef.current !== activeReqId) return;
+          setProposalModalData((prev) => prev?.requestId === activeReqId ? {
+            ...prev,
+            status: "error",
+            isStreaming: false,
+            progressStage: null,
+            aiAdvice: "",
+            candidates: {},
+            message: err.message || "Chưa kết nối được. Hãy thử lại.",
+            retryProfile: overrideOptions
+          } : prev);
+          setProcessingComponent(null);
+        };
+
         try {
           await streamAiResponse(
             "/pc-builder/ai-suggest-stream",
@@ -1275,6 +1290,7 @@ export function PcBuilderPage() {
             },
             {
               signal: abortController.signal,
+              timeoutMs: 10_000,
               onProgress: ({ stage }) => {
                 setProposalModalData((prev) => (prev?.requestId === activeReqId ? { ...prev, progressStage: stage } : prev));
               },
@@ -1289,6 +1305,10 @@ export function PcBuilderPage() {
                 });
               },
               onDone: (result) => {
+                if (result.status === "ready" && result.source !== "llm") {
+                  handleProposalError(new Error("AI chưa chọn được cấu hình. Bạn có thể thử lại với các đáp án đã chọn."));
+                  return;
+                }
                 const comps = result.selectedComponents || {};
                 const compsList = Object.entries(comps).map(([type, c]) => ({
                   type,
@@ -1316,7 +1336,7 @@ export function PcBuilderPage() {
                     budgetUtilization: result.budgetUtilization || prev?.budgetUtilization,
                     dynamicBottleneck: result.dynamicBottleneck || prev?.dynamicBottleneck,
                     ramArchitecture: result.ramArchitecture || prev?.ramArchitecture,
-                    candidates: result.status === "no_match" || result.status === "needs_clarification" ? {} : {
+                    candidates: result.status !== "ready" ? {} : {
                       bestValue: {
                         label: "Cấu hình đề xuất",
                         desc: "Tuyển chọn nghiêm ngặt từ kho hàng",
@@ -1333,26 +1353,14 @@ export function PcBuilderPage() {
                   };
                 });
                 setProcessingComponent(null);
-                setLocalMessage(result.status === "no_match" || result.status === "needs_clarification" ? "" : "Đã tạo đề xuất. Bạn có thể xem tổng giá và từng linh kiện trước khi áp dụng.");
+                setLocalMessage(result.status === "ready" ? "Đã tạo đề xuất. Bạn có thể xem tổng giá và từng linh kiện trước khi áp dụng." : "");
               },
-              onError: (err) => {
-                setProposalModalData((prev) => {
-                  if (prev?.requestId !== activeReqId) return prev;
-                  return {
-                    ...prev,
-                    isStreaming: false,
-                    progressStage: null,
-                    message: err.message || "Chưa kết nối được. Hãy thử lại.",
-                    retryProfile: overrideOptions
-                  };
-                });
-                setProcessingComponent(null);
-              }
+              onError: handleProposalError
             }
           );
           return;
         } catch (streamErr) {
-          setProposalModalData(prev => ({ ...prev, isStreaming: false, message: streamErr.message, retryProfile: overrideOptions }));
+          handleProposalError(streamErr);
           return;
         }
       }

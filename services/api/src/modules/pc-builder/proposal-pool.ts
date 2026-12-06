@@ -1,5 +1,5 @@
-import { BuildRequirements, fold } from "./build-requirements";
-import { CatalogPart, ProposalParts, maximumProposalTotal, partCost, ramGeneration, requirementIssues, searchCatalog, storageGb } from "./catalog-proposal";
+import { BuildRequirements, ExpandablePreference } from "./build-requirements";
+import { CatalogPart, ProposalParts, maximumProposalTotal, partCost, requirementIssues, searchCatalog, storageGb } from "./catalog-proposal";
 import { readRamLayout } from "./ram-layout";
 
 export type CompatibilityReportLike = {
@@ -26,12 +26,7 @@ export type PoolResult = {
   skuIds: Set<number>;
   references: ReferenceBuild[];
   closestOutsideBudgetTotal: number | null;
-};
-
-export type SelectionGap = {
-  slot: string;
-  criterion: string;
-  evidenceRef?: string;
+  timedOut?: boolean;
 };
 
 type SearchRules = Parameters<typeof searchCatalog>[3];
@@ -90,7 +85,32 @@ function buildCharacteristics(parts: ProposalParts, requirements: BuildRequireme
   return { label, strengths, tradeoffs, warnings };
 }
 
-export function packWholeReferences(candidates: ReferenceBuild[], maxUniqueSkus = 32, budget?: number): {
+function diversityDistance(candidate: ReferenceBuild, kept: ReferenceBuild[], workload: BuildRequirements["workload"]): number {
+  if (!kept.length) return 1;
+  let minDiff = Infinity;
+  for (const ref of kept) {
+    let diff = 0;
+    const candGpu = candidate.parts.gpu?.skuId || 0;
+    const refGpu = ref.parts.gpu?.skuId || 0;
+    const candCpu = candidate.parts.cpu?.skuId || 0;
+    const refCpu = ref.parts.cpu?.skuId || 0;
+    const candBoard = candidate.parts.mainboard?.skuId || 0;
+    const refBoard = ref.parts.mainboard?.skuId || 0;
+    if (candGpu !== refGpu) diff += workload === "gaming" || workload === "editing" ? 3 : 2;
+    if (candCpu !== refCpu) diff += 2;
+    if (candBoard !== refBoard) diff += 1;
+    if (Math.abs(candidate.total - ref.total) >= 1_000_000) diff += 1;
+    minDiff = Math.min(minDiff, diff);
+  }
+  return minDiff;
+}
+
+export function packWholeReferences(
+  candidates: ReferenceBuild[],
+  maxUniqueSkus = 32,
+  budget?: number,
+  workload: BuildRequirements["workload"] = "general"
+): {
   pool: CatalogPart[];
   skuIds: Set<number>;
   references: ReferenceBuild[];
@@ -99,40 +119,49 @@ export function packWholeReferences(candidates: ReferenceBuild[], maxUniqueSkus 
     return { pool: [], skuIds: new Set(), references: [] };
   }
 
-  // Ensure at least one within-budget reference is placed first if available
-  const ordered = [...candidates];
+  const remaining = [...candidates];
   if (typeof budget === "number") {
-    const withinIdx = ordered.findIndex(r => r.total <= budget);
+    const withinIdx = remaining.findIndex(r => r.total <= budget);
     if (withinIdx > 0) {
-      const [within] = ordered.splice(withinIdx, 1);
-      ordered.unshift(within);
+      const [within] = remaining.splice(withinIdx, 1);
+      remaining.unshift(within);
     }
   }
 
   const poolMap = new Map<number, CatalogPart>();
   const selectedRefs: ReferenceBuild[] = [];
 
-  for (const ref of ordered) {
-    const refParts = Object.values(ref.parts);
-    const delta = refParts.filter(p => !poolMap.has(p.skuId));
-    if (poolMap.size + delta.length > maxUniqueSkus) {
-      continue;
+  // Always anchor with the top-ranked reference
+  const anchor = remaining.shift()!;
+  for (const part of Object.values(anchor.parts).slice(0, maxUniqueSkus)) {
+    poolMap.set(part.skuId, { ...part, quantity: undefined });
+  }
+  selectedRefs.push(anchor);
+
+  // Greedily add diverse references that fit inside maxUniqueSkus
+  while (remaining.length && poolMap.size < maxUniqueSkus) {
+    let bestIdx = -1;
+    let bestMetric = -Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const ref = remaining[i];
+      const refParts = Object.values(ref.parts);
+      const delta = refParts.filter(p => !poolMap.has(p.skuId));
+      if (poolMap.size + delta.length > maxUniqueSkus) continue;
+      const div = diversityDistance(ref, selectedRefs, workload);
+      const metric = div * 10 - delta.length * 0.25 + ref.score * 0.1;
+      if (metric > bestMetric) {
+        bestMetric = metric;
+        bestIdx = i;
+      }
     }
-    for (const part of refParts) {
+    if (bestIdx === -1) break;
+    const [chosen] = remaining.splice(bestIdx, 1);
+    for (const part of Object.values(chosen.parts)) {
       if (!poolMap.has(part.skuId)) {
         poolMap.set(part.skuId, { ...part, quantity: undefined });
       }
     }
-    selectedRefs.push(ref);
-  }
-
-  // Edge case: if even the first reference had > maxUniqueSkus (impossible for 6-8 slots, but guard anyway)
-  if (!selectedRefs.length && ordered.length) {
-    const first = ordered[0];
-    for (const part of Object.values(first.parts).slice(0, maxUniqueSkus)) {
-      poolMap.set(part.skuId, { ...part, quantity: undefined });
-    }
-    selectedRefs.push(first);
+    selectedRefs.push(chosen);
   }
 
   // Verify every SKU in pool belongs to at least one selected reference
@@ -161,6 +190,7 @@ export function buildReferencePool(params: {
   rules: SearchRules;
   reportFor: (parts: ProposalParts) => CompatibilityReportLike;
   maxUniqueSkus?: number;
+  deadlineAt?: number;
 }): PoolResult {
   const {
     inventory,
@@ -169,25 +199,31 @@ export function buildReferencePool(params: {
     weights,
     rules,
     reportFor,
-    maxUniqueSkus = 32
+    maxUniqueSkus = 32,
+    deadlineAt = Infinity
   } = params;
 
   const budget = requirements.budget;
   const maximum = maximumProposalTotal(budget);
 
-  const collectFrom = (from: CatalogPart[], searchBudget: number, lowestCost: boolean, broaden: boolean): ReferenceBuild[] => {
-    const limits: BuildRequirements = { ...requirements, budget: lowestCost ? Number.MAX_SAFE_INTEGER : searchBudget };
-    const states = searchCatalog(from, limits, weights, rules, lowestCost, broaden);
+  const searchDeadline = deadlineAt - 75;
+  const collectFrom = (
+    from: CatalogPart[], searchBudget: number, lowestCost: boolean, broaden: boolean,
+    graphics = requirements.graphics, cutoff = searchDeadline
+  ): ReferenceBuild[] => {
+    const stopSearch = () => performance.now() >= cutoff;
+    if (stopSearch()) return [];
+    const limits: BuildRequirements = { ...requirements, graphics, budget: lowestCost ? Number.MAX_SAFE_INTEGER : searchBudget };
+    const states = searchCatalog(from, limits, weights, rules, lowestCost, broaden, stopSearch);
     if (lowestCost || searchBudget > budget) {
       states.sort((a, b) => a.total - b.total || b.score - a.score);
     }
 
     const valid: ReferenceBuild[] = [];
     const seenSig = new Set<string>();
-    const bestPerGraphics = new Map<boolean, ReferenceBuild[]>();
 
     for (const state of states) {
-      if (valid.length >= 16) break;
+      if (valid.length >= 24 || performance.now() >= deadlineAt) break;
       if (requirementIssues(state.parts, limits).length) continue;
       const report = reportFor(state.parts);
       if (!report.compatible) continue;
@@ -198,7 +234,7 @@ export function buildReferencePool(params: {
 
       const score = state.score - report.summary.warningCount * 0.1 - report.summary.advisoryCount * 0.015;
       const chars = buildCharacteristics(state.parts, requirements, report);
-      const ref: ReferenceBuild = {
+      valid.push({
         referenceId: `ref-${valid.length + 1}`,
         label: chars.label,
         parts: state.parts,
@@ -208,46 +244,45 @@ export function buildReferencePool(params: {
         strengths: chars.strengths,
         tradeoffs: chars.tradeoffs,
         warnings: chars.warnings
-      };
-      valid.push(ref);
-      const hasGpu = Boolean(state.parts.gpu);
-      const bucket = bestPerGraphics.get(hasGpu) || [];
-      bucket.push(ref);
-      bestPerGraphics.set(hasGpu, bucket);
-    }
-
-    // Interleave integrated and discrete options if both exist so pool has diversity
-    if (bestPerGraphics.size > 1) {
-      const a = bestPerGraphics.get(false) || [];
-      const b = bestPerGraphics.get(true) || [];
-      const interleaved: ReferenceBuild[] = [];
-      const maxLen = Math.max(a.length, b.length);
-      for (let i = 0; i < maxLen; i++) {
-        if (a[i]) interleaved.push(a[i]);
-        if (b[i]) interleaved.push(b[i]);
-      }
-      return interleaved;
+      });
     }
     return valid;
   };
 
-  let candidates = collectFrom(searchableInventory, budget, false, false);
+  const officeCanUseIntegrated = requirements.workload === "office" && requirements.graphics === "either" && requirements.priority !== "gpu";
+  let candidates = officeCanUseIntegrated ? collectFrom(searchableInventory, budget, false, false, "integrated") : [];
+  if (!candidates.length) candidates = collectFrom(searchableInventory, budget, false, false);
   if (!candidates.length && searchableInventory.length !== inventory.length) {
     candidates = collectFrom(inventory, budget, false, false);
   }
   if (!candidates.length) {
-    // Widen search within budget
     candidates = collectFrom(inventory, budget, false, true);
+  }
+
+  // Spend only a short extra pass on GPU diversity when the workload benefits from it.
+  const foundGpuSkus = new Set(candidates.map(c => c.parts.gpu?.skuId).filter((id): id is number => Boolean(id)));
+  const availableGpus = inventory.filter(p => p.categoryName.toUpperCase() === "GPU");
+  const gpuMatters = requirements.graphics === "discrete" || requirements.priority === "gpu" ||
+    requirements.workload === "gaming" || requirements.workload === "editing" || requirements.workload === "ai";
+  if (gpuMatters && candidates.length > 0 && foundGpuSkus.size <= 1 && availableGpus.length > 1 && requirements.graphics !== "integrated") {
+    const altInventory = inventory.filter(p => p.categoryName.toUpperCase() !== "GPU" || !foundGpuSkus.has(p.skuId));
+    const altCandidates = collectFrom(altInventory, budget, false, false, "discrete", Math.min(searchDeadline, performance.now() + 350));
+    const seenSig = new Set(candidates.map(c => referenceSignature(c.parts)));
+    for (const alt of altCandidates) {
+      const sig = referenceSignature(alt.parts);
+      if (!seenSig.has(sig)) {
+        seenSig.add(sig);
+        candidates.push(alt);
+      }
+    }
   }
 
   let closestOutsideBudgetTotal: number | null = null;
   if (!candidates.length) {
-    // Try within 10% margin
     const marginCandidates = collectFrom(inventory, maximum, false, true);
     if (marginCandidates.length) {
       candidates = marginCandidates;
     } else {
-      // Find lowest cost only to report closest total if over 10%
       const cheapest = collectFrom(inventory, budget, true, true);
       if (cheapest.length && cheapest[0].total <= maximum) {
         candidates = cheapest;
@@ -262,13 +297,13 @@ export function buildReferencePool(params: {
       pool: [],
       skuIds: new Set(),
       references: [],
-      closestOutsideBudgetTotal
+      closestOutsideBudgetTotal,
+      timedOut: performance.now() >= searchDeadline
     };
   }
 
-  // Re-number referenceIds cleanly
-  candidates.forEach((r, idx) => { r.referenceId = `ref-${idx + 1}`; });
-  const packed = packWholeReferences(candidates, maxUniqueSkus, budget);
+  const packed = packWholeReferences(candidates, maxUniqueSkus, budget, requirements.workload);
+  packed.references.forEach((r, idx) => { r.referenceId = `ref-${idx + 1}`; });
 
   return {
     ...packed,
@@ -276,44 +311,42 @@ export function buildReferencePool(params: {
   };
 }
 
-function matchesGapCriterion(parts: ProposalParts, gap: SelectionGap): boolean {
-  const crit = fold(gap.criterion);
-  const slot = fold(gap.slot);
-  if (crit.includes("hdmi") || slot === "mainboard" && crit.includes("2")) {
-    const out = parts.gpu || parts.mainboard;
-    return Number(out?.specs?.hdmi_outputs || 0) >= 2;
-  }
-  if (crit.includes("ram_slot") || crit.includes("reserve") || crit.includes("khe ram")) {
+function matchesExpandablePreference(parts: ProposalParts, pref: ExpandablePreference): boolean {
+  if (pref.kind === "reserve_ram_slot") {
     const slots = Number(parts.mainboard?.specs?.ram_slots?.match(/\d+/)?.[0] || 0);
     const layout = parts.ram ? readRamLayout(parts.ram) : null;
     const sticks = layout ? layout.sticks * (parts.ram.quantity ?? 1) : 0;
     return slots > 0 && sticks > 0 && sticks < slots;
   }
-  if (crit.includes("32gb") || crit.includes("32 gb")) {
+  if (pref.kind === "more_ram") {
+    const target = Number(pref.value || 16);
     const layout = parts.ram ? readRamLayout(parts.ram) : null;
-    return (layout ? layout.capacity * (parts.ram.quantity ?? 1) : 0) >= 32;
+    return (layout ? layout.capacity * (parts.ram.quantity ?? 1) : 0) >= target;
   }
-  if (crit.includes("1tb") || crit.includes("1000gb") || crit.includes("storage")) {
-    return Boolean(parts.storage && storageGb(parts.storage) >= 1000);
+  if (pref.kind === "more_storage") {
+    const target = Number(pref.value || 1000);
+    return Boolean(parts.storage && storageGb(parts.storage) >= target);
   }
-  if (crit.includes("ddr5")) {
-    return Boolean(parts.ram && ramGeneration(parts.ram) === "DDR5");
+  if (pref.kind === "prefer_gpu_brand") {
+    const brand = String(pref.value || "").toLowerCase();
+    if (!parts.gpu) return false;
+    if (brand === "nvidia") return /\b(?:nvidia|geforce|rtx|gtx|quadro)\b/i.test(parts.gpu.name);
+    if (brand === "amd") return /\b(?:amd|radeon|rx)\b/i.test(parts.gpu.name);
+    if (brand === "intel") return /\b(?:intel|arc)\b/i.test(parts.gpu.name);
   }
-  if (crit.includes("nvidia")) {
-    return Boolean(parts.gpu && /\b(?:nvidia|geforce|rtx|gtx)\b/i.test(parts.gpu.name));
-  }
-  if (crit.includes("amd")) {
-    return Boolean(parts.gpu && /\b(?:amd|radeon|rx)\b/i.test(parts.gpu.name));
+  if (pref.kind === "dual_hdmi") {
+    const out = parts.gpu || parts.mainboard;
+    return Number(out?.specs?.hdmi_outputs || 0) >= 2;
   }
   return false;
 }
 
-export function isGapAlreadySatisfied(references: ReferenceBuild[], gap: SelectionGap): boolean {
-  return references.some(ref => matchesGapCriterion(ref.parts, gap));
+export function isPreferenceAlreadySatisfied(references: ReferenceBuild[], pref: ExpandablePreference): boolean {
+  return references.some(ref => matchesExpandablePreference(ref.parts, pref));
 }
 
-export function expandPoolForGaps(params: {
-  gaps: SelectionGap[];
+export function expandPoolForPreferences(params: {
+  requestedPreferences: ExpandablePreference[];
   currentPool: CatalogPart[];
   currentReferences: ReferenceBuild[];
   inventory: CatalogPart[];
@@ -323,14 +356,17 @@ export function expandPoolForGaps(params: {
   reportFor: (parts: ProposalParts) => CompatibilityReportLike;
   maxAddedSkus?: number;
   maxTotalSkus?: number;
+  deadlineAt?: number;
 }): {
   addedSkus: CatalogPart[];
   updatedPool: CatalogPart[];
   updatedReferences: ReferenceBuild[];
   addedCount: number;
+  acceptedGapIds: string[];
+  rejectedGapReasons: Record<string, string>;
 } {
   const {
-    gaps,
+    requestedPreferences,
     currentPool,
     currentReferences,
     inventory,
@@ -339,62 +375,87 @@ export function expandPoolForGaps(params: {
     rules,
     reportFor,
     maxAddedSkus = 16,
-    maxTotalSkus = 48
+    maxTotalSkus = 48,
+    deadlineAt = Infinity
   } = params;
 
   const poolMap = new Map<number, CatalogPart>(currentPool.map(p => [p.skuId, p]));
   const updatedRefs = [...currentReferences];
   const addedSkus: CatalogPart[] = [];
+  const acceptedGapIds: string[] = [];
+  const rejectedGapReasons: Record<string, string> = {};
+  const shouldStop = () => performance.now() >= deadlineAt;
 
-  // Derive adjusted requirements for grounded gaps
-  const adjustedReqs: BuildRequirements = { ...requirements };
-  for (const gap of gaps) {
-    const crit = fold(gap.criterion);
-    if (crit.includes("hdmi")) adjustedReqs.minHdmi = Math.max(adjustedReqs.minHdmi || 0, 2);
-    if (crit.includes("ram_slot") || crit.includes("reserve") || crit.includes("khe ram")) adjustedReqs.keepRamSlot = true;
-    if (crit.includes("32gb") || crit.includes("32 gb")) adjustedReqs.minRam = Math.max(adjustedReqs.minRam, 32);
-    if (crit.includes("1tb") || crit.includes("1000gb")) adjustedReqs.minStorage = Math.max(adjustedReqs.minStorage, 1000);
-    if (crit.includes("ddr5")) adjustedReqs.ramType = "DDR5";
-    if (crit.includes("nvidia")) { adjustedReqs.gpuBrand = "nvidia"; adjustedReqs.graphics = "discrete"; }
-  }
-
-  const states = searchCatalog(inventory, adjustedReqs, weights, rules, false, true);
-  for (const state of states) {
-    if (addedSkus.length >= maxAddedSkus || poolMap.size >= maxTotalSkus) break;
-    if (requirementIssues(state.parts, adjustedReqs).length) continue;
-    const report = reportFor(state.parts);
-    if (!report.compatible) continue;
-    if (!gaps.some(g => matchesGapCriterion(state.parts, g))) continue;
-
-    const newParts = Object.values(state.parts).filter(p => !poolMap.has(p.skuId));
-    if (!newParts.length) continue;
-    if (addedSkus.length + newParts.length > maxAddedSkus) continue;
-    if (poolMap.size + newParts.length > maxTotalSkus) continue;
-
-    for (const p of newParts) {
-      const clean = { ...p, quantity: undefined };
-      poolMap.set(p.skuId, clean);
-      addedSkus.push(clean);
+  for (const pref of requestedPreferences) {
+    if (shouldStop()) break;
+    if (addedSkus.length >= maxAddedSkus || poolMap.size >= maxTotalSkus) {
+      rejectedGapReasons[pref.id] = "Đã đạt giới hạn SKU bổ sung.";
+      continue;
+    }
+    if (isPreferenceAlreadySatisfied(updatedRefs, pref)) {
+      rejectedGapReasons[pref.id] = "Pool hiện tại đã có cấu hình đáp ứng.";
+      continue;
     }
 
-    const chars = buildCharacteristics(state.parts, requirements, report);
-    updatedRefs.push({
-      referenceId: `ref-${updatedRefs.length + 1}`,
-      label: chars.label,
-      parts: state.parts,
-      total: state.total,
-      score: state.score,
-      report,
-      strengths: chars.strengths,
-      tradeoffs: chars.tradeoffs,
-      warnings: chars.warnings
-    });
+    const adjustedReqs: BuildRequirements = { ...requirements };
+    if (pref.kind === "reserve_ram_slot") adjustedReqs.keepRamSlot = true;
+    else if (pref.kind === "more_ram") adjustedReqs.minRam = Math.max(adjustedReqs.minRam, Number(pref.value || 16));
+    else if (pref.kind === "more_storage") adjustedReqs.minStorage = Math.max(adjustedReqs.minStorage, Number(pref.value || 1000));
+    else if (pref.kind === "prefer_gpu_brand") {
+      adjustedReqs.gpuBrand = pref.value as BuildRequirements["gpuBrand"];
+      adjustedReqs.graphics = "discrete";
+    } else if (pref.kind === "dual_hdmi") {
+      adjustedReqs.minHdmi = Math.max(adjustedReqs.minHdmi || 0, 2);
+    }
+
+    const states = searchCatalog(inventory, adjustedReqs, weights, rules, false, true, shouldStop);
+    let addedForPref = false;
+    for (const state of states) {
+      if (shouldStop() || addedSkus.length >= maxAddedSkus || poolMap.size >= maxTotalSkus) break;
+      if (requirementIssues(state.parts, adjustedReqs).length) continue;
+      const report = reportFor(state.parts);
+      if (!report.compatible) continue;
+      if (!matchesExpandablePreference(state.parts, pref)) continue;
+
+      const newParts = Object.values(state.parts).filter(p => !poolMap.has(p.skuId));
+      if (!newParts.length) continue;
+      if (addedSkus.length + newParts.length > maxAddedSkus) continue;
+      if (poolMap.size + newParts.length > maxTotalSkus) continue;
+
+      for (const p of newParts) {
+        const clean = { ...p, quantity: undefined };
+        poolMap.set(p.skuId, clean);
+        addedSkus.push(clean);
+      }
+      const chars = buildCharacteristics(state.parts, requirements, report);
+      updatedRefs.push({
+        referenceId: `ref-${updatedRefs.length + 1}`,
+        label: chars.label,
+        parts: state.parts,
+        total: state.total,
+        score: state.score,
+        report,
+        strengths: chars.strengths,
+        tradeoffs: chars.tradeoffs,
+        warnings: chars.warnings
+      });
+      addedForPref = true;
+      break;
+    }
+
+    if (addedForPref) {
+      acceptedGapIds.push(pref.id);
+    } else {
+      rejectedGapReasons[pref.id] = "Kho không có thêm tổ hợp hợp lệ đáp ứng điều kiện này trong ngân sách.";
+    }
   }
 
   return {
     addedSkus,
     updatedPool: [...poolMap.values()],
     updatedReferences: updatedRefs,
-    addedCount: addedSkus.length
+    addedCount: addedSkus.length,
+    acceptedGapIds,
+    rejectedGapReasons
   };
 }

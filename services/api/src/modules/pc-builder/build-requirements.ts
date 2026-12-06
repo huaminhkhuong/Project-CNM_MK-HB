@@ -15,6 +15,7 @@ export type BuildRequirements = {
   keepRamSlot: boolean;
   minDisplays?: number;
   minHdmi?: number;
+  minDisplayPort?: number;
   preferredRam: number;
   preferredStorage: number;
   priority: "balanced" | "cpu" | "gpu";
@@ -76,6 +77,16 @@ function statedDisplayCount(value: string): number {
 function statedHdmiCount(value: string): number {
   const counts: Record<string, number> = { mot: 1, hai: 2, ba: 3, bon: 4 };
   const matches = Array.from(value.matchAll(/\b(\d{1,2}|mot|hai|ba|bon)\s+(?:cong\s+)?hdmi\b/g));
+  const valid = matches.filter(match => {
+    const preceding = value.slice(0, match.index).split(/[,;.!?]|\b(?:nhung|ma|chi can)\b/).pop() || "";
+    return !/\b(?:khong|chua|chang)\b/.test(preceding);
+  }).map(match => counts[match[1]] || Number(match[1])).filter(count => count <= 16);
+  return valid.length ? Math.max(...valid) : 0;
+}
+
+function statedDisplayPortCount(value: string): number {
+  const counts: Record<string, number> = { mot: 1, hai: 2, ba: 3, bon: 4 };
+  const matches = Array.from(value.matchAll(/\b(\d{1,2}|mot|hai|ba|bon)\s+(?:cong\s+)?(?:display\s*port|dp)\b/g));
   const valid = matches.filter(match => {
     const preceding = value.slice(0, match.index).split(/[,;.!?]|\b(?:nhung|ma|chi can)\b/).pop() || "";
     return !/\b(?:khong|chua|chang)\b/.test(preceding);
@@ -152,6 +163,13 @@ export function readBuildRequirements(payload: any, budget: number, modelPlan: u
   return { requirements, reason };
 }
 
+export type ExpandablePreference = {
+  id: string;
+  kind: "reserve_ram_slot" | "more_ram" | "more_storage" | "prefer_gpu_brand" | "dual_hdmi";
+  value: boolean | number | string;
+  source: string;
+};
+
 export type SynthesizedRequirementsResult = {
   requirements: BuildRequirements;
   softPreferences: {
@@ -159,9 +177,11 @@ export type SynthesizedRequirementsResult = {
     storageGrowth?: string;
     taskPriority?: string;
     peakLoad?: string;
+    preferredGpuBrand?: "nvidia" | "amd" | "intel";
     tags: string[];
   };
   unknowns: string[];
+  expandablePreferences: ExpandablePreference[];
   reason: string;
 };
 
@@ -179,18 +199,54 @@ function mapDomainToWorkload(domain: unknown, text: string): Workload {
   return "general";
 }
 
+function splitClauses(text: string): string[] {
+  return text
+    .split(/[,;.!?]+|\b(?:nhung|ma|con|trong khi|thay vao do)\b/)
+    .map(c => c.trim())
+    .filter(Boolean);
+}
+
+function isOwnedOrOldPcClause(clause: string): boolean {
+  const hasOwned = /\b(?:may cu|pc cu|dan cu|laptop cu|hien tai dang dung|may dang dung|dang co|da co|san co|o nha co)\b/.test(clause);
+  if (!hasOwned) return false;
+  // Only allow as new PC requirement if explicitly comparing/requiring for the new PC
+  return !/\b(?:may moi|build moi)\s+(?:can|phai|toi thieu|bang|hon)|\bbang hoac hon may cu\b/.test(clause);
+}
+
+function isSoftPreferenceClause(clause: string): boolean {
+  return /\b(?:uu tien|thich|neu vua tien|neu du|duoc thi|co the|mong muon)\b/.test(clause) &&
+    !/\b(?:bat buoc|phai co|toi thieu|it nhat)\b/.test(clause);
+}
+
+function isNegatedClause(clause: string): boolean {
+  const cleaned = clause.replace(/\bkhong\s+(?:duoi|it hon|thap hon)\b/g, "toi thieu");
+  return /\b(?:khong can|khong toi|khong can toi|khong nhat thiet|khong dung|khong muon|chua can)\b/.test(cleaned);
+}
+
+function hasExplicitRequirementVerb(clause: string): boolean {
+  return /\b(?:can|toi thieu|it nhat|bat buoc|yeu cau|tu|muon|lap|dung|lay|chay)\b/.test(clause);
+}
+
+function detectGpuBrandInClause(clause: string): "nvidia" | "amd" | "intel" | undefined {
+  if (/\b(?:nvidia|geforce|rtx|gtx|quadro)\b/.test(clause)) return "nvidia";
+  if (/\b(?:radeon|rx\s*\d{3,4})\b/.test(clause)) return "amd";
+  if (/\b(?:card|gpu|vga|do hoa)\s+amd\b|\bamd\s+(?:card|gpu|vga|radeon)\b/.test(clause)) return "amd";
+  if (/\bintel\s+arc\b/.test(clause)) return "intel";
+  return undefined;
+}
+
 export function synthesizeBuildRequirements(payload: any, budget: number): SynthesizedRequirementsResult {
   const answersMap = (payload.surveyAnswers && typeof payload.surveyAnswers === "object" ? payload.surveyAnswers : {}) as Record<string, any>;
   const answers = Object.values(answersMap) as Array<{ answer?: string; question?: string; topic?: string; value?: string }>;
   const rawUsage = fold(payload.usageDescription || payload.rawPrompt || payload.customPrompt || payload.useCase);
-  const statements = [{ label: "", value: rawUsage }, ...answers.map(a => ({ label: fold(a?.question), value: fold(a?.answer) }))];
-  const text = statements.map(s => s.value).join(". ");
+  const rawClauses = splitClauses(rawUsage).map(c => ({ label: "", value: c, fromSurvey: false }));
+  const answerStatements = answers.map(a => ({ label: fold(a?.question), value: fold(a?.answer), fromSurvey: true }));
+  const allStatements = [...rawClauses, ...answerStatements];
+  const text = allStatements.map(s => s.value).join(". ");
 
   const profile = payload.needProfile && typeof payload.needProfile === "object" && payload.needProfile.version === 1
     ? payload.needProfile
     : null;
-  const facts = Array.isArray(profile?.facts) ? profile.facts : [];
-  const confirmedFact = (key: string) => facts.find((f: any) => f?.key === key && f?.state === "confirmed");
 
   const workload = mapDomainToWorkload(profile?.domain || payload.surveyDomain || payload.useCase, text);
 
@@ -206,73 +262,123 @@ export function synthesizeBuildRequirements(payload: any, budget: number): Synth
   const peakAnswer = findAnswer("peak_load");
   const storageGrowthAnswer = findAnswer("storage_growth");
   const cameraAnswer = findAnswer("retail_camera");
-  const clarifications = (payload.clarifications && typeof payload.clarifications === "object" ? payload.clarifications : {}) as Record<string, string>;
+  const rawClarifications = (payload.clarifications && typeof payload.clarifications === "object" ? payload.clarifications : {}) as Record<string, string>;
+  const clarifications: Record<string, string> = {};
+  if (["two_native_hdmi", "mixed_ports", "unknown"].includes(rawClarifications.display_ports)) {
+    clarifications.display_ports = rawClarifications.display_ports;
+  }
+  if (["integrated", "discrete"].includes(rawClarifications.graphics_mode)) {
+    clarifications.graphics_mode = rawClarifications.graphics_mode;
+  }
 
-  // Resolution: explicit monitor resolution or payload.resolution (do not confuse video output 4K with monitor 4K unless stated)
+  // Resolution: explicit monitor resolution or payload.resolution
   let resolution: "1080p" | "2k" | "4k" = "1080p";
   const resText = fold(resolutionAnswer?.value || resolutionAnswer?.answer || payload.resolution || "");
   if (/\b(4k|2160p)\b/.test(resText)) resolution = "4k";
   else if (/\b(2k|1440p)\b/.test(resText)) resolution = "2k";
 
-  // Display & HDMI counts
-  const factDisplays = Number(confirmedFact("display_count")?.value || 0);
-  const factHdmi = Number(confirmedFact("hdmi_count")?.value || 0);
-  const minHdmiFromText = Math.max(0, ...statements.map(s => statedHdmiCount(s.value)));
+  // Display, HDMI & DisplayPort counts (never blindly trust needProfile.facts; verify against customer statements/answers)
+  const requirementStatements = allStatements.filter(s => !isOwnedOrOldPcClause(s.value) && !isNegatedClause(s.value));
+  const minHdmiFromText = Math.max(0, ...requirementStatements.map(s => statedHdmiCount(s.value)));
+  const minDpFromText = Math.max(0, ...requirementStatements.map(s => statedDisplayPortCount(s.value)));
+
   const minHdmi = Math.max(
     minHdmiFromText,
-    factHdmi,
-    clarifications.display_ports === "two_native_hdmi" ? 2 : 0
+    clarifications.display_ports === "two_native_hdmi" ? 2 : clarifications.display_ports === "mixed_ports" ? 1 : 0
   );
-  const explicitDisplays = Math.max(0, ...statements.map(s => statedDisplayCount(s.value)));
+  const minDisplayPort = Math.max(
+    minDpFromText,
+    clarifications.display_ports === "mixed_ports" ? 1 : 0
+  );
+  const explicitDisplays = Math.max(0, ...requirementStatements.map(s => statedDisplayCount(s.value)));
   const minDisplays = Math.max(
+    minHdmi + (minDisplayPort > 0 && minHdmi > 0 ? minDisplayPort : 0),
     minHdmi,
+    minDisplayPort,
     explicitDisplays,
-    factDisplays,
     monitorAnswer?.value === "many" ? 3 : monitorAnswer?.value === "two" ? 2 : 0,
     clarifications.display_ports === "two_native_hdmi" || clarifications.display_ports === "mixed_ports" ? 2 : 0
   );
 
-  // Explicit capacities (RAM, Storage, VRAM)
-  const extractHardMin = (component: keyof typeof componentPatterns, formVal: unknown, factKey: string) => {
-    const explicit = statements.flatMap(({ label, value }) =>
-      /\b(?:can|toi thieu|it nhat|bat buoc|yeu cau|tu)\b/.test(label + " " + value)
+  // Explicit capacities (RAM, Storage, VRAM): ONLY from explicit requirement clauses for the new PC or structured form inputs
+  const extractHardMin = (component: keyof typeof componentPatterns, formVal: unknown) => {
+    const explicitFromText = rawClauses.flatMap(({ label, value }) => {
+      if (isOwnedOrOldPcClause(value) || isNegatedClause(value) || isSoftPreferenceClause(value)) return [];
+      if (!hasExplicitRequirementVerb(value)) return [];
+      return statedCapacities(value, label, component);
+    });
+    const explicitFromSurvey = answerStatements.flatMap(({ label, value }) => {
+      if (isNegatedClause(value)) return [];
+      return /\b(?:can|toi thieu|it nhat|bat buoc|yeu cau)\b/.test(label + " " + value)
         ? statedCapacities(value, label, component)
-        : []);
-    const allStated = statements.flatMap(({ label, value }) => statedCapacities(value, label, component));
-    const factVal = Number(confirmedFact(factKey)?.value || 0);
+        : [];
+    });
     return Math.max(
-      explicit.length ? Math.max(...explicit) : 0,
-      allStated.length === 1 ? allStated[0] : 0,
-      factVal > 0 ? factVal : 0,
+      explicitFromText.length ? Math.max(...explicitFromText) : 0,
+      explicitFromSurvey.length ? Math.max(...explicitFromSurvey) : 0,
       memoryGb(formVal)
     );
   };
 
-  const minRam = extractHardMin("ram", payload.minRam, "min_ram_gb");
-  const minStorage = extractHardMin("storage", payload.minStorage, "min_storage_gb");
-  const minVram = extractHardMin("vram", payload.minVram, "min_vram_gb");
+  const minRam = extractHardMin("ram", payload.minRam);
+  const minStorage = extractHardMin("storage", payload.minStorage);
+  const minVram = extractHardMin("vram", payload.minVram);
 
-  const ramType: "DDR4" | "DDR5" | undefined = /\bddr5\b/.test(text) ? "DDR5" : /\bddr4\b/.test(text) ? "DDR4" : undefined;
-  const gpuBrand: "nvidia" | "amd" | "intel" | undefined =
-    /\b(?:nvidia|geforce|rtx|gtx)\b/.test(text) ? "nvidia" :
-    /\b(?:amd|radeon)\b/.test(text) ? "amd" :
-    /\bintel\s+arc\b/.test(text) ? "intel" : undefined;
+  const ramType: "DDR4" | "DDR5" | undefined =
+    requirementStatements.some(s => !isSoftPreferenceClause(s.value) && /\bddr5\b/.test(s.value)) ? "DDR5" :
+    requirementStatements.some(s => !isSoftPreferenceClause(s.value) && /\bddr4\b/.test(s.value)) ? "DDR4" : undefined;
+
+  // Distinguish hard GPU brand vs soft GPU brand preference vs CPU brand (e.g. "CPU AMD Ryzen 5 5600G")
+  let hardGpuBrand: "nvidia" | "amd" | "intel" | undefined;
+  let preferredGpuBrand: "nvidia" | "amd" | "intel" | undefined;
+  for (const s of requirementStatements) {
+    const brand = detectGpuBrandInClause(s.value);
+    if (!brand) continue;
+    if (isSoftPreferenceClause(s.value)) {
+      preferredGpuBrand = preferredGpuBrand || brand;
+    } else {
+      hardGpuBrand = hardGpuBrand || brand;
+    }
+  }
+  if (!hardGpuBrand && payload.gpuBrandPref && ["nvidia", "amd", "intel"].includes(String(payload.gpuBrandPref).toLowerCase())) {
+    preferredGpuBrand = preferredGpuBrand || (String(payload.gpuBrandPref).toLowerCase() as "nvidia" | "amd" | "intel");
+  }
 
   const keepRamSlot = Boolean(
     payload.futureNeed === "upgrade_ram" ||
     ramExpAnswer?.value === "reserve" ||
-    /\b(?:trong khe|khe trong|de danh khe|chua khe)\b/.test(text)
+    requirementStatements.some(s => /\b(?:trong khe|khe trong|de danh khe|chua khe)\b/.test(s.value))
   );
 
+  // Graphics mode + conflict detection
+  const wantsIntegrated = requirementStatements.some(s =>
+    /\b(?:do hoa tich hop|onboard|khong can card roi|khong dung card roi|card tich hop)\b/.test(s.value)
+  );
+  const wantsDiscrete = Boolean(
+    minVram > 0 ||
+    hardGpuBrand ||
+    requirementStatements.some(s => /\b(?:card do hoa roi|card roi|gpu roi)\b/.test(s.value))
+  );
+
+  const unknowns: string[] = [];
   let graphics: "integrated" | "discrete" | "either" = "either";
-  if (minVram > 0 || gpuBrand) {
+  if (clarifications.graphics_mode) {
+    graphics = clarifications.graphics_mode as "integrated" | "discrete";
+  } else if (wantsIntegrated && wantsDiscrete) {
+    unknowns.push("graphics_mode");
+    graphics = "either";
+  } else if (wantsDiscrete) {
     graphics = "discrete";
-  } else if (/\b(?:do hoa tich hop|onboard|khong can card roi|khong dung card roi)\b/.test(text)) {
+  } else if (wantsIntegrated) {
     graphics = "integrated";
   } else if (workload === "gaming" || workload === "editing") {
     graphics = "discrete";
   } else if (workload === "ai") {
     graphics = budget >= 15_000_000 ? "discrete" : "either";
+  }
+
+  if (minDisplays >= 2 && minHdmi === 0 && minDisplayPort === 0 && !clarifications.display_ports) {
+    unknowns.push("display_ports");
   }
 
   // Soft preferences
@@ -296,9 +402,18 @@ export function synthesizeBuildRequirements(payload: any, budget: number): Synth
   else if (workload === "office" || priorityAnswer?.value === "cpu" || multitaskAnswer?.value === "heavy") priority = "cpu";
   else if (priorityAnswer?.value === "gpu") priority = "gpu";
 
-  const unknowns: string[] = [];
-  if (minDisplays >= 2 && minHdmi === 0 && !clarifications.display_ports) {
-    unknowns.push("display_ports");
+  const expandablePreferences: ExpandablePreference[] = [];
+  if (keepRamSlot) {
+    expandablePreferences.push({ id: "ram_upgrade_room", kind: "reserve_ram_slot", value: true, source: "survey.ram_expansion" });
+  }
+  if (preferredRam > minRam && preferredRam >= 16) {
+    expandablePreferences.push({ id: "preferred_ram_tier", kind: "more_ram", value: preferredRam, source: "workload.multitask" });
+  }
+  if (preferredStorage > minStorage && preferredStorage >= 1000) {
+    expandablePreferences.push({ id: "preferred_storage_tier", kind: "more_storage", value: preferredStorage, source: "survey.storage" });
+  }
+  if (preferredGpuBrand) {
+    expandablePreferences.push({ id: "prefer_gpu_brand", kind: "prefer_gpu_brand", value: preferredGpuBrand, source: "original_need" });
   }
 
   const requirements: BuildRequirements = {
@@ -309,11 +424,12 @@ export function synthesizeBuildRequirements(payload: any, budget: number): Synth
     minStorage,
     minVram,
     ramType,
-    gpuBrand,
+    gpuBrand: hardGpuBrand,
     graphics,
     keepRamSlot,
     minDisplays: minDisplays || undefined,
     minHdmi: minHdmi || undefined,
+    minDisplayPort: minDisplayPort || undefined,
     preferredRam,
     preferredStorage,
     priority
@@ -326,9 +442,11 @@ export function synthesizeBuildRequirements(payload: any, budget: number): Synth
       storageGrowth: storageGrowthAnswer?.value,
       taskPriority: priorityAnswer?.value,
       peakLoad: peakAnswer?.value,
+      preferredGpuBrand,
       tags: Array.isArray(profile?.tags) ? profile.tags : []
     },
     unknowns,
+    expandablePreferences,
     reason: `Tổng hợp yêu cầu cho tác vụ ${workload} trong ngân sách ${budget.toLocaleString("vi-VN")} ₫.`
   };
 }

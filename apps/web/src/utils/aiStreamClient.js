@@ -11,9 +11,12 @@
 
 import { getStoredAuth } from "./storage";
 
-export async function streamAiResponse(endpoint, payload, { onChunk, onProgress, onDone, onError, signal }) {
+export async function streamAiResponse(endpoint, payload, { onChunk, onProgress, onDone, onError, signal, timeoutMs }) {
   const baseUrl = import.meta.env.VITE_API_BASE_URL || "/api";
   const url = `${baseUrl}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
+  const timeoutSignal = timeoutMs ? AbortSignal.timeout(timeoutMs) : null;
+  const requestSignal = timeoutSignal && signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal || signal;
+  let finished = false;
 
   try {
     const auth = getStoredAuth();
@@ -28,7 +31,7 @@ export async function streamAiResponse(endpoint, payload, { onChunk, onProgress,
       method: "POST",
       headers,
       body: JSON.stringify(payload),
-      signal
+      signal: requestSignal
     });
 
     if (!res.ok) {
@@ -43,9 +46,8 @@ export async function streamAiResponse(endpoint, payload, { onChunk, onProgress,
     const reader = res.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
-    let finished = false;
-
     const processLine = (line) => {
+      if (finished) return;
       const trimmed = line.trim();
       if (!trimmed || !trimmed.startsWith("data:")) return;
       const jsonStr = trimmed.substring(5).trim();
@@ -77,7 +79,7 @@ export async function streamAiResponse(endpoint, payload, { onChunk, onProgress,
       }
     };
 
-    while (true) {
+    while (!finished) {
       const { done, value } = await reader.read();
       if (done) {
         buffer += decoder.decode();
@@ -95,8 +97,14 @@ export async function streamAiResponse(endpoint, payload, { onChunk, onProgress,
         processLine(line);
       }
     }
+    if (finished) void reader.cancel().catch(() => {});
     if (!finished && !signal?.aborted) onError?.(new Error("Phản hồi AI bị ngắt trước khi hoàn tất. Vui lòng thử lại."));
   } catch (err) {
+    if (finished) return;
+    if (timeoutSignal?.aborted && !signal?.aborted) {
+      onError?.(new Error("Chưa nhận được đề xuất trong 10 giây. Bạn có thể thử lại với các đáp án đã chọn."));
+      return;
+    }
     if (err?.name === "AbortError" || err?.name === "CanceledError") {
       console.log("AI Stream request canceled by user.");
       return;

@@ -59,11 +59,39 @@ export function storageGb(part: CatalogPart) {
   return memoryGb(part.name.match(/\b\d{1,4}\s*(?:tb|gb)\b/i)?.[0] || part.specs.storage_capacity);
 }
 
+function extractPortCounts(output: CatalogPart | undefined): { hdmi?: number; dp?: number } {
+  if (!output?.specs) return {};
+  const specs = output.specs;
+  const parseStrict = (raw: unknown): number | undefined => {
+    const s = String(raw ?? "").trim();
+    return /^\d+$/.test(s) ? Number(s) : undefined;
+  };
+  let hdmi = parseStrict(specs.hdmi_outputs);
+  let dp = parseStrict(specs.displayport_outputs);
+  const videoOut = fold(specs.video_outputs || "");
+  if (videoOut) {
+    if (hdmi === undefined) {
+      const m = videoOut.match(/(\d+)\s*x\s*hdmi\b/);
+      if (m) hdmi = Number(m[1]);
+      else if (/\bhdmi\b/.test(videoOut)) hdmi = 1;
+    }
+    if (dp === undefined) {
+      const m = videoOut.match(/(\d+)\s*x\s*(?:display\s*port|dp)\b/);
+      if (m) dp = Number(m[1]);
+      else if (/\b(?:display\s*port|dp)\b/.test(videoOut)) dp = 1;
+    }
+  }
+  return { hdmi, dp };
+}
+
 function supportsDisplays(output: CatalogPart | undefined, requirements: BuildRequirements) {
   const count = requirements.minDisplays || 0;
   const hdmi = requirements.minHdmi || 0;
+  const dp = requirements.minDisplayPort || 0;
+  const ports = extractPortCounts(output);
   return (count <= 1 || Number(output?.specs.max_displays) >= count) &&
-    (!hdmi || Number(output?.specs.hdmi_outputs) >= hdmi);
+    (!hdmi || (ports.hdmi !== undefined && ports.hdmi >= hdmi)) &&
+    (!dp || (ports.dp !== undefined && ports.dp >= dp));
 }
 
 export function requirementIssues(parts: ProposalParts, requirements: BuildRequirements, acceptedTotal?: number) {
@@ -120,7 +148,11 @@ function groupsBy<T>(items: T[], key: (item: T) => string) {
   return groups;
 }
 
-export function searchCatalog(parts: CatalogPart[], requirements: BuildRequirements, weights: Record<string, number>, rules: Rules, lowestCost = false, broaden = false) {
+export function searchCatalog(
+  parts: CatalogPart[], requirements: BuildRequirements, weights: Record<string, number>, rules: Rules,
+  lowestCost = false, broaden = false, shouldStop = () => false
+) {
+  if (shouldStop()) return [];
   const byCategory = groupsBy(parts.filter(part => !/\b(like\s?new|da qua su dung|hang cu|refurbished)\b/.test(fold(part.name))), part => part.categoryName.toLowerCase());
   const get = (category: string) => byCategory.get(category) || [];
   const ramChoices = get("ram").flatMap(part => {
@@ -150,18 +182,54 @@ export function searchCatalog(parts: CatalogPart[], requirements: BuildRequireme
   const requestedRam = Math.max(requirements.minRam, requirements.preferredRam);
   const requestedStorage = Math.max(requirements.minStorage, requirements.preferredStorage);
   const out: SearchState[] = [];
+  const boardsBySocket = groupsBy(get("mainboard"), rules.boardSocket);
+  const ramByType = groupsBy(ramChoices, ramGeneration);
+  const gpusWithDisplays = gpus.filter(gpu => supportsDisplays(gpu, requirements));
+  const powerSupplies = get("psu");
+  const coolingByCpuAndCase = new Map<number, Map<number, boolean>>();
+  const caseFans = new Map<number, number>();
 
-  for (const hasGpu of gpuModes) for (const [socket, group] of cpuGroups) {
+  const hasCoolerForCase = (cpu: CatalogPart, chassis: CatalogPart) => {
+    let byCase = coolingByCpuAndCase.get(cpu.skuId);
+    if (!byCase) {
+      byCase = new Map();
+      coolingByCpuAndCase.set(cpu.skuId, byCase);
+    }
+    const cached = byCase.get(chassis.skuId);
+    if (cached !== undefined) return cached;
+    // The cooler check depends on the CPU and case, so reuse it across board and GPU combinations.
+    for (const cooler of coolers) {
+      if (shouldStop()) return false;
+      if (rules.fitsCooler(cpu, cooler, chassis)) {
+        byCase.set(chassis.skuId, true);
+        return true;
+      }
+    }
+    byCase.set(chassis.skuId, false);
+    return false;
+  };
+  const hasThreeFans = (chassis: CatalogPart) => {
+    let count = caseFans.get(chassis.skuId);
+    if (count === undefined) {
+      count = includedCaseFans(chassis) ?? 0;
+      caseFans.set(chassis.skuId, count);
+    }
+    return count >= 3;
+  };
+
+  search: for (const hasGpu of gpuModes) for (const [socket, group] of cpuGroups) {
+    if (shouldStop()) break search;
     if (!socket) continue;
-    const matchingBoards = get("mainboard").filter(board => rules.boardSocket(board) === socket);
+    const matchingBoards = boardsBySocket.get(socket) || [];
     for (const [type, boards] of groupsBy(matchingBoards, rules.boardRam)) {
+      if (shouldStop()) break search;
       if (requirements.ramType && type !== requirements.ramType) continue;
-      const matchingRam = ramChoices.filter(item => ramGeneration(item) === type);
+      const matchingRam = ramByType.get(type) || [];
       const cpuOptions = hasGpu ? group : group.filter(hasIntegratedGraphics);
       const lists: Array<[string, CatalogPart[]]> = [["cpu", cpuOptions],
-        ...(hasGpu ? [["gpu", gpus.filter(gpu => supportsDisplays(gpu, requirements))] as [string, CatalogPart[]]] : []),
+        ...(hasGpu ? [["gpu", gpusWithDisplays] as [string, CatalogPart[]]] : []),
         ["mainboard", hasGpu ? boards : boards.filter(board => supportsDisplays(board, requirements))],
-        ["ram", matchingRam], ["storage", storage], ["psu", get("psu")], ["case", cases], ["cooling", coolers] ];
+        ["ram", matchingRam], ["storage", storage], ["psu", powerSupplies], ["case", cases], ["cooling", coolers] ];
       if (lists.some(([, list]) => !list.length)) continue;
       const floors = lists.map(([, list]) => Math.min(...list.map(partCost)));
       const gpuPowerOptions = new Map<string, boolean>();
@@ -169,8 +237,14 @@ export function searchCatalog(parts: CatalogPart[], requirements: BuildRequireme
       const hasCompatibleCase = (cpu: CatalogPart, board: CatalogPart, gpu?: CatalogPart) => {
         const key = [cpu.skuId, board.skuId, gpu?.skuId || 0].join(":");
         if (!boardCaseOptions.has(key)) {
-          boardCaseOptions.set(key, cases.some(chassis =>
-            rules.fitsCase(board, chassis, gpu) && coolers.some(cooler => rules.fitsCooler(cpu, cooler, chassis))));
+          for (const chassis of cases) {
+            if (shouldStop()) return false;
+            if (rules.fitsCase(board, chassis, gpu) && hasCoolerForCase(cpu, chassis)) {
+              boardCaseOptions.set(key, true);
+              return true;
+            }
+          }
+          boardCaseOptions.set(key, false);
         }
         return boardCaseOptions.get(key)!;
       };
@@ -181,6 +255,7 @@ export function searchCatalog(parts: CatalogPart[], requirements: BuildRequireme
       const shares = lists.reduce((sum, [type]) => sum + (weights[type] ?? 0), 0) || 1;
       let states: SearchState[] = [{ parts: {}, total: 0, score: 0 }];
       for (const [index, [category, candidates]] of lists.entries()) {
+        if (shouldStop()) break search;
         const target = floors[index] + room * (weights[category] ?? 0) / shares;
         const costScore = (item: CatalogPart) => {
           const cost = partCost(item);
@@ -207,20 +282,21 @@ export function searchCatalog(parts: CatalogPart[], requirements: BuildRequireme
         const remainingFloor = floors.slice(index + 1).reduce((sum, cost) => sum + cost, 0);
         const next: SearchState[] = [];
         for (const state of states) {
+          if (shouldStop()) break;
           const current = state.parts;
           const fits = (item: CatalogPart) => {
-            if (category === "cpu") return boards.some(board =>
+            if (category === "cpu") return boards.some(board => !shouldStop() &&
               rules.fitsBoard(item, board) && hasCompatibleCase(item, board));
             if (category === "gpu") {
               const key = current.cpu.skuId + ":" + item.skuId;
               if (!gpuPowerOptions.has(key))
-                gpuPowerOptions.set(key, get("psu").some(psu => rules.fitsPower(current.cpu, item, psu)));
-              return gpuPowerOptions.get(key) && boards.some(board =>
+                gpuPowerOptions.set(key, powerSupplies.some(psu => !shouldStop() && rules.fitsPower(current.cpu, item, psu)));
+              return gpuPowerOptions.get(key) && boards.some(board => !shouldStop() &&
                 rules.fitsBoard(current.cpu, board) && hasCompatibleCase(current.cpu, board, item));
             }
             if (category === "mainboard") return rules.fitsBoard(current.cpu, item) && hasCompatibleCase(current.cpu, item, current.gpu);
             if (category === "case") return rules.fitsCase(current.mainboard, item, current.gpu) &&
-              coolers.some(cooler => rules.fitsCooler(current.cpu, cooler, item));
+              hasCoolerForCase(current.cpu, item);
             if (category === "cooling") return rules.fitsCooler(current.cpu, item, current.case);
             if (category === "psu") return rules.fitsPower(current.cpu, current.gpu, item);
             if (category === "ram") {
@@ -230,18 +306,33 @@ export function searchCatalog(parts: CatalogPart[], requirements: BuildRequireme
             }
             return true;
           };
-          const eligible = (option: typeof scored[number]) => (lowestCost || state.total + option.cost + remainingFloor <= budget) && fits(option.item);
-          const choices = new Set([...byScore.filter(eligible).slice(0, broaden ? 40 : 10),
-            ...byCost.filter(eligible).slice(0, broaden ? 20 : 4)]);
-          if (!lowestCost && category === "case" && favorsAirflow(requirements.workload, current.gpu)) {
-            const ventilated = byCost.find(option => (includedCaseFans(option.item) ?? 0) >= 3 && eligible(option));
+          const canAfford = (option: typeof scored[number]) => lowestCost || state.total + option.cost + remainingFloor <= budget;
+          const eligible = (option: typeof scored[number]) => !shouldStop() && canAfford(option) && fits(option.item);
+          const choices = new Set<typeof scored[number]>();
+          const addFirstEligible = (ordered: typeof scored, limit: number, sortedByCost: boolean) => {
+            let accepted = 0;
+            for (const option of ordered) {
+              if (shouldStop() || (sortedByCost && !canAfford(option))) break;
+              if (!eligible(option)) continue;
+              choices.add(option);
+              if (++accepted === limit) break;
+            }
+          };
+          addFirstEligible(byScore, broaden ? 40 : 10, false);
+          addFirstEligible(byCost, broaden ? 20 : 4, true);
+          const airflowMatters = !lowestCost && category === "case" && favorsAirflow(requirements.workload, current.gpu);
+          if (airflowMatters) {
+            const ventilated = byCost.find(option => hasThreeFans(option.item) && eligible(option));
             if (ventilated) choices.add(ventilated);
           }
           for (const { item, cost, score } of choices) {
-            const airflowBonus = !lowestCost && category === "case" && favorsAirflow(requirements.workload, current.gpu) &&
-              (includedCaseFans(item) ?? 0) >= 3 ? .08 : 0;
+            const airflowBonus = airflowMatters && hasThreeFans(item) ? .08 : 0;
             next.push({ parts: { ...current, [category]: item }, total: state.total + cost, score: state.score + score + airflowBonus });
           }
+        }
+        if (shouldStop()) {
+          if (index === lists.length - 1) out.push(...next);
+          break search;
         }
         const ranked = next.sort((a, b) => b.score - a.score);
         states = [...new Set([...ranked.slice(0, broaden ? 192 : 36),
