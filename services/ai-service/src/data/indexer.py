@@ -43,6 +43,17 @@ class HardwareDataIndexer:
                     except Exception as e:
                         print(f"Lỗi đọc {fpath.name}: {e}")
 
+        tags_map_file = self.root / "data" / "json" / "product_tags_map.json"
+        tags_map: Dict[str, List[str]] = {}
+        if tags_map_file.exists():
+            try:
+                with open(tags_map_file, "r", encoding="utf-8") as f:
+                    raw_map = json.load(f)
+                    if isinstance(raw_map, dict):
+                        tags_map = {str(k): [str(t) for t in v] for k, v in raw_map.items() if isinstance(v, list)}
+            except Exception as e:
+                print(f"Lỗi đọc product_tags_map.json: {e}")
+
         docs = []
         for p in products:
             p_id = str(p.get("id") or p.get("sku") or "")
@@ -52,6 +63,8 @@ class HardwareDataIndexer:
             price = float(p.get("price") or 0)
             formatted_price = f"{int(price):,}đ" if price > 0 else "Liên hệ"
             specs = p.get("specifications") or {}
+            tags = tags_map.get(p_id) or [str(t) for t in (p.get("tags") or []) if t]
+            tags_str = ", ".join(tags)
 
             spec_lines = []
             if isinstance(specs, dict):
@@ -63,12 +76,13 @@ class HardwareDataIndexer:
                     spec_lines.append(f"  + {clean_vietnamese_text(str(s))}")
 
             spec_text = "\n".join(spec_lines) if spec_lines else "  + Đang cập nhật thông số chi tiết"
+            tags_line = f"\n- Nhóm nhu cầu (Tags): {tags_str}" if tags_str else ""
 
             doc_text = f"""[LINH KIỆN PHẦN CỨNG | MÃ: {p_id} | DANH MỤC: {cat.upper()}]
 - Tên linh kiện: {name}
 - Thương hiệu: {brand}
 - Giá bán: {formatted_price}
-- Danh mục: {cat}
+- Danh mục: {cat}{tags_line}
 - Thông số kỹ thuật chi tiết:
 {spec_text}"""
 
@@ -81,7 +95,8 @@ class HardwareDataIndexer:
                     "name": name,
                     "category": cat,
                     "brand": brand,
-                    "price": price
+                    "price": price,
+                    "tags": tags_str,
                 }
             })
         print(f"📦 Đã trích xuất {len(docs)} tài liệu linh kiện phần cứng.")

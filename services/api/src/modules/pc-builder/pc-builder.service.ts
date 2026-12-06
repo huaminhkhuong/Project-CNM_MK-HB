@@ -1251,10 +1251,10 @@ class PcBuilderService {
       let targetTags: string[] = ["gaming", "esports", "aaa"];
       if (useCaseLower.includes("esport")) targetTags = ["esports", "gaming"];
       else if (useCaseLower.includes("aaa")) targetTags = ["aaa", "gaming"];
-      else if (useCaseLower.includes("office") || useCaseLower.includes("van_phong") || useCaseLower.includes("văn phòng")) targetTags = ["van_phong"];
-      else if (useCaseLower.includes("render") || useCaseLower.includes("edit") || useCaseLower.includes("do_hoa") || useCaseLower.includes("workstation")) targetTags = ["do_hoa", "workstation"];
-      else if (useCaseLower.includes("ai") || useCaseLower.includes("deep")) targetTags = ["ai", "do_hoa"];
-      else if (useCaseLower.includes("lap_trinh") || useCaseLower.includes("code") || useCaseLower.includes("dev")) targetTags = ["lap_trinh", "gaming"];
+      else if (useCaseLower.includes("office") || useCaseLower.includes("van_phong") || useCaseLower.includes("văn phòng")) targetTags = ["office"];
+      else if (useCaseLower.includes("render") || useCaseLower.includes("edit") || useCaseLower.includes("do_hoa") || useCaseLower.includes("workstation")) targetTags = ["rendering", "workstation"];
+      else if (useCaseLower.includes("ai") || useCaseLower.includes("deep")) targetTags = ["ai", "rendering"];
+      else if (useCaseLower.includes("lap_trinh") || useCaseLower.includes("program") || useCaseLower.includes("code") || useCaseLower.includes("dev")) targetTags = ["programming", "gaming"];
 
       const tagEligible = baseCandidates.filter((i) => {
         const tags: string[] = Array.isArray(i.tags) ? i.tags : [];

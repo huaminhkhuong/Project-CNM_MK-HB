@@ -42,11 +42,11 @@ export const CANONICAL_TAGS: Array<{
   { code: "gaming", label: "Gaming", group_name: "use_case", description: "Phù hợp chơi game phổ thông đến cao cấp" },
   { code: "esports", label: "eSports", group_name: "use_case", description: "Tối ưu FPS cao cho game cạnh tranh (Valorant, CS2, LoL)" },
   { code: "aaa", label: "Game AAA", group_name: "use_case", description: "Đáp ứng game đồ họa nặng, Ray Tracing, 2K/4K" },
-  { code: "van_phong", label: "Văn phòng", group_name: "use_case", description: "Phù hợp học tập, làm việc văn phòng, tiết kiệm điện" },
-  { code: "do_hoa", label: "Đồ họa / Render", group_name: "use_case", description: "Tối ưu thiết kế 2D/3D, dựng phim, render" },
+  { code: "office", label: "Văn phòng", group_name: "use_case", description: "Phù hợp học tập, làm việc văn phòng, tiết kiệm điện" },
+  { code: "rendering", label: "Đồ họa / Render", group_name: "use_case", description: "Tối ưu thiết kế 2D/3D, dựng phim, render" },
   { code: "ai", label: "AI / Machine Learning", group_name: "use_case", description: "Phù hợp huấn luyện mô hình AI, VRAM/CUDA lớn" },
   { code: "workstation", label: "Workstation / Server", group_name: "use_case", description: "Linh kiện máy trạm / máy chủ chuyên dụng" },
-  { code: "lap_trinh", label: "Lập trình", group_name: "use_case", description: "Đa nhiệm tốt cho lập trình, Docker, máy ảo" },
+  { code: "programming", label: "Lập trình", group_name: "use_case", description: "Đa nhiệm tốt cho lập trình, Docker, máy ảo" },
   { code: "white_theme", label: "Tone Trắng", group_name: "style", description: "Linh kiện màu trắng đồng bộ thẩm mỹ" },
   { code: "rgb", label: "LED RGB", group_name: "style", description: "Hỗ trợ đèn LED RGB / ARGB" }
 ];
