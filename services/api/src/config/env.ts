@@ -55,7 +55,7 @@ const envSchema = z.object({
   LLM_MAX_TOKENS: z.coerce.number().default(2048),
   // Backward compatibility keys
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().default("gemini-2.5-flash"),
+  GEMINI_MODEL: z.string().default("gemini-3.5-flash-lite"),
   GROQ_API_KEY: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
   // Public/Gateway URLs, internal service auth, and feature flags
@@ -144,7 +144,7 @@ export const env = {
   sepayTransferPrefix: parsedEnv.data.SEPAY_TRANSFER_PREFIX || "PCMALL",
   llmProvider: parsedEnv.data.LLM_PROVIDER || "gemini",
   llmApiKey: parsedEnv.data.LLM_API_KEY || parsedEnv.data.GEMINI_API_KEY || parsedEnv.data.GROQ_API_KEY || parsedEnv.data.OPENAI_API_KEY || "",
-  llmModel: parsedEnv.data.LLM_MODEL || parsedEnv.data.GEMINI_MODEL || "gemini-2.5-flash",
+  llmModel: parsedEnv.data.LLM_MODEL || parsedEnv.data.GEMINI_MODEL || "gemini-3.5-flash-lite",
   llmEndpoint: parsedEnv.data.LLM_ENDPOINT || "",
   llmTemperature: parsedEnv.data.LLM_TEMPERATURE,
   llmMaxTokens: parsedEnv.data.LLM_MAX_TOKENS,

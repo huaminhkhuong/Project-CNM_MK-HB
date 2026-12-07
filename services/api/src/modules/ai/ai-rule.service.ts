@@ -631,9 +631,9 @@ export class AiRuleService {
 
     return {
       provider,
-      model: cfg.model || (provider === "groq" ? "llama-3.3-70b-versatile" : "gemini-2.5-flash"),
+      model: cfg.model || (provider === "groq" ? "llama-3.3-70b-versatile" : "gemini-3.5-flash-lite"),
       fallbackProvider,
-      fallbackModel: cfg.fallbackModel || (fallbackProvider === "groq" ? "llama-3.3-70b-versatile" : fallbackProvider === "gemini" ? "gemini-2.5-flash" : ""),
+      fallbackModel: cfg.fallbackModel || (fallbackProvider === "groq" ? "llama-3.3-70b-versatile" : fallbackProvider === "gemini" ? "gemini-3.5-flash-lite" : ""),
       autoFailover: cfg.autoFailover !== false,
       temperature: Number(cfg.temperature ?? 0.4),
       maxTokens: Number(cfg.maxTokens ?? 4096),
@@ -913,7 +913,7 @@ export class AiRuleService {
       ruleName: matchedInjectRules.map((r) => r.name).join(" + ") || undefined,
       matchedRules: matchedInjectRules,
       promptInjections,
-      model: this.store?.systemConfig?.model || "gemini-2.5-flash"
+      model: this.store?.systemConfig?.model || "gemini-3.5-flash-lite"
     };
   }
 }

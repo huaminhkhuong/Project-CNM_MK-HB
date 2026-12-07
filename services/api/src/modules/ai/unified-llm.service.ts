@@ -66,7 +66,7 @@ export class UnifiedLlmService {
     if (p === "openai") return "gpt-4o-mini";
     if (p === "deepseek") return "deepseek-chat";
     if (p === "ollama") return "qwen2.5:7b";
-    return "gemini-2.5-flash";
+    return "gemini-3.5-flash-lite";
   }
 
   getProviderCircuitState(provider) {
@@ -565,19 +565,21 @@ export class UnifiedLlmService {
       "gemini-1.5-pro",
       "gemini-2.0-flash",
       "gemini-2.0-flash-lite",
+      "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
     ]);
     const configured = [
       requestedModel,
+      process.env.LLM_PROVIDER === "gemini" ? process.env.LLM_MODEL : undefined,
+      process.env.LLM_FALLBACK_MODEL?.startsWith("gemini-") ? process.env.LLM_FALLBACK_MODEL : undefined,
       this.config.provider === "gemini" ? this.config.model : undefined,
       this.config.fallbackProvider === "gemini" ? this.config.fallbackModel : undefined,
-      process.env.LLM_PROVIDER === "gemini" ? process.env.LLM_MODEL : undefined,
-      process.env.LLM_FALLBACK_MODEL?.startsWith("gemini-") ? process.env.LLM_FALLBACK_MODEL : undefined
     ];
     const fastCandidates = [
       this.resolvedGeminiModel,
       ...configured,
-      "gemini-2.5-flash",
-      "gemini-3-flash-preview"
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
     ].map(model => model?.trim()).filter(model => model && !deprecated.has(model));
     const rawCandidates = Array.from(new Set(fastCandidates.filter(Boolean)));
 
