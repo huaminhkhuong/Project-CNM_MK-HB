@@ -462,7 +462,7 @@ function Proposal({ proposal, selectedItems = {}, onClose, onApplyBuild, onEditR
                 {c.key === "ram_slots" && changedRam && !alternateRam ? `${ramQuantity} thanh / ${boardSlots} khe RAM` : c.detail}
               </p>) :
                 <p>Chưa có kết quả kiểm tra cho phương án này.</p>}</details>
-            <details open={ragSources.length > 0}><summary>Tài liệu tham chiếu từ RAG ({ragSources.length})</summary>
+            <details><summary>Tài liệu tham chiếu từ RAG ({ragSources.length})</summary>
               {ragSources.length ? ragSources.map((doc, idx) => {
                 const meta = doc?.metadata || {};
                 const title = meta.title || meta.name || meta.label || meta.filename || doc?.id || `Tài liệu #${idx + 1}`;
