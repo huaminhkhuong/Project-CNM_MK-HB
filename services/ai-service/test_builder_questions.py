@@ -229,7 +229,7 @@ class BuilderQuestionsTest(unittest.TestCase):
         ]})
         qs=survey.generate_dynamic_questions("Làm kế toán")["questions"]
         self.assertEqual(len(qs),4)
-        self.assertEqual(qs[0]["options"],survey.SURVEY["questions"]["multitask_habit"]["options"])
+        self.assertEqual(qs[0]["options"], [{"value": o["value"], "label": o["label"]} for o in survey.SURVEY["questions"]["multitask_habit"]["options"]])
         self.assertTrue({"connection","work_scale","peak_load"}.isdisjoint(q["id"] for q in qs))
         self.post.assert_called_once()
 
@@ -249,7 +249,7 @@ class BuilderQuestionsTest(unittest.TestCase):
         result = survey.generate_dynamic_questions("Dùng Excel")
         self.post.assert_called_once()
         options = result["questions"][0]["options"]
-        self.assertEqual(options, survey.SURVEY["questions"]["multitask_habit"]["options"])
+        self.assertEqual(options, [{"value": o["value"], "label": o["label"]} for o in survey.SURVEY["questions"]["multitask_habit"]["options"]])
 
     def test_reviewed_answers_never_ask_about_network_or_laptop(self):
         for entry in survey.SURVEY["questions"].values():
@@ -259,6 +259,87 @@ class BuilderQuestionsTest(unittest.TestCase):
             self.assertTrue(survey.asks_about_network(text))
         for text in ("Đầu cắm 8-pin","Vỏ máy nhỏ gọn"):
             self.assertFalse(survey.mentions_laptop_feature(text))
+
+    def test_multi_select_topic_validates_type_and_forwards_array_answers_to_round_two(self):
+        self.post.side_effect = [
+            self.model({
+                "need_profile": {"domain": "gaming", "tags": ["esports_gaming"], "facts": []},
+                "questions": [
+                    {"id": "additional_tasks", "type": "multi_select", "label": "Bạn dự định dùng máy cho những nhóm việc nào?"},
+                    {"id": "monitor_resolution", "type": "single_select", "label": "Bạn dùng màn hình độ phân giải nào?"},
+                    {"id": "target_fps", "type": "single_select", "label": "Bạn cần tốc độ khung hình khoảng bao nhiêu?"},
+                    {"id": "game_stream", "type": "single_select", "label": "Bạn có vừa chơi game vừa phát trực tiếp không?"}
+                ]
+            }),
+            self.model({
+                "questions": [
+                    {"id": "multitask_habit", "type": "single_select", "label": "Bạn thường mở thêm bao nhiêu ứng dụng?"},
+                    {"id": "storage_capacity", "type": "single_select", "label": "Bạn cần lưu trữ ở mức nào?"},
+                    {"id": "ram_expansion", "type": "single_select", "label": "Bạn có muốn chừa khe để thêm RAM sau này không?"}
+                ]
+            })
+        ]
+        r1 = survey.generate_dynamic_questions("Chơi Valorant", step=1)
+        self.assertTrue(r1["is_valid"])
+        multi_q = next(q for q in r1["questions"] if q["id"] == "additional_tasks")
+        self.assertEqual(multi_q["type"], "multi_select")
+        self.assertEqual(set(multi_q["exclusive_values"]), {"none", "unknown"})
+        # Verify prompt sent semantic y_nghia, type, and dap_an meanings
+        sent_topic = self.sent(0)["chu_de"]["additional_tasks"]
+        self.assertEqual(sent_topic["type"], "multi_select")
+        self.assertIn("meaning", sent_topic["dap_an"][0])
+
+        previous = {
+            "additional_tasks": {
+                "topic": "additional_tasks",
+                "question": multi_q["label"],
+                "value": ["gaming", "photo_video"],
+                "answer": ["Chơi game", "Chỉnh ảnh hoặc dựng video"]
+            }
+        }
+        r2 = survey.generate_dynamic_questions("Chơi Valorant", previous_answers=previous, step=2, need_profile=r1["need_profile"])
+        self.assertTrue(r2["is_valid"])
+        self.assertEqual(self.sent(1)["tra_loi_truoc"], previous)
+
+    def test_rejects_mismatched_question_type_or_invalid_multi_select_options(self):
+        self.post.return_value = self.model({
+            "need_profile": {"domain": "office"},
+            "questions": [
+                {"id": "additional_tasks", "type": "single_select", "label": "Bạn dự định dùng máy cho những nhóm việc nào?"},
+                {"id": "multitask_habit", "type": "multi_select", "label": "Bạn thường mở thêm bao nhiêu ứng dụng?"},
+                {"id": "main_apps", "type": "multi_select", "label": "Bạn hay mở thêm nhóm ứng dụng nào?",
+                 "options": [{"value": "invented_val", "label": "Lạ"}]},
+                {"id": "work_scale", "type": "single_select", "label": survey.SURVEY["questions"]["work_scale"]["label"]},
+                {"id": "storage_capacity", "type": "single_select", "label": survey.SURVEY["questions"]["storage_capacity"]["label"]},
+                {"id": "ram_expansion", "type": "single_select", "label": survey.SURVEY["questions"]["ram_expansion"]["label"]}
+            ]
+        })
+        result = survey.generate_dynamic_questions("Làm Excel", step=1)
+        self.assertFalse(result["is_valid"])
+        self.assertEqual(result["error_code"], "insufficient_questions")
+        self.assertIn("additional_tasks", result["rejected_reasons"])
+        self.assertIn("multitask_habit", result["rejected_reasons"])
+        self.assertIn("main_apps", result["rejected_reasons"])
+
+    def test_media_resolution_is_distinct_from_monitor_resolution(self):
+        self.assertIn("media_resolution", survey.known_topics("Dựng video 4K"))
+        self.assertNotIn("monitor_resolution", survey.known_topics("Dựng video 4K"))
+        self.assertIn("monitor_resolution", survey.known_topics("Dùng màn hình 2K"))
+        self.assertNotIn("media_resolution", survey.known_topics("Dùng màn hình 2K"))
+
+    def test_additional_tasks_excludes_confirmed_tasks_from_prompt_and_response(self):
+        self.post.return_value = self.model({
+            "need_profile": {"domain": "gaming"},
+            "questions": [{"id": "additional_tasks", "type": "multi_select", "label": "Ngoài chơi game, bạn còn dùng máy cho những việc nào?"},
+                *[{"id": key, "label": survey.SURVEY["questions"][key]["label"]} for key in
+                  ("monitor_resolution", "target_fps", "game_stream")]]
+        })
+        result = survey.generate_dynamic_questions("Chơi Valorant", step=1)
+        self.assertTrue(result["is_valid"])
+        question = next(q for q in result["questions"] if q["id"] == "additional_tasks")
+        self.assertNotIn("gaming", [o["value"] for o in question["options"]])
+        self.assertNotIn("gaming", [o["value"] for o in self.sent(0)["chu_de"]["additional_tasks"]["dap_an"]])
+        self.assertIn("none", [o["value"] for o in question["options"]])
 
 if __name__ == "__main__":
     unittest.main()

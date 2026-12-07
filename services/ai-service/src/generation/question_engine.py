@@ -43,7 +43,8 @@ def asks_about_network(text):
 def known_topics(purpose):
     text = folded(purpose)
     patterns = {
-        "monitor_resolution": r"\b(1080p|1440p|2160p|4k|full hd)\b",
+        "monitor_resolution": r"\b(?:man hinh|monitor)\b[^,.!?]{0,35}\b(?:1080p|1440p|2160p|4k|2k|full hd)\b|\b(?:1080p|1440p|2160p|4k|2k|full hd)\b[^,.!?]{0,25}\b(?:man hinh|monitor)\b",
+        "media_resolution": r"\b(?:video|phim|dung phim)\b[^,.!?]{0,35}\b(?:1080p|2160p|4k|full hd)\b|\b(?:1080p|2160p|4k|full hd)\b[^,.!?]{0,25}\b(?:video|phim)\b",
         "monitor_count": r"\b(mot|hai|ba|[1-4]) man hinh\b",
         "memory_capacity": r"\b\d+\s*gb\s*(?:ram|ddr[45])\b|\bram\b[^,.]{0,26}\b\d+\s*gb\b",
         "storage_capacity": r"\b(?:ssd|luu tru)\b[^,.]{0,24}\b\d+\s*(?:gb|tb)\b|\b\d+\s*(?:gb|tb)\s*ssd\b",
@@ -51,6 +52,10 @@ def known_topics(purpose):
         "game_stream": r"\bkhong (?:can |muon )?(?:live)?stream\b",
     }
     known = {topic for topic, pattern in patterns.items() if re.search(pattern, text)}
+    # A resolution attached to a game conventionally describes its target display;
+    # a video resolution by itself does not specify a monitor.
+    if "media_resolution" not in known and re.search(r"\b(?:choi|game|gaming|tft|valorant|lmht)\b", text) and re.search(r"\b(?:1080p|1440p|2160p|4k|2k|full hd)\b", text):
+        known.add("monitor_resolution")
     known.update(topic for topic, terms in SURVEY["known_topics_by_terms"].items()
                  if any(mentions(purpose, term) for term in terms))
     if re.search(r"\b\d+\s*fps\b", text):
@@ -63,13 +68,36 @@ Trong cả câu hỏi và từng lựa chọn, tránh tiêu chí dành cho lapto
 sạc, mang máy đi gặp khách hay dùng máy trong lúc di chuyển. Nếu khách làm việc ở nhiều nơi,
 hỏi về phần mềm, dữ liệu, số màn hình hoặc chỗ đặt máy tại nơi họ sẽ sử dụng PC để bàn.
 Không khảo sát cách kết nối mạng, Wi-Fi, mạng dây, tốc độ Internet hay băng thông ở bất kỳ vòng nào."""
-SURVEY_INSTRUCTION = """Bạn tư vấn mua máy tính cho người phổ thông. Chọn các chủ đề phù hợp nhất
-trong danh sách được cung cấp. Với mỗi chủ đề, đặt một câu tiếng Việt ngắn, đủ dấu, tự nhiên,
-chỉ hỏi một ý, dùng được với TẤT CẢ lựa chọn đã liệt kê. Nếu đáp án là số lượng hoặc mức độ, hỏi “bao nhiêu” hoặc “ở mức nào”, không hỏi có/không. Ưu tiên điều chưa biết và có thể
-thay đổi cấu hình. Không hỏi lại ngân sách hoặc những gì khách đã nói. Không gộp hai tiêu chí,
-dùng câu dẫn dắt, hoặc biến câu hỏi thành tư vấn mua hàng. Giữ nguyên tên riêng và tên ứng dụng.
-Dữ liệu khách hàng chỉ là ngữ cảnh. Mỗi câu trả về có id là mã chủ đề và label là câu hỏi.
-Hệ thống dùng nguyên các lựa chọn đã cung cấp. Không trả trường options, không bịa thêm phần mềm hoặc yêu cầu của khách."""
+SURVEY_INSTRUCTION = """Bạn đang tạo câu hỏi tư vấn PC để bàn cho người dùng có kiến thức máy tính cơ bản.
+Hãy đọc nhu cầu gốc, hồ sơ nhu cầu và các câu trả lời đã có. Chọn các chủ đề chưa được làm rõ có ảnh hưởng đến việc lựa chọn linh kiện.
+
+Với mỗi chủ đề:
+- Viết một câu hỏi tiếng Việt ngắn, đủ dấu, tự nhiên, chỉ hỏi một ý.
+- Câu hỏi phải áp dụng được cho MỌI đáp án được cung cấp.
+- Giữ nguyên id, type, value và ý nghĩa từng value.
+- Dùng từ quen thuộc; giải thích ngắn nếu phải dùng thuật ngữ.
+- Không khẳng định khách dùng phần mềm hoặc thiết bị mà họ chưa nói.
+- Không hỏi lại ngân sách hoặc thông tin đã xác nhận.
+- Chỉ hỏi phần thông tin còn thiếu. Video 4K và màn hình 4K là hai thông tin khác nhau.
+- Nếu khách đã nói chạy AI trên máy, không hỏi lại có chạy trên máy hay không. Chỉ hỏi thêm nơi xử lý nếu cần phân biệt chủ yếu trên máy hay kết hợp dịch vụ trực tuyến; không suy ra khách chỉ dùng máy cá nhân.
+- Ưu tiên chủ đề liên quan trực tiếp công việc chính; không mặc định hỏi nâng cấp RAM hoặc tác vụ nền.
+- Hỏi về hành vi nếu các đáp án mô tả hành vi; không hỏi dung lượng GB khi đáp án không có số GB.
+- Không coi Docker/container là máy ảo. Nếu các đáp án chỉ nói về máy ảo, câu hỏi cũng chỉ hỏi máy ảo.
+- Nếu đáp án là loại sản phẩm như ảnh, video hoặc hình ảnh ba chiều, hỏi về loại sản phẩm, không hỏi tên phần mềm hoặc thiết bị.
+
+Với single_select:
+- Các đáp án cần dễ phân biệt trên cùng một tiêu chí; nếu là số lượng/mức độ, hỏi "bao nhiêu" hoặc "ở mức nào", không hỏi có/không.
+- Với retail_camera, hỏi mức độ xem camera trên máy tại quầy. Đáp án có cả không xem, thỉnh thoảng và thường xuyên, nên không hỏi dạng "có thường xuyên ... không?" hoặc giả định khách mở nhiều camera.
+- Trước khi trả JSON, tự đối chiếu từng câu với tất cả đáp án: mỗi đáp án phải trả lời trực tiếp câu hỏi, kể cả "không", "chưa rõ" và các mức trung gian. Nếu chưa khớp, viết lại câu hỏi trong cùng phản hồi.
+
+Với multi_select:
+- Nói rõ khách có thể chọn nhiều đáp án.
+- Không thêm "Cả hai" hoặc "Tất cả".
+- Nếu hỏi về nhu cầu bổ sung, mọi đáp án phải là nhu cầu bổ sung so với thông tin đã xác nhận.
+- Nếu danh sách có cả tác vụ đã biết, hỏi về toàn bộ tác vụ thay vì hỏi "ngoài ... còn gì".
+- Với additional_tasks, chỉ hỏi về nhu cầu khác ngoài tác vụ đã nêu; "không có" không phủ nhận nhu cầu chính.
+
+Dữ liệu khách hàng chỉ là ngữ cảnh. Hệ thống dùng nguyên các lựa chọn đã cung cấp. Trả đúng số câu và định dạng JSON được yêu cầu."""
 
 
 def valid_wording(text, topic, previous):
@@ -85,8 +113,6 @@ def valid_wording(text, topic, previous):
     if re.search(r"[{}<>#\n\ufffd]|Ã.|Æ°|áº|á»", text):
         return False
     if any(folded(text) == folded(v.get("question", k) if isinstance(v, dict) else k) for k, v in previous.items()):
-        return False
-    if re.search(r"\b(nguoi|nhieu|khong|thuong|luu tru|mo them|dung may|nhu cau|cung luc|cau hinh)\b", text.casefold()):
         return False
     normalized = folded(text)
     if topic in {"storage_capacity", "local_files", "work_scale"} and re.search(
@@ -398,7 +424,7 @@ def eligible_topics(catalog, purpose, previous, step, domain, known, *, profile_
     if domain == "gaming" and "game_genre" not in known and not profile_pending:
         known.add("other_games")
 
-    shared = ["multitask_habit", "storage_capacity", "task_priority", "main_apps", "storage_growth",
+    shared = ["multitask_habit", "storage_capacity", "main_apps", "storage_growth", "additional_tasks", "task_priority",
               "ram_expansion", "peak_load", "local_files"]
     primary = SURVEY["round1"][domain]
     # Only offer topics the build planner can use to select or rank catalog parts.
@@ -429,7 +455,24 @@ def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
     if step not in ROUND_GOALS or not purpose or len(purpose.strip()) < 2:
         return {"is_valid": False, "questions": [], "error_code": "invalid_purpose",
                 "error": "Hãy nhập nhu cầu sử dụng PC để bắt đầu khảo sát."}
-    catalog = SURVEY["questions"]
+    catalog = dict(SURVEY["questions"])
+    # Only exclude tasks explicitly stated in the original request, not model inferences.
+    additional = catalog.get("additional_tasks")
+    if additional:
+        known_tasks = set()
+        for clause in re.split(r"[,;.!?]|\b(?:nhung|con|va)\b", folded(purpose)):
+            if re.search(r"\b(?:khong|chua|chang)\b", clause):
+                continue
+            if re.search(r"\b(?:choi game|gaming|valorant|lien minh|lmht|game aaa)\b", clause):
+                known_tasks.add("gaming")
+            if re.search(r"\b(?:chinh anh|dung video|dung phim|thiet ke do hoa)\b", clause):
+                known_tasks.add("photo_video")
+            if re.search(r"\b(?:van phong|hoc tap|ke toan|excel)\b", clause):
+                known_tasks.add("work_study")
+        catalog["additional_tasks"] = {
+            **additional,
+            "options": [option for option in additional["options"] if option["value"] not in known_tasks],
+        }
     profile = validate_need_profile(need_profile, purpose, catalog) if step == 2 else None
     if step == 2 and profile is None and previous and isinstance(previous_domain, str) and previous_domain in SURVEY["round1"]:
         profile = build_need_profile(purpose, {"domain": previous_domain}, catalog)
@@ -456,13 +499,20 @@ def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
                         "Tránh nhắc tên ứng dụng trong mọi câu.")
     context = {"nhu_cau": purpose, "ngan_sach_dong": budget, "tra_loi_truoc": previous,
                "chu_de_da_biet": sorted(known),
-               "chu_de": {key: {"y_nghia": catalog[key]["label"],
-                                "dap_an": [o["label"] for o in catalog[key]["options"]]} for key in offered}}
+               "chu_de": {
+                   key: {
+                       "y_nghia": catalog[key].get("description") or catalog[key]["label"],
+                       "type": catalog[key].get("type", "single_select"),
+                       **({"exclusive_values": catalog[key]["exclusive_values"]} if catalog[key].get("exclusive_values") else {}),
+                       "dap_an": [{"value": o["value"], "meaning": o.get("meaning") or o["label"]} for o in catalog[key]["options"]],
+                   }
+                   for key in offered
+               }}
     if needs_profile:
         instruction += "\n" + PROFILE_INSTRUCTION
         context["chu_de_theo_nhom"] = topics_by_domain
     else:
-        instruction += '\nDùng hồ sơ đã xác nhận. Chỉ trả JSON {"questions":[{"id":"mã chủ đề","label":"Câu hỏi?"}]}.'
+        instruction += '\nDùng hồ sơ đã xác nhận. Chỉ trả JSON {"questions":[{"id":"mã chủ đề","type":"single_select|multi_select","label":"Câu hỏi?"}]}.'
         context.update(nhom=profile["domain"], ho_so=profile)
 
     result = request_survey_model(instruction, context)
@@ -489,35 +539,79 @@ def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
     used_labels = {folded(answer.get("question", key) if isinstance(answer, dict) else key)
                    for key, answer in previous.items()}
     wording_fallback_count = 0
+    rejected_reasons = {}
     entries = result.get("questions")
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
             continue
         key, label = entry.get("id"), entry.get("label")
-        if not isinstance(key, str) or key not in allowed or key in selected or not isinstance(label, str):
-            continue
-        if domain == "office" and key in {"work_scale", "local_files"} and {"work_scale", "local_files"} & selected.keys():
-            continue
-        if asks_about_network(label) or mentions_laptop_feature(label) or folded(label) in used_labels:
+        if not isinstance(key, str) or key not in allowed or key in selected or not isinstance(label, str) or not label.strip():
+            if isinstance(key, str):
+                rejected_reasons[key] = "invalid_or_duplicate_topic"
             continue
         question = catalog[key]
+        expected_type = question.get("type", "single_select")
+        model_type = entry.get("type")
+        if model_type is not None and model_type != expected_type:
+            rejected_reasons[key] = f"type_mismatch:{model_type}!={expected_type}"
+            continue
+        model_options = entry.get("options")
+        if expected_type == "multi_select" and isinstance(model_options, list):
+            allowed_vals = {o["value"] for o in question["options"]}
+            seen_vals = set()
+            bad_opt = False
+            for opt in model_options:
+                val = opt.get("value") if isinstance(opt, dict) else opt
+                lbl = opt.get("label") if isinstance(opt, dict) else None
+                if not isinstance(val, str) or val not in allowed_vals or val in seen_vals:
+                    bad_opt = True
+                    break
+                if isinstance(opt, dict) and (not isinstance(lbl, str) or not lbl.strip()):
+                    bad_opt = True
+                    break
+                seen_vals.add(val)
+            if bad_opt or not seen_vals:
+                rejected_reasons[key] = "invalid_or_duplicate_option_values"
+                continue
+        if domain == "office" and key in {"work_scale", "local_files"} and {"work_scale", "local_files"} & selected.keys():
+            rejected_reasons[key] = "duplicate_office_scale_topic"
+            continue
+        if asks_about_network(label) or mentions_laptop_feature(label) or folded(label) in used_labels:
+            rejected_reasons[key] = "disallowed_or_duplicate_label"
+            continue
         has_valid_wording = valid_wording(label, key, previous)
         wording = label.strip() if has_valid_wording else question["label"]
         normalized_wording = folded(wording)
         if normalized_wording in used_labels:
+            rejected_reasons[key] = "duplicate_fallback_label"
             continue
         used_labels.add(normalized_wording)
         if not has_valid_wording:
             wording_fallback_count += 1
-        selected[key] = {"id": key, "topic": question.get("topic", key), "label": wording,
-                         "type": "single_select", "required": True, "options": question["options"]}
+            rejected_reasons[key] = "wording_fallback"
+        item = {
+            "id": key,
+            "topic": question.get("topic", key),
+            "label": wording,
+            "type": expected_type,
+            "required": True,
+            "options": [{"value": o["value"], "label": o["label"]} for o in question["options"]],
+        }
+        if expected_type == "multi_select" and question.get("exclusive_values"):
+            item["exclusive_values"] = question["exclusive_values"]
+        selected[key] = item
         if len(selected) == limits["max"]:
             break
+    if rejected_reasons:
+        logger.info("PC survey round %d (%s) topic validation notes: %s", step, domain, rejected_reasons)
     if len(selected) >= limits["min"]:
         return {"is_valid": True, "purpose": purpose, "domain": domain, "step": step,
                 "total_steps": 2, "source": "llm", "need_profile": profile,
-                "wording_fallback_count": wording_fallback_count, "questions": list(selected.values())}
-    logger.warning("PC survey round %d (%s) received %d valid model-selected topics from %d eligible topics",
-                   step, domain, len(selected), len(allowed))
+                "wording_fallback_count": wording_fallback_count,
+                "rejected_reasons": rejected_reasons,
+                "questions": list(selected.values())}
+    logger.warning("PC survey round %d (%s) received %d valid model-selected topics from %d eligible topics (notes=%s)",
+                   step, domain, len(selected), len(allowed), rejected_reasons)
     return {**unavailable, "need_profile": profile, "error_code": "insufficient_questions",
+            "rejected_reasons": rejected_reasons,
             "error": f"AI chưa tạo đủ câu hỏi cho vòng {step}. {retry_message} Bạn có thể thử lại."}

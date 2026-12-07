@@ -178,6 +178,7 @@ export type SynthesizedRequirementsResult = {
     taskPriority?: string;
     peakLoad?: string;
     preferredGpuBrand?: "nvidia" | "amd" | "intel";
+    multiSelectTasks?: string[];
     tags: string[];
   };
   unknowns: string[];
@@ -237,10 +238,11 @@ function detectGpuBrandInClause(clause: string): "nvidia" | "amd" | "intel" | un
 
 export function synthesizeBuildRequirements(payload: any, budget: number): SynthesizedRequirementsResult {
   const answersMap = (payload.surveyAnswers && typeof payload.surveyAnswers === "object" ? payload.surveyAnswers : {}) as Record<string, any>;
-  const answers = Object.values(answersMap) as Array<{ answer?: string; question?: string; topic?: string; value?: string }>;
+  const answers = Object.values(answersMap) as Array<{ answer?: string | string[]; question?: string; topic?: string; value?: string | string[] }>;
   const rawUsage = fold(payload.usageDescription || payload.rawPrompt || payload.customPrompt || payload.useCase);
   const rawClauses = splitClauses(rawUsage).map(c => ({ label: "", value: c, fromSurvey: false }));
-  const answerStatements = answers.map(a => ({ label: fold(a?.question), value: fold(a?.answer), fromSurvey: true }));
+  const formatAnswerText = (ans: unknown) => Array.isArray(ans) ? ans.map(x => String(x || "")).join(", ") : String(ans || "");
+  const answerStatements = answers.map(a => ({ label: fold(a?.question), value: fold(formatAnswerText(a?.answer)), fromSurvey: true }));
   const allStatements = [...rawClauses, ...answerStatements];
   const text = allStatements.map(s => s.value).join(". ");
 
@@ -262,6 +264,15 @@ export function synthesizeBuildRequirements(payload: any, budget: number): Synth
   const peakAnswer = findAnswer("peak_load");
   const storageGrowthAnswer = findAnswer("storage_growth");
   const cameraAnswer = findAnswer("retail_camera");
+  const additionalTasksAnswer = findAnswer("additional_tasks");
+  const mainAppsAnswer = findAnswer("main_apps");
+
+  const readMultiValues = (ans: any): string[] => {
+    if (!ans) return [];
+    const raw = Array.isArray(ans.value) ? ans.value : typeof ans.value === "string" ? [ans.value] : [];
+    return raw.map((v: any) => String(v || "").trim()).filter(v => v && !["none", "unknown", "unsure"].includes(v));
+  };
+  const multiSelectTasks = [...new Set([...readMultiValues(additionalTasksAnswer), ...readMultiValues(mainAppsAnswer)])];
   const rawClarifications = (payload.clarifications && typeof payload.clarifications === "object" ? payload.clarifications : {}) as Record<string, string>;
   const clarifications: Record<string, string> = {};
   if (["two_native_hdmi", "mixed_ports", "unknown"].includes(rawClarifications.display_ports)) {
@@ -384,22 +395,27 @@ export function synthesizeBuildRequirements(payload: any, budget: number): Synth
   // Soft preferences
   let preferredRam = workload === "editing" || workload === "ai" ? 32 : 16;
   if (budget <= 11_000_000 && workload === "office") preferredRam = 8;
-  if (multitaskAnswer?.value === "heavy" || peakAnswer?.value === "heavy" || cameraAnswer?.value === "continuous") {
+  if (multitaskAnswer?.value === "heavy" || cameraAnswer?.value === "continuous") {
     preferredRam = Math.max(preferredRam, 16);
   }
   if (minRam > preferredRam) preferredRam = minRam;
 
   let preferredStorage = workload === "editing" || workload === "ai" ? 1000 : 512;
-  const storageAnswerGb = memoryGb(storageAnswer?.value || storageAnswer?.answer);
+  const storageAnswerGb = memoryGb(Array.isArray(storageAnswer?.value) ? storageAnswer.value[0] : (storageAnswer?.value || storageAnswer?.answer));
   if (storageAnswerGb > 0) preferredStorage = Math.max(preferredStorage, storageAnswerGb);
-  if (storageGrowthAnswer?.value === "high" || storageGrowthAnswer?.value === "large") {
+  if (storageAnswer?.value === "heavy" || storageGrowthAnswer?.value === "local" ||
+      storageGrowthAnswer?.value === "high" || storageGrowthAnswer?.value === "large") {
     preferredStorage = Math.max(preferredStorage, 1000);
+  }
+  if (multiSelectTasks.some(t => ["gaming", "games", "photo_video", "editing"].includes(t))) {
+    preferredRam = Math.max(preferredRam, 16);
   }
   if (minStorage > preferredStorage) preferredStorage = minStorage;
 
   let priority: "balanced" | "cpu" | "gpu" = "balanced";
   if (workload === "gaming") priority = "gpu";
-  else if (workload === "office" || priorityAnswer?.value === "cpu" || multitaskAnswer?.value === "heavy") priority = "cpu";
+  else if (workload === "office" || priorityAnswer?.value === "cpu" ||
+      priorityAnswer?.value === "background" || multitaskAnswer?.value === "heavy") priority = "cpu";
   else if (priorityAnswer?.value === "gpu") priority = "gpu";
 
   const expandablePreferences: ExpandablePreference[] = [];
@@ -443,6 +459,7 @@ export function synthesizeBuildRequirements(payload: any, budget: number): Synth
       taskPriority: priorityAnswer?.value,
       peakLoad: peakAnswer?.value,
       preferredGpuBrand,
+      multiSelectTasks,
       tags: Array.isArray(profile?.tags) ? profile.tags : []
     },
     unknowns,

@@ -2944,7 +2944,10 @@ Hãy phân tích và đưa ra lời khuyên kỹ thuật chính xác nhất:`;
         ragStatus: "empty" as const
       };
     }
-    const answers = Object.values(customerInput.traLoi).map((a: any) => [a?.question, a?.answer].filter(Boolean).join(" ")).filter(Boolean);
+    const answers = Object.values(customerInput.traLoi).map((a: any) => {
+      const ansText = Array.isArray(a?.answer) ? a.answer.join(", ") : a?.answer;
+      return [a?.question, ansText].filter(Boolean).join(" ");
+    }).filter(Boolean);
     const tagTerms = Array.isArray(softPreferences.tags) ? softPreferences.tags.join(" ") : "";
     const queryText = [tagTerms, String(customerInput.nhuCau || "").slice(0, 1200), ...answers.map(a => a.slice(0, 240))].filter(Boolean).join("\n");
 

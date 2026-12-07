@@ -66,6 +66,7 @@ Quy tắc bắt buộc:
 4. Chỉ trả status="need_more_candidates" kèm gapIds lấy từ danh sách "expandablePreferences" do backend cung cấp nếu pool chưa có phương án đáp ứng ưu tiên đó.
 5. Chỉ trả status="need_clarification" khi chủ đề nằm trong "unknowns" và ảnh hưởng đến tính hợp lệ của cấu hình.
 6. Nếu chọn nguyên một cấu hình trong "references", chỉ trả referenceId thay cho danh sách items. Chỉ trả items khi tự kết hợp SKU.
+7. Dùng softPreferences.taskPriority và softPreferences.peakLoad để cân nhắc ưu tiên phản hồi, tác vụ nền và khả năng xử lý tải kéo dài khi phù hợp. Đây là ưu tiên mềm, không tự coi là thông số hoặc yêu cầu bắt buộc.
 Viết một câu tóm tắt và tối đa 3 lý do, mỗi lý do một câu ngắn.
 Trả đúng JSON theo một trong các dạng:
 - {"status":"selected","referenceId":"ref-1","summary":"...","reasons":[{"slot":"cpu","text":"...","sourceIds":["..."]}]}

@@ -581,6 +581,64 @@ test("Đợt 3 & Đợt 4: rejects ungrounded gaps/clarifications, expands groun
   assert.deepEqual(expandedRes.acceptedGapIds, ["ram_upgrade_room"]);
 });
 
+test("synthesizeBuildRequirements handles multi_select array answers and unknown without creating hard constraints", () => {
+  const multiRes = synthesizeBuildRequirements({
+    usageDescription: "Làm văn phòng và kế toán",
+    surveyAnswers: {
+      additional_tasks: {
+        topic: "additional_tasks",
+        question: "Bạn dự định dùng máy cho những nhóm việc nào?",
+        value: ["work_study", "gaming", "photo_video"],
+        answer: ["Làm việc văn phòng hoặc học tập", "Chơi game", "Chỉnh ảnh hoặc dựng video"]
+      },
+      monitor_count: {
+        topic: "monitor_count",
+        question: "Bạn dùng mấy màn hình?",
+        value: "unknown",
+        answer: "Mình chưa rõ"
+      }
+    }
+  }, 18_000_000);
+  assert.deepEqual(multiRes.softPreferences.multiSelectTasks, ["work_study", "gaming", "photo_video"]);
+  assert.ok(multiRes.requirements.preferredRam >= 16);
+  assert.equal(multiRes.requirements.minRam, 0);
+  assert.equal(multiRes.requirements.minDisplays, undefined);
+
+  const unknownOnly = synthesizeBuildRequirements({
+    usageDescription: "Làm văn phòng",
+    surveyAnswers: {
+      additional_tasks: {
+        topic: "additional_tasks",
+        question: "Bạn dự định dùng máy cho những nhóm việc nào?",
+        value: ["unknown"],
+        answer: ["Mình chưa xác định"]
+      }
+    }
+  }, 15_000_000);
+  assert.deepEqual(unknownOnly.softPreferences.multiSelectTasks, []);
+});
+
+test("survey storage and task preferences influence ranking without creating hard minimums", () => {
+  const result = synthesizeBuildRequirements({
+    usageDescription: "Học tập và xử lý dữ liệu",
+    surveyAnswers: {
+      storage_capacity: { value: "heavy", answer: "Lưu cả kho dữ liệu lâu dài" },
+      storage_growth: { value: "local", answer: "Giữ phần lớn trên máy" },
+      task_priority: { value: "background", answer: "Tác vụ nặng chạy nền hoàn thành sớm" },
+      peak_load: { value: "sustained", answer: "Thường chạy liên tục hàng chục phút hoặc lâu hơn" }
+    }
+  }, 18_000_000);
+  assert.equal(result.requirements.preferredStorage, 1000);
+  assert.equal(result.requirements.minStorage, 0);
+  assert.equal(result.requirements.priority, "cpu");
+  assert.equal(result.softPreferences.peakLoad, "sustained");
+  assert.equal(result.softPreferences.taskPriority, "background");
+  const unknown = synthesizeBuildRequirements({ usageDescription: "Học tập", surveyAnswers: {
+    storage_growth: { value: "unknown", answer: "Mình chưa rõ" }
+  } }, 18_000_000);
+  assert.equal(unknown.requirements.preferredStorage, 512);
+});
+
 test("office searches integrated first and never returns a reference build if Gemini stalls", async () => {
   const inventory = [
     part(1, "CPU", "AMD Ryzen 5 5600G", 3_000_000, { socket: "AM4" }),

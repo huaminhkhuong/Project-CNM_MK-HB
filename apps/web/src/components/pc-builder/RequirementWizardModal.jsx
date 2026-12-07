@@ -82,15 +82,40 @@ export function RequirementWizardModal({ isOpen, ...props }) {
 }
 
 function answerLabels(questions, answers) {
-  return Object.fromEntries(questions.filter(q => answers[q.id] != null).map(q => [
-    q.label || q.id, q.options?.find(opt => opt.value === answers[q.id])?.label || answers[q.id]
-  ]));
+  return Object.fromEntries(questions.filter(q => {
+    const val = answers[q.id];
+    return Array.isArray(val) ? val.length > 0 : val != null;
+  }).map(q => {
+    const val = answers[q.id];
+    if (Array.isArray(val)) {
+      const labels = val.map(v => q.options?.find(opt => opt.value === v)?.label || v);
+      return [q.label || q.id, labels.join(", ")];
+    }
+    return [q.label || q.id, q.options?.find(opt => opt.value === val)?.label || val];
+  }));
 }
 
 function surveyContext(questions, answers) {
-  return Object.fromEntries(questions.filter(q => answers[q.id] != null).map(q => [
-    q.id, { topic: q.topic || q.id, question: q.label, value: answers[q.id], answer: q.options.find(option => option.value === answers[q.id])?.label || answers[q.id] }
-  ]));
+  return Object.fromEntries(questions.filter(q => {
+    const val = answers[q.id];
+    return Array.isArray(val) ? val.length > 0 : val != null;
+  }).map(q => {
+    const val = answers[q.id];
+    if (Array.isArray(val)) {
+      return [q.id, {
+        topic: q.topic || q.id,
+        question: q.label,
+        value: val,
+        answer: val.map(v => q.options?.find(option => option.value === v)?.label || v)
+      }];
+    }
+    return [q.id, {
+      topic: q.topic || q.id,
+      question: q.label,
+      value: val,
+      answer: q.options?.find(option => option.value === val)?.label || val
+    }];
+  }));
 }
 
 function readResolution(...values) {
@@ -356,17 +381,66 @@ function RequirementWizard({ suggestionForm, onClose, onSubmitProfile }) {
           </fieldset></div>
         </> : <fieldset disabled={busy}>
           <legend>{question?.label}</legend>
-          {question?.options?.map(option => <label className="builder-wizard__option" key={option.value}>
-            <input type="radio" name="wizard-answer" checked={answers[round - 1][question.id] === option.value}
-              onChange={() => setAnswers(prev => prev.map((entry, i) => i === round - 1 ? { ...entry, [question.id]: option.value } : entry))} />
-            <span><strong>{option.label}</strong>{option.desc && <small>{option.desc}</small>}</span>
-          </label>)}
+          {question?.type === "multi_select" && (
+            <p className="builder-wizard__multi-hint" style={{ fontSize: "13px", color: "#475569", margin: "0 0 10px" }}>
+              Có thể chọn nhiều đáp án
+            </p>
+          )}
+          {question?.options?.map(option => {
+            const isMulti = question.type === "multi_select";
+            const currentVal = answers[round - 1]?.[question.id];
+            const selectedArr = Array.isArray(currentVal) ? currentVal : [];
+            const checked = isMulti ? selectedArr.includes(option.value) : currentVal === option.value;
+            const exclusiveSet = new Set(question.exclusive_values || ["none", "unknown", "unsure"]);
+
+            const handleOptionChange = () => {
+              if (!isMulti) {
+                setAnswers(prev => prev.map((entry, i) => i === round - 1 ? { ...entry, [question.id]: option.value } : entry));
+                return;
+              }
+              const isExclusive = exclusiveSet.has(option.value);
+              let nextArr;
+              if (checked) {
+                nextArr = selectedArr.filter(v => v !== option.value);
+              } else if (isExclusive) {
+                nextArr = [option.value];
+              } else {
+                nextArr = [...selectedArr.filter(v => !exclusiveSet.has(v)), option.value];
+              }
+              setAnswers(prev => prev.map((entry, i) => i === round - 1 ? { ...entry, [question.id]: nextArr } : entry));
+            };
+
+            return (
+              <label className="builder-wizard__option" key={option.value}>
+                <input
+                  type={isMulti ? "checkbox" : "radio"}
+                  name={isMulti ? `wizard-answer-${question.id}` : "wizard-answer"}
+                  checked={checked}
+                  onChange={handleOptionChange}
+                />
+                <span><strong>{option.label}</strong>{option.desc && <small>{option.desc}</small>}</span>
+              </label>
+            );
+          })}
         </fieldset>}
         {error && <p role="alert" className="builder-wizard__alert">{error}</p>}
       </div>
       <footer>
         {round > 0 && <button type="button" disabled={busy} onClick={previous}>Quay lại</button>}
-        <button type="button" className="builder-wizard__next" disabled={busy || !purpose.trim() || (question && question.required !== false && answers[round - 1]?.[question.id] == null)} onClick={next}>
+        <button
+          type="button"
+          className="builder-wizard__next"
+          disabled={
+            busy ||
+            !purpose.trim() ||
+            (question && question.required !== false && (
+              question.type === "multi_select"
+                ? !Array.isArray(answers[round - 1]?.[question.id]) || answers[round - 1][question.id].length === 0
+                : answers[round - 1]?.[question.id] == null
+            ))
+          }
+          onClick={next}
+        >
           {busy ? "Đang chuẩn bị câu hỏi…" : !round ? "Tiếp tục làm rõ nhu cầu" : round === 2 && index + 1 === list.length ? "Tạo cấu hình đề xuất" : "Tiếp tục"}
         </button>
       </footer>
