@@ -10,6 +10,21 @@ import { beforeProposalDeadline } from "../src/modules/pc-builder/proposal-timin
 
 const app = createApp();
 
+test("survey ends at its deadline without retrying the AI service", async t => {
+  const abort = new AbortController();
+  const deadline = t.mock.method(AbortSignal, "timeout", (_ms: number) => abort.signal);
+  const fetchCall = t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
+    assert.equal(options.signal, abort.signal);
+    abort.abort();
+    throw abort.signal.reason;
+  });
+  const result = await ragClientService.getBuilderQuestions("Làm kế toán", 2);
+  assert.equal(deadline.mock.calls[0].arguments[0], 9000);
+  assert.equal(fetchCall.mock.callCount(), 1);
+  assert.equal(result.error_code, "provider_timeout");
+  assert.deepEqual(result.questions, []);
+});
+
 test("audit offers an in-stock compatible upgrade with its price difference and new build total", async t => {
   const products = [
     { skuId: 1, productName: "CPU AMD Ryzen 7 5700G", categoryName: "CPU", price: 3_000_000, stock: 5, specs: {} },

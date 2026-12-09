@@ -297,7 +297,7 @@
         "bộ nhớ"
       ],
       "type": "single_select",
-      "description": "Nhu cầu chừa khe RAM trống trên bo mạch chủ để nâng cấp thêm thanh RAM sau này",
+      "description": "Mong muốn dễ bổ sung bộ nhớ (RAM) sau này mà vẫn giữ bộ nhớ hiện tại",
       "build_usage": "Đặt keepRamSlot=true khi chọn reserve để chừa khe RAM nâng cấp"
     },
     "task_priority": {
@@ -822,7 +822,7 @@
         "đồ họa"
       ],
       "type": "single_select",
-      "description": "Nhóm phần mềm sáng tạo nội dung trọng tâm (chỉnh ảnh, dựng video, 3D)",
+      "description": "Loại công việc sáng tạo cần ưu tiên khi tư vấn cấu hình (chỉnh ảnh, dựng video, 3D)",
       "build_usage": "Bổ sung ngữ cảnh cho bước tổng hợp và chọn linh kiện"
     },
     "project_size": {
@@ -982,8 +982,8 @@
         },
         {
           "value": "medium",
-          "label": "Mở thêm vài ứng dụng nhẹ",
-          "meaning": "Mở thêm vài ứng dụng nhẹ"
+          "label": "Mở thêm vài ứng dụng",
+          "meaning": "Mở thêm một vài ứng dụng cùng lúc, không phân biệt ứng dụng nhẹ hay nặng"
         },
         {
           "value": "heavy",
@@ -1398,8 +1398,8 @@
         "bị đơ"
       ],
       "type": "multi_select",
-      "description": "Các nhóm ứng dụng khác khách có thể mở song song trên máy",
-      "build_usage": "Ghi nhận các nhóm ứng dụng chạy song song để ưu tiên RAM/GPU",
+      "description": "Những công việc từng làm máy hiện tại của khách phản hồi chậm",
+      "build_usage": "Ghi nhận trải nghiệm máy cũ làm ngữ cảnh mềm khi chọn linh kiện",
       "exclusive_values": [
         "unknown"
       ]

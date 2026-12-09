@@ -616,6 +616,10 @@ test("synthesizeBuildRequirements handles multi_select array answers and unknown
     }
   }, 15_000_000);
   assert.deepEqual(unknownOnly.softPreferences.multiSelectTasks, []);
+  const slowOldPc = synthesizeBuildRequirements({ usageDescription: "Làm văn phòng", surveyAnswers: {
+    main_apps: { topic: "main_apps", value: ["games"], answer: ["Máy cũ bị chậm khi chơi game"] }
+  } }, 15_000_000);
+  assert.deepEqual(slowOldPc.softPreferences.multiSelectTasks, []);
 });
 
 test("survey storage and task preferences influence ranking without creating hard minimums", () => {
@@ -637,6 +641,16 @@ test("survey storage and task preferences influence ranking without creating har
     storage_growth: { value: "unknown", answer: "Mình chưa rõ" }
   } }, 18_000_000);
   assert.equal(unknown.requirements.preferredStorage, 512);
+});
+
+test("balanced photo and video priority is passed as a soft editing preference", () => {
+  const result = synthesizeBuildRequirements({
+    usageDescription: "Chỉnh ảnh và dựng video",
+    surveyDomain: "editing",
+    surveyAnswers: { software_focus: { value: "photo_video_balanced" } }
+  }, 41_000_000);
+  assert.equal(result.softPreferences.editingFocus, "photo_video_balanced");
+  assert.equal(result.requirements.priority, "balanced");
 });
 
 test("office searches integrated first and never returns a reference build if Gemini stalls", async () => {

@@ -268,7 +268,9 @@ function RequirementWizard({ suggestionForm, onClose, onSubmitProfile }) {
       setRound(nextRound);
     } catch (err) {
       if (mounted.current && requestIdRef.current === reqId) {
-        setError(err.response?.data?.message || err.message || "Chưa tải được câu hỏi. Vui lòng thử lại.");
+        setError(["ECONNABORTED", "ETIMEDOUT"].includes(err.code)
+          ? "AI phản hồi quá lâu. Bạn có thể thử lại vòng này."
+          : err.response?.data?.message || err.message || "Chưa tải được câu hỏi. Vui lòng thử lại.");
       }
     } finally {
       if (mounted.current && requestIdRef.current === reqId) setBusy(false);

@@ -234,6 +234,7 @@ class RagClientService {
     previousDomain?: string,
     needProfile?: Record<string, any> | null
   ) {
+    const deadline = AbortSignal.timeout(9000);
     try {
       const response = await fetch(`${this.baseUrl}/v1/rag/pc-builder/questions`, {
         method: "POST",
@@ -247,12 +248,16 @@ class RagClientService {
           previous_domain: previousDomain,
           need_profile: needProfile || undefined
         }),
-        signal: AbortSignal.timeout(65000)
+        signal: deadline
       });
 
       if (!response.ok) throw new Error("Dịch vụ câu hỏi trả về HTTP " + response.status);
       return await response.json();
     } catch {
+      if (deadline.aborted) {
+        return { is_valid: false, source: "unavailable", questions: [], error_code: "provider_timeout",
+          error: "AI phản hồi quá lâu. Bạn có thể thử lại vòng này." };
+      }
       return { is_valid: false, source: "unavailable", questions: [], error_code: "provider_unavailable", error: "Chưa kết nối được dịch vụ AI. Bạn có thể thử lại vòng này." };
     }
   }

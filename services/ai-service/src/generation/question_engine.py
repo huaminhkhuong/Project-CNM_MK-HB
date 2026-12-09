@@ -3,6 +3,8 @@ import json
 import logging
 import re
 import requests
+from threading import Lock
+from time import monotonic
 import unicodedata
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -60,6 +62,11 @@ def known_topics(purpose):
                  if any(mentions(purpose, term) for term in terms))
     if re.search(r"\b\d+\s*fps\b", text):
         known.add("target_fps")
+    if (re.search(r"\b(?:lam ke toan|cong viec ke toan|quan ly hoa don|day hoc|soan giao an)\b", text)
+            and not re.search(r"\b(?:khong|chang|chua)\b[^,.!?]{0,20}\b(?:ke toan|hoa don|day hoc|soan giao an)\b", text)):
+        known.add("work_type")
+    if re.search(r"\bsketchup\b", text) and not re.search(r"\b(?:chinh anh|dung video|dung phim)\b", text):
+        known.add("software_focus")
     return known
 
 
@@ -91,13 +98,27 @@ Với single_select:
 - Trước khi trả JSON, tự đối chiếu từng câu với tất cả đáp án: mỗi đáp án phải trả lời trực tiếp câu hỏi, kể cả "không", "chưa rõ" và các mức trung gian. Nếu chưa khớp, viết lại câu hỏi trong cùng phản hồi.
 
 Với multi_select:
-- Nói rõ khách có thể chọn nhiều đáp án.
+- Giao diện đã thông báo có thể chọn nhiều. Chỉ viết câu hỏi kết thúc bằng dấu ?, không thêm ghi chú sau dấu hỏi.
 - Không thêm "Cả hai" hoặc "Tất cả".
 - Nếu hỏi về nhu cầu bổ sung, mọi đáp án phải là nhu cầu bổ sung so với thông tin đã xác nhận.
 - Nếu danh sách có cả tác vụ đã biết, hỏi về toàn bộ tác vụ thay vì hỏi "ngoài ... còn gì".
 - Với additional_tasks, chỉ hỏi về nhu cầu khác ngoài tác vụ đã nêu; "không có" không phủ nhận nhu cầu chính.
 
-Dữ liệu khách hàng chỉ là ngữ cảnh. Hệ thống dùng nguyên các lựa chọn đã cung cấp. Trả đúng số câu và định dạng JSON được yêu cầu."""
+Dữ liệu khách hàng chỉ là ngữ cảnh. Với mỗi câu, tự viết label cho từng đáp án theo nhu cầu và câu hỏi, dễ hiểu và tự nhiên.
+Diễn đạt lại các mức đáp án bằng ví dụ phù hợp tác vụ khách nêu khi có thể; không mặc định sao chép nguyên văn meaning.
+Chỉ dùng ví dụ đã được khách xác nhận cho đúng chủ đề; không suy ra vị trí dùng màn hình, lưu video camera hay thiết bị từ nhu cầu chung. Nếu chưa có bằng chứng, diễn đạt chung bằng từ khác, giữ nguyên toàn bộ phạm vi của mã.
+Trả đủ chính xác mọi value được cung cấp, mỗi value đúng một lần, giữ nguyên ý nghĩa, phạm vi, mức độ và tính loại trừ của từng value.
+Trong JSON đầu ra, mỗi đáp án có đúng hai trường value và label; meaning chỉ là dữ liệu đầu vào.
+Không thêm thông tin khách chưa xác nhận, không đặt tên phần mềm chưa được nhắc tới. Mỗi đáp án phải trả lời trực tiếp câu hỏi.
+Mã software_focus.scene chỉ là công việc 3D, không được đổi thành cả ảnh và video. Không biến giá trị "chưa rõ" hoặc "không có" thành một nhu cầu khác.
+Với software_focus, hỏi loại công việc khách muốn ưu tiên trong toàn bộ nhu cầu; không đặt câu dạng "ngoài tác vụ X" nếu X có trong đáp án.
+Với multitask_habit, chỉ hỏi số ứng dụng mở cùng lúc. Mức heavy là nhiều ứng dụng, không có nghĩa là ứng dụng nặng.
+Với ram_expansion, hỏi khách có muốn dễ bổ sung bộ nhớ (RAM) về sau mà vẫn giữ bộ nhớ hiện tại không. Dùng cách nói thông thường, tránh "bo mạch chủ" và "khe RAM".
+Không chép mô tả chủ đề thành câu hỏi. Không hỏi số FPS nếu đáp án chỉ mô tả mức độ mượt.
+Không dùng các lựa chọn về tệp Excel, video 4K hoặc ảnh web để mô tả tài liệu giáo án hay mô hình 3D; chọn chủ đề khác khi thang đáp án không phù hợp.
+Mỗi questions[].label PHẢI là một câu hỏi hoàn chỉnh nói trực tiếp với khách, có từ nghi vấn và kết thúc bằng dấu ?; không được trả cụm danh từ như "số lượng môi trường máy ảo" hay "mức độ mở nhiều ứng dụng".
+Trước khi xuất JSON, tự kiểm tra từng questions[].label và viết lại câu hỏi nào chưa kết thúc bằng dấu ?. Không thêm hướng dẫn sau dấu hỏi.
+Trả đúng số câu và định dạng JSON được yêu cầu."""
 
 
 def valid_wording(text, topic, previous):
@@ -115,6 +136,14 @@ def valid_wording(text, topic, previous):
     if any(folded(text) == folded(v.get("question", k) if isinstance(v, dict) else k) for k, v in previous.items()):
         return False
     normalized = folded(text)
+    if topic == "retail_camera" and normalized.endswith(" khong?"):
+        return False
+    if topic == "software_focus" and re.search(r"\bngoai\b", normalized):
+        return False
+    if topic == "dev_platform_env" and re.search(r"\b(?:docker|container)\b", normalized):
+        return False
+    if topic == "peak_load" and re.search(r"\b(?:choi game|choi valorant|choi lien minh)\b", normalized):
+        return False
     if topic in {"storage_capacity", "local_files", "work_scale"} and re.search(
             r"\b(bao lau|bao nhieu (?:gio|ngay|thang|nam)|thoi gian|tan suat)\b", normalized):
         return False
@@ -133,7 +162,8 @@ def valid_wording(text, topic, previous):
 PROFILE_INSTRUCTION = """Đọc nguyên văn mô tả và các câu trả lời của khách mua PC để bàn, kể cả phủ định.
 Xác định công việc chính dựa vào ý nghĩa. Ví dụ kế toán dùng Excel và không chơi game là office.
 Các mã nhóm: retail (máy tại quầy), office, gaming, editing, ai_programming, general (mục đích chưa rõ hoặc nghề đặc thù).
-Chỉ đánh dấu invalid nếu nội dung thực sự ngoài phạm vi tư vấn PC để bàn. Nghề nghiệp, kể cả nghề ít gặp, là nhu cầu hợp lệ.
+Phân biệt mô tả nhu cầu với lệnh gửi trực tiếp cho trợ lý. Yêu cầu trợ lý tính một phép toán, dịch câu hoặc thực hiện việc khác mà không mô tả cách dùng PC là invalid; đừng phân loại các lệnh như vậy thành general.
+Tên nghề, hoạt động hoặc tác vụ khách muốn làm trên PC, kể cả nghề ít gặp, là nhu cầu hợp lệ.
 Tạo hồ sơ nhu cầu:
 - tags: danh sách tag tiếng Anh dạng snake_case (ví dụ: office_accounting, microsoft_excel, multi_monitor, video_editing_4k).
 - facts: danh sách sự kiện trích từ mô tả gốc gồm key, value, state ("confirmed" nếu có bằng chứng nguyên văn, "inferred" nếu suy luận), evidence (cụm từ ngắn nguyên văn từ mô tả khách).
@@ -143,9 +173,10 @@ Tạo hồ sơ nhu cầu:
 - openTopics: gợi ý 3-6 mã chủ đề còn thiếu quan trọng nhất.
 Dùng kết quả phân loại ngay trong lần trả lời này để chọn câu hỏi theo chu_de_theo_nhom[domain].
 Câu hỏi phải tránh cả chủ đề hệ thống đã biết và chủ đề bạn vừa xác nhận trong hồ sơ.
-Trả một JSON gồm need_profile và questions. Ví dụ định dạng:
-{"need_profile":{"domain":"office","tags":["office_accounting","microsoft_excel"],"facts":[{"key":"gaming","value":false,"state":"confirmed","evidence":"không chơi game"}],"known":["work_type"],"known_evidence":{"work_type":"làm kế toán trên Excel"},"openTopics":["work_scale","multitask_habit"]},"questions":[{"id":"multitask_habit","label":"Bạn thường mở thêm bao nhiêu ứng dụng khi làm việc?"}]}.
-Ví dụ chỉ minh họa định dạng. Hãy trả đủ số câu theo yêu cầu. Nếu nội dung ngoài phạm vi, trả {"need_profile":{"domain":"invalid"},"questions":[]}."""
+Trả JSON gồm need_profile và questions. Mỗi câu có id, type, label và options;
+mỗi option có value và label. Tự tạo câu hỏi và nhãn đáp án dựa trên nhu cầu,
+giữ nguyên ý nghĩa mã được cung cấp. Hãy trả đủ số câu theo yêu cầu.
+Nếu nội dung ngoài phạm vi, trả {"need_profile":{"domain":"invalid"},"questions":[]}."""
 
 ROUND_GOALS = {
     1: "Làm rõ tác vụ chính, phần mềm và mức tải. Ưu tiên thông tin thay đổi CPU, GPU, RAM, SSD. "
@@ -155,11 +186,103 @@ ROUND_GOALS = {
 }
 
 
-def request_survey_model(instruction, context):
+class SurveyRateLimited(Exception):
+    pass
+
+
+class SurveyTimeout(Exception):
+    pass
+
+
+class SurveyProviderOverloaded(Exception):
+    pass
+
+
+_survey_model_lock = Lock()
+_survey_model_cooldowns: dict[str, float] = {}
+
+
+def select_survey_model():
+    primary = os.getenv("SURVEY_GEMINI_MODEL") or os.getenv("LLM_MODEL") or "gemini-3.5-flash-lite"
+    alternate = os.getenv("SURVEY_GEMINI_ALTERNATE_MODEL") or os.getenv("LLM_FALLBACK_MODEL")
+    models = (primary, alternate) if alternate and alternate != primary else (primary,)
+    now = monotonic()
+    with _survey_model_lock:
+        for model in models:
+            if _survey_model_cooldowns.get(model, 0) <= now:
+                return model
+    raise SurveyProviderOverloaded()
+
+
+def record_survey_overload(model, response):
+    try:
+        retry_after = min(60, max(15, int(response.headers.get("Retry-After", ""))))
+    except ValueError:
+        retry_after = 15
+    with _survey_model_lock:
+        _survey_model_cooldowns[model] = max(_survey_model_cooldowns.get(model, 0), monotonic() + retry_after)
+    high_demand = False
+    try:
+        payload = response.json()
+        error = payload.get("error", {}) if isinstance(payload, dict) else {}
+        error = error if isinstance(error, dict) else {}
+        status = error.get("status")
+        status = status if isinstance(status, str) and re.fullmatch(r"[A-Z_]{1,40}", status) else None
+        message = error.get("message")
+        high_demand = isinstance(message, str) and bool(re.search(r"high demand|overload", message, re.IGNORECASE))
+    except ValueError:
+        status = None
+    logger.warning("PC survey upstream HTTP 503 model=%s status=%s high_demand=%s cooldown_s=%d",
+                   model, status, high_demand, retry_after)
+
+
+def survey_response_schema(topics_by_domain, offered, needs_profile, candidate_count):
+    string = {"type": "string"}
+    strings = {"type": "array", "items": string}
+
+    def object_schema(properties, required):
+        return {"type": "object", "properties": properties, "required": required}
+
+    def enum(values):
+        return {"type": "string", "enum": list(values)}
+
+    option = object_schema({"value": string, "label": string}, ["value", "label"])
+    question = object_schema({
+        "id": enum(offered) if offered else string,
+        "type": enum(("single_select", "multi_select")),
+        "label": string,
+        "options": {"type": "array", "items": option, "minItems": 2},
+    }, ["id", "type", "label", "options"])
+    questions = {"type": "array", "items": question,
+                 "minItems": candidate_count, "maxItems": candidate_count}
+    if not needs_profile:
+        return object_schema({"questions": questions}, ["questions"])
+
+    fact = object_schema({
+        "key": enum(ALLOWED_FACT_KEYS),
+        "value": {"anyOf": [string, {"type": "integer"}, {"type": "boolean"}]},
+        "state": enum(("confirmed", "inferred")), "evidence": string,
+    }, ["key", "value", "state", "evidence"])
+    profile = object_schema({
+        "domain": enum(topics_by_domain), "tags": strings,
+        "facts": {"type": "array", "items": fact}, "known": strings,
+        "known_evidence": {"type": "object", "additionalProperties": string},
+        "openTopics": strings,
+    }, ["domain", "tags"])
+    valid = object_schema({"need_profile": profile, "questions": questions}, ["need_profile", "questions"])
+    invalid = object_schema({
+        "need_profile": object_schema({"domain": enum(("invalid",))}, ["domain"]),
+        "questions": {"type": "array", "items": question, "maxItems": 0},
+    }, ["need_profile", "questions"])
+    return {"anyOf": [invalid, valid]}
+
+
+def request_survey_model(instruction, context, schema):
     key = os.getenv("GEMINI_API_KEY") or os.getenv("LLM_API_KEY")
     if not key:
         return None
-    model = os.getenv("LLM_MODEL") or "gemini-3.5-flash-lite"
+    model = select_survey_model()
+    started = monotonic()
     try:
         response = requests.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
@@ -167,16 +290,25 @@ def request_survey_model(instruction, context):
             json={"systemInstruction": {"parts": [{"text": instruction}]},
                   "contents": [{"parts": [{"text": json.dumps(context, ensure_ascii=False)}]}],
                   "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2,
-                                       "maxOutputTokens": 4096}},
-            timeout=10, allow_redirects=False,
+                                       "responseJsonSchema": schema, "maxOutputTokens": 4096}},
+            timeout=(1.0, 7.5), allow_redirects=False,
         )
         response.raise_for_status()
         parts = response.json()["candidates"][0]["content"]["parts"]
         result = json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
+        if monotonic() - started >= 8.5:
+            raise SurveyTimeout()
         return result if isinstance(result, dict) else None
+    except requests.Timeout as exc:
+        raise SurveyTimeout() from exc
     except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
         status = exc.response.status_code if isinstance(exc, requests.HTTPError) and exc.response is not None else None
         logger.info("PC survey model %s unavailable: %s (HTTP %s)", model, type(exc).__name__, status)
+        if status == 429:
+            raise SurveyRateLimited() from exc
+        if status == 503:
+            record_survey_overload(model, exc.response)
+            raise SurveyProviderOverloaded() from exc
         return None
 
 
@@ -327,6 +459,8 @@ def build_need_profile(purpose: str, classification: dict, catalog: dict) -> dic
         if val is None:
             continue
         matched_ev = _evidence_matches(purpose, item.get("evidence"))
+        if key == "monitor_resolution" and matched_ev and "monitor_resolution" not in known_topics(matched_ev):
+            matched_ev = None
         state = item.get("state")
         if matched_ev:
             verified_state = "confirmed" if state in ("confirmed", None) else "inferred"
@@ -456,19 +590,34 @@ def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
         return {"is_valid": False, "questions": [], "error_code": "invalid_purpose",
                 "error": "Hãy nhập nhu cầu sử dụng PC để bắt đầu khảo sát."}
     catalog = dict(SURVEY["questions"])
+    # Only offer equal priority when both editing activities were stated.
+    active_clauses = [clause.strip() for clause in re.split(r"[,;.!?]|\b(?:nhung|con|va)\b", folded(purpose))
+                      if not re.search(r"\b(?:khong|chua|chang)\b", clause)]
+    if (any(re.search(r"\bchinh (?:sua )?anh\b", clause) for clause in active_clauses)
+            and any(re.search(r"\bdung (?:video|phim)\b", clause) for clause in active_clauses)):
+        focus = catalog["software_focus"]
+        includes_3d = any(re.search(r"\b(?:3d|ba chieu|sketchup|blender)\b", clause) for clause in active_clauses)
+        options = [option for option in focus["options"] if includes_3d or option["value"] != "scene"]
+        catalog["software_focus"] = {
+            **focus,
+            "options": [*options, {"value": "photo_video_balanced",
+                                   "meaning": "Ưu tiên chỉnh sửa ảnh và dựng video ngang nhau"}],
+        }
     # Only exclude tasks explicitly stated in the original request, not model inferences.
     additional = catalog.get("additional_tasks")
     if additional:
         known_tasks = set()
+        patterns = {
+            "gaming": r"\b(?:choi game|gaming|valorant|lien minh|lmht|game aaa)\b",
+            "photo_video": r"\b(?:chinh anh|dung video|dung phim|thiet ke do hoa)\b",
+            "work_study": r"\b(?:van phong|hoc tap|ke toan|excel)\b",
+        }
         for clause in re.split(r"[,;.!?]|\b(?:nhung|con|va)\b", folded(purpose)):
-            if re.search(r"\b(?:khong|chua|chang)\b", clause):
-                continue
-            if re.search(r"\b(?:choi game|gaming|valorant|lien minh|lmht|game aaa)\b", clause):
-                known_tasks.add("gaming")
-            if re.search(r"\b(?:chinh anh|dung video|dung phim|thiet ke do hoa)\b", clause):
-                known_tasks.add("photo_video")
-            if re.search(r"\b(?:van phong|hoc tap|ke toan|excel)\b", clause):
-                known_tasks.add("work_study")
+            for task, pattern in patterns.items():
+                for match in re.finditer(pattern, clause):
+                    prefix = clause[:match.start()]
+                    if not re.search(r"\b(?:khong|chua|chang)(?:\s+(?:can|muon|choi|dung|lam|su dung))?\s*$", prefix):
+                        known_tasks.add(task)
         catalog["additional_tasks"] = {
             **additional,
             "options": [option for option in additional["options"] if option["value"] not in known_tasks],
@@ -488,9 +637,11 @@ def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
     }
     offered = dict.fromkeys(key for keys in topics_by_domain.values() for key in keys)
     limits = SURVEY["round_limits"][str(step)]
+    candidate_count = min(limits["max"] + 1, *(len(keys) for keys in topics_by_domain.values()))
+    schema = survey_response_schema(topics_by_domain, offered, needs_profile, candidate_count)
     instruction = (DESKTOP_INSTRUCTION + "\n" + SURVEY_INSTRUCTION + "\n" + ROUND_GOALS[step]
-                   + f" Chọn từ {limits['min']} đến {limits['max']} chủ đề khác nhau."
-                   + f" Ưu tiên {limits['max']} câu khi đủ chủ đề thực sự liên quan."
+                   + f" Trả đúng {candidate_count} câu khác chủ đề, xếp chủ đề hữu ích nhất trước."
+                   + " Nếu thiếu chủ đề chuyên biệt, dùng chủ đề chung phù hợp còn trong danh mục. Không lặp chủ đề."
                    + " Viết câu hỏi gắn với ngữ cảnh, giữ nguyên ý và thang trả lời. Chỉ dùng mã còn trong chu_de."
                    + " Không hỏi lại điều khách đã nói, không tự thêm tên phần mềm, game hoặc thông số.")
     if personalized:
@@ -512,10 +663,22 @@ def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
         instruction += "\n" + PROFILE_INSTRUCTION
         context["chu_de_theo_nhom"] = topics_by_domain
     else:
-        instruction += '\nDùng hồ sơ đã xác nhận. Chỉ trả JSON {"questions":[{"id":"mã chủ đề","type":"single_select|multi_select","label":"Câu hỏi?"}]}.'
+        instruction += '\nDùng hồ sơ đã xác nhận. Chỉ trả JSON {"questions":[{"id":"mã chủ đề","type":"single_select|multi_select","label":"Câu hỏi?","options":[{"value":"mã đáp án","label":"Nhãn đáp án"}]}]}.'
         context.update(nhom=profile["domain"], ho_so=profile)
 
-    result = request_survey_model(instruction, context)
+    started = monotonic()
+    try:
+        result = request_survey_model(instruction, context, schema)
+    except SurveyTimeout:
+        logger.info("PC survey round %s timed out after %d ms", step, (monotonic() - started) * 1000)
+        return {**unavailable, "need_profile": profile, "error_code": "provider_timeout",
+                "error": f"AI phản hồi quá lâu ở vòng {step}. {retry_message} Bạn có thể thử lại."}
+    except SurveyRateLimited:
+        return {**unavailable, "need_profile": profile, "error_code": "provider_rate_limited",
+                "error": f"Dịch vụ AI đang giới hạn lượt yêu cầu. {retry_message} Hãy thử lại sau ít phút."}
+    except SurveyProviderOverloaded:
+        return {**unavailable, "need_profile": profile, "error_code": "provider_overloaded",
+                "error": f"Dịch vụ AI đang tạm quá tải. {retry_message} Bạn có thể thử lại vòng này."}
     if result is None:
         return {**unavailable, "need_profile": profile, "error_code": "provider_unavailable",
                 "error": f"AI chưa phản hồi được khảo sát vòng {step}. {retry_message} Bạn có thể thử lại."}
@@ -527,6 +690,7 @@ def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
             return {"is_valid": False, "questions": [], "error_code": "invalid_purpose",
                     "error": "Hãy mô tả công việc hoặc trò chơi bạn muốn dùng trên PC."}
         if not isinstance(domain, str) or domain not in topics_by_domain:
+            logger.info("PC survey round %s received an invalid profile domain", step)
             return {**unavailable, "error_code": "invalid_profile",
                     "error": f"AI chưa phân tích được nhu cầu. {retry_message} Bạn có thể thử lại."}
         profile = build_need_profile(purpose, classification, catalog)
@@ -541,6 +705,9 @@ def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
     wording_fallback_count = 0
     rejected_reasons = {}
     entries = result.get("questions")
+    logger.info("PC survey round %s (%s) received %d candidates (requested=%d, provider_ms=%d)",
+                step, domain, len(entries) if isinstance(entries, list) else 0,
+                candidate_count, (monotonic() - started) * 1000)
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
             continue
@@ -556,22 +723,36 @@ def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
             rejected_reasons[key] = f"type_mismatch:{model_type}!={expected_type}"
             continue
         model_options = entry.get("options")
-        if expected_type == "multi_select" and isinstance(model_options, list):
-            allowed_vals = {o["value"] for o in question["options"]}
-            seen_vals = set()
-            bad_opt = False
-            for opt in model_options:
-                val = opt.get("value") if isinstance(opt, dict) else opt
-                lbl = opt.get("label") if isinstance(opt, dict) else None
-                if not isinstance(val, str) or val not in allowed_vals or val in seen_vals:
-                    bad_opt = True
-                    break
-                if isinstance(opt, dict) and (not isinstance(lbl, str) or not lbl.strip()):
-                    bad_opt = True
-                    break
-                seen_vals.add(val)
-            if bad_opt or not seen_vals:
-                rejected_reasons[key] = "invalid_or_duplicate_option_values"
+        allowed_vals = {o["value"] for o in question["options"]}
+        if not isinstance(model_options, list):
+            rejected_reasons[key] = "missing_generated_options"
+            continue
+        generated_options = []
+        seen_vals = set()
+        seen_labels = set()
+        for opt in model_options:
+            val = opt.get("value") if isinstance(opt, dict) else None
+            lbl = (opt.get("label") or opt.get("meaning")) if isinstance(opt, dict) else None
+            if (not isinstance(val, str) or val not in allowed_vals or val in seen_vals or
+                    not isinstance(lbl, str) or not lbl.strip() or len(lbl.strip()) > 180 or
+                    asks_about_network(lbl) or mentions_laptop_feature(lbl) or folded(lbl) in seen_labels or
+                    (key == "software_focus" and val == "scene" and not re.search(r"\b(?:3d|ba chieu)\b", folded(lbl)))):
+                break
+            seen_vals.add(val)
+            seen_labels.add(folded(lbl))
+            generated_options.append({"value": val, "label": lbl.strip()})
+        if seen_vals != allowed_vals or len(generated_options) != len(model_options):
+            rejected_reasons[key] = "invalid_or_duplicate_option_values"
+            continue
+        if key == "peak_load":
+            by_value = {option["value"]: folded(option["label"]) for option in generated_options}
+            if not re.search(r"\b(?:hiem khi|it khi|khong|hau nhu khong)\b", by_value.get("light", "")):
+                rejected_reasons[key] = "option_meaning_mismatch"
+                continue
+        if key == "multitask_habit":
+            by_value = {option["value"]: folded(option["label"]) for option in generated_options}
+            if re.search(r"\b(?:nang|dung luong lon)\b", by_value.get("heavy", "")):
+                rejected_reasons[key] = "option_meaning_mismatch"
                 continue
         if domain == "office" and key in {"work_scale", "local_files"} and {"work_scale", "local_files"} & selected.keys():
             rejected_reasons[key] = "duplicate_office_scale_topic"
@@ -579,23 +760,24 @@ def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
         if asks_about_network(label) or mentions_laptop_feature(label) or folded(label) in used_labels:
             rejected_reasons[key] = "disallowed_or_duplicate_label"
             continue
-        has_valid_wording = valid_wording(label, key, previous)
-        wording = label.strip() if has_valid_wording else question["label"]
+        wording = label.strip()
+        if expected_type == "multi_select":
+            wording = re.sub(r"\s*\(\s*(?:có thể |hãy )?chọn nhiều(?: đáp án)?\s*\)\s*$", "", wording, flags=re.IGNORECASE).strip()
+        if not valid_wording(wording, key, previous):
+            rejected_reasons[key] = "invalid_wording"
+            continue
         normalized_wording = folded(wording)
         if normalized_wording in used_labels:
             rejected_reasons[key] = "duplicate_fallback_label"
             continue
         used_labels.add(normalized_wording)
-        if not has_valid_wording:
-            wording_fallback_count += 1
-            rejected_reasons[key] = "wording_fallback"
         item = {
             "id": key,
             "topic": question.get("topic", key),
             "label": wording,
             "type": expected_type,
             "required": True,
-            "options": [{"value": o["value"], "label": o["label"]} for o in question["options"]],
+            "options": generated_options,
         }
         if expected_type == "multi_select" and question.get("exclusive_values"):
             item["exclusive_values"] = question["exclusive_values"]
@@ -606,7 +788,7 @@ def generate_dynamic_questions(purpose: str, budget: Optional[int] = 20000000,
         logger.info("PC survey round %d (%s) topic validation notes: %s", step, domain, rejected_reasons)
     if len(selected) >= limits["min"]:
         return {"is_valid": True, "purpose": purpose, "domain": domain, "step": step,
-                "total_steps": 2, "source": "llm", "need_profile": profile,
+                "total_steps": 2, "source": "llm", "provider": "gemini", "need_profile": profile,
                 "wording_fallback_count": wording_fallback_count,
                 "rejected_reasons": rejected_reasons,
                 "questions": list(selected.values())}

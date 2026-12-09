@@ -177,6 +177,7 @@ export type SynthesizedRequirementsResult = {
     storageGrowth?: string;
     taskPriority?: string;
     peakLoad?: string;
+    editingFocus?: "photo" | "video" | "scene" | "photo_video_balanced";
     preferredGpuBrand?: "nvidia" | "amd" | "intel";
     multiSelectTasks?: string[];
     tags: string[];
@@ -262,17 +263,17 @@ export function synthesizeBuildRequirements(payload: any, budget: number): Synth
   const multitaskAnswer = findAnswer("multitask_habit");
   const priorityAnswer = findAnswer("task_priority");
   const peakAnswer = findAnswer("peak_load");
+  const editingFocus = findAnswer("software_focus")?.value;
   const storageGrowthAnswer = findAnswer("storage_growth");
   const cameraAnswer = findAnswer("retail_camera");
   const additionalTasksAnswer = findAnswer("additional_tasks");
-  const mainAppsAnswer = findAnswer("main_apps");
 
   const readMultiValues = (ans: any): string[] => {
     if (!ans) return [];
     const raw = Array.isArray(ans.value) ? ans.value : typeof ans.value === "string" ? [ans.value] : [];
     return raw.map((v: any) => String(v || "").trim()).filter(v => v && !["none", "unknown", "unsure"].includes(v));
   };
-  const multiSelectTasks = [...new Set([...readMultiValues(additionalTasksAnswer), ...readMultiValues(mainAppsAnswer)])];
+  const multiSelectTasks = [...new Set(readMultiValues(additionalTasksAnswer))];
   const rawClarifications = (payload.clarifications && typeof payload.clarifications === "object" ? payload.clarifications : {}) as Record<string, string>;
   const clarifications: Record<string, string> = {};
   if (["two_native_hdmi", "mixed_ports", "unknown"].includes(rawClarifications.display_ports)) {
@@ -458,6 +459,9 @@ export function synthesizeBuildRequirements(payload: any, budget: number): Synth
       storageGrowth: storageGrowthAnswer?.value,
       taskPriority: priorityAnswer?.value,
       peakLoad: peakAnswer?.value,
+      editingFocus: workload === "editing" && ["photo", "video", "scene", "photo_video_balanced"].includes(editingFocus)
+        ? editingFocus
+        : undefined,
       preferredGpuBrand,
       multiSelectTasks,
       tags: Array.isArray(profile?.tags) ? profile.tags : []

@@ -9,10 +9,19 @@ class BuilderQuestionsTest(unittest.TestCase):
     def setUp(self):
         self.addCleanup(patch.stopall)
         patch.dict(survey.os.environ, {"GEMINI_API_KEY": "test", "LLM_MODEL": "one", "LLM_FALLBACK_MODEL": "two"}).start()
+        patch.dict(survey.os.environ, {"SURVEY_GEMINI_MODEL": "", "SURVEY_GEMINI_ALTERNATE_MODEL": ""}).start()
+        patch.object(survey, "_survey_model_cooldowns", {}).start()
         self.post = patch.object(survey.requests, "post").start()
 
     def model(self, result):
         from unittest.mock import Mock
+        for question in result.get("questions", []):
+            topic = survey.SURVEY["questions"].get(question.get("id"))
+            if topic and "options" not in question:
+                options = topic["options"]
+                if question.get("id") == "additional_tasks":
+                    options = [option for option in options if option["value"] != "gaming"]
+                question["options"] = [{"value": option["value"], "label": option["label"]} for option in options]
         response = Mock()
         response.json.return_value = {"candidates": [{"content": {"parts": [{"text": json.dumps(result, ensure_ascii=False)}]}}]}
         return response
@@ -90,7 +99,7 @@ class BuilderQuestionsTest(unittest.TestCase):
         self.assertEqual(len(result["questions"]), 4)
         self.assertEqual(self.sent(0)["nhu_cau"], purpose)
         self.assertNotIn("nhom", self.sent(0))
-        self.assertIn("work_type", self.sent(0)["chu_de_theo_nhom"]["office"])
+        self.assertNotIn("work_type", self.sent(0)["chu_de_theo_nhom"]["office"])
         self.assertTrue({"work_type", "game_genre", "primary_purpose"}.isdisjoint(q["id"] for q in result["questions"]))
         self.post.assert_called_once()
 
@@ -128,7 +137,7 @@ class BuilderQuestionsTest(unittest.TestCase):
             result = survey.generate_dynamic_questions("Chơi TFT", step=step)
             self.assertFalse(result["is_valid"])
             self.assertEqual(result["questions"], [])
-            self.assertEqual(result["error_code"], "provider_unavailable")
+            self.assertEqual(result["error_code"], "provider_timeout")
             self.post.assert_called_once()
             self.assertIn("/one:generateContent", self.post.call_args.args[0])
 
@@ -187,7 +196,7 @@ class BuilderQuestionsTest(unittest.TestCase):
         previous = {"retail_camera": {"topic": "retail_camera", "value": "continuous", "answer": "Có, cả ngày"}}
         params = {"previous_answers": previous, "step": 2, "need_profile": {"version": 1, "domain": "retail"}}
         failure = survey.generate_dynamic_questions("Quản lý quán cà phê", **params)
-        self.assertEqual(failure["error_code"], "provider_unavailable")
+        self.assertEqual(failure["error_code"], "provider_timeout")
         self.post.assert_called_once()
         result = survey.generate_dynamic_questions("Quản lý quán cà phê", **params)
         self.assertEqual(result["source"], "llm")
@@ -228,8 +237,7 @@ class BuilderQuestionsTest(unittest.TestCase):
               for key in ("local_files", "storage_capacity", "task_priority")],
         ]})
         qs=survey.generate_dynamic_questions("Làm kế toán")["questions"]
-        self.assertEqual(len(qs),4)
-        self.assertEqual(qs[0]["options"], [{"value": o["value"], "label": o["label"]} for o in survey.SURVEY["questions"]["multitask_habit"]["options"]])
+        self.assertEqual(len(qs),0)
         self.assertTrue({"connection","work_scale","peak_load"}.isdisjoint(q["id"] for q in qs))
         self.post.assert_called_once()
 
@@ -240,8 +248,8 @@ class BuilderQuestionsTest(unittest.TestCase):
         self.assertTrue(survey.valid_wording("Bạn thường mở thêm bao nhiêu ứng dụng ngoài Excel?","multitask_habit",{}))
         self.assertFalse(survey.valid_wording("Bạn cần lưu trữ lượng dữ liệu công việc trong bao lâu?","storage_capacity",{}))
 
-    def test_backend_always_attaches_approved_options_without_extra_review_call(self):
-        variants = {"light": "Chỉ mở Excel", "medium": "Mở Excel và vài tab nhẹ", "heavy": "Chạy Excel cùng nhiều ứng dụng"}
+    def test_backend_returns_generated_options_with_approved_codes_without_extra_call(self):
+        variants = [{"value": "light", "label": "Chỉ mở Excel"}, {"value": "medium", "label": "Mở Excel và vài tab nhẹ"}, {"value": "heavy", "label": "Chạy Excel cùng nhiều ứng dụng"}]
         questions = [{"id": k, "label": survey.SURVEY["questions"][k]["label"]} for k in
                      ["multitask_habit", "storage_capacity", "work_scale", "peak_load"]]
         questions[0]["options"] = variants
@@ -249,7 +257,36 @@ class BuilderQuestionsTest(unittest.TestCase):
         result = survey.generate_dynamic_questions("Dùng Excel")
         self.post.assert_called_once()
         options = result["questions"][0]["options"]
-        self.assertEqual(options, [{"value": o["value"], "label": o["label"]} for o in survey.SURVEY["questions"]["multitask_habit"]["options"]])
+        self.assertEqual(options, variants)
+
+    def test_returned_question_and_options_come_from_model_response(self):
+        questions = [{"id": key, "label": survey.SURVEY["questions"][key]["label"]} for key in
+                     ["multitask_habit", "storage_capacity", "work_scale", "peak_load"]]
+        questions[0]["label"] = "Khi xử lý báo cáo, bạn mở thêm bao nhiêu ứng dụng?"
+        questions[0]["options"] = [{"value": "light", "label": "Chỉ mở bảng báo cáo"},
+            {"value": "medium", "label": "Thêm vài ứng dụng nhẹ"},
+            {"value": "heavy", "label": "Mở nhiều ứng dụng cùng lúc"}]
+        self.post.return_value = self.model({"need_profile": {"domain": "office"}, "questions": questions})
+        result = survey.generate_dynamic_questions("Xử lý báo cáo")
+        self.assertTrue(result["is_valid"])
+        self.assertEqual(result["provider"], "gemini")
+        self.assertEqual(result["questions"][0]["label"], questions[0]["label"])
+        self.assertEqual(result["questions"][0]["options"], questions[0]["options"])
+        self.assertEqual(result["wording_fallback_count"], 0)
+        self.post.assert_called_once()
+
+    def test_model_response_without_options_is_not_filled_from_catalog(self):
+        from unittest.mock import Mock
+        result = {"need_profile": {"domain": "office"}, "questions": [
+            {"id": key, "label": survey.SURVEY["questions"][key]["label"]} for key in
+            ["multitask_habit", "storage_capacity", "work_scale", "peak_load"]]}
+        response = Mock()
+        response.json.return_value = {"candidates": [{"content": {"parts": [{"text": json.dumps(result)}]}}]}
+        self.post.return_value = response
+        actual = survey.generate_dynamic_questions("Xử lý báo cáo")
+        self.assertFalse(actual["is_valid"])
+        self.assertEqual(actual["questions"], [])
+        self.assertEqual(actual["rejected_reasons"]["multitask_habit"], "missing_generated_options")
 
     def test_reviewed_answers_never_ask_about_network_or_laptop(self):
         for entry in survey.SURVEY["questions"].values():
@@ -327,6 +364,76 @@ class BuilderQuestionsTest(unittest.TestCase):
         self.assertIn("monitor_resolution", survey.known_topics("Dùng màn hình 2K"))
         self.assertNotIn("media_resolution", survey.known_topics("Dùng màn hình 2K"))
 
+    def test_video_resolution_is_not_confirmed_as_monitor_resolution(self):
+        profile = survey.build_need_profile("Dựng video 4K", {"domain": "editing", "facts": [
+            {"key": "monitor_resolution", "value": "4k", "state": "confirmed", "evidence": "video 4K"}
+        ]}, survey.SURVEY["questions"])
+        self.assertFalse(any(f["key"] == "monitor_resolution" and f["state"] == "confirmed" for f in profile["facts"]))
+
+    def test_rate_limit_is_reported_without_retry_or_fallback(self):
+        from unittest.mock import Mock
+        response = Mock(status_code=429)
+        self.post.side_effect = survey.requests.HTTPError(response=response)
+        result = survey.generate_dynamic_questions("Dựng video", step=1)
+        self.assertEqual(result["error_code"], "provider_rate_limited")
+        self.assertEqual(result["questions"], [])
+        self.post.assert_called_once()
+
+    def test_multi_select_hint_after_question_does_not_trigger_fallback(self):
+        self.post.return_value = self.model({"need_profile": {"domain": "gaming"}, "questions": [
+            {"id": "additional_tasks", "type": "multi_select", "label": "Ngoài chơi game, bạn còn dùng máy làm gì? (Có thể chọn nhiều đáp án)"},
+            *[{"id": key, "label": survey.SURVEY["questions"][key]["label"]} for key in
+              ("monitor_resolution", "target_fps", "game_stream")]
+        ]})
+        result = survey.generate_dynamic_questions("Chơi Valorant", step=1)
+        question = next(q for q in result["questions"] if q["id"] == "additional_tasks")
+        self.assertEqual(question["label"], "Ngoài chơi game, bạn còn dùng máy làm gì?")
+        self.assertEqual(result["wording_fallback_count"], 0)
+
+    def test_rejects_changed_or_missing_option_codes_without_fallback(self):
+        questions = [{"id": key, "label": survey.SURVEY["questions"][key]["label"]} for key in
+                     ("work_scale", "monitor_count", "multitask_habit", "storage_capacity")]
+        questions[2]["options"] = [{"value": "light", "label": "Một ứng dụng"},
+                                   {"value": "medium", "label": "Vài ứng dụng"},
+                                   {"value": "invented", "label": "Nhiều ứng dụng"}]
+        self.post.return_value = self.model({"need_profile": {"domain": "office"}, "questions": questions})
+        result = survey.generate_dynamic_questions("Làm kế toán")
+        self.assertFalse(result["is_valid"])
+        self.assertEqual(result["rejected_reasons"]["multitask_habit"], "invalid_or_duplicate_option_values")
+        self.post.assert_called_once()
+
+    def test_rejects_3d_code_relabelled_as_both_photo_and_video(self):
+        questions = [{"id": key, "label": survey.SURVEY["questions"][key]["label"]} for key in
+                     ("software_focus", "project_size", "export_frequency", "editing_effects")]
+        questions[0]["options"] = [{"value": "photo", "label": "Chỉnh ảnh"},
+            {"value": "video", "label": "Dựng video"}, {"value": "scene", "label": "Cả hai"}]
+        self.post.return_value = self.model({"need_profile": {"domain": "editing"}, "questions": questions})
+        result = survey.generate_dynamic_questions("Sáng tạo nội dung ảnh, video và mô hình 3D")
+        self.assertFalse(result["is_valid"])
+        self.assertEqual(result["rejected_reasons"]["software_focus"], "invalid_or_duplicate_option_values")
+
+    def test_peak_load_does_not_turn_light_usage_into_short_gaming(self):
+        questions = [{"id": key, "label": survey.SURVEY["questions"][key]["label"]} for key in
+                     ("work_scale", "monitor_count", "multitask_habit", "peak_load")]
+        questions[-1]["options"] = [{"value": "light", "label": "Chỉ chơi trong thời gian ngắn"},
+            {"value": "short", "label": "Từng đợt ngắn, khoảng vài phút"},
+            {"value": "sustained", "label": "Thường chạy liên tục hàng chục phút hoặc lâu hơn"}]
+        self.post.return_value = self.model({"need_profile": {"domain": "office"}, "questions": questions})
+        result = survey.generate_dynamic_questions("Làm kế toán")
+        self.assertFalse(result["is_valid"])
+        self.assertEqual(result["rejected_reasons"]["peak_load"], "option_meaning_mismatch")
+
+    def test_multitasking_heavy_means_many_apps_not_heavy_apps(self):
+        questions = [{"id": key, "label": survey.SURVEY["questions"][key]["label"]} for key in
+                     ("work_scale", "monitor_count", "multitask_habit", "peak_load")]
+        questions[2]["options"] = [{"value": "light", "label": "Chỉ dùng ứng dụng chính"},
+            {"value": "medium", "label": "Mở thêm vài ứng dụng nhẹ"},
+            {"value": "heavy", "label": "Mở nhiều ứng dụng nặng cùng lúc"}]
+        self.post.return_value = self.model({"need_profile": {"domain": "office"}, "questions": questions})
+        result = survey.generate_dynamic_questions("Làm kế toán")
+        self.assertFalse(result["is_valid"])
+        self.assertEqual(result["rejected_reasons"]["multitask_habit"], "option_meaning_mismatch")
+
     def test_additional_tasks_excludes_confirmed_tasks_from_prompt_and_response(self):
         self.post.return_value = self.model({
             "need_profile": {"domain": "gaming"},
@@ -340,6 +447,87 @@ class BuilderQuestionsTest(unittest.TestCase):
         self.assertNotIn("gaming", [o["value"] for o in question["options"]])
         self.assertNotIn("gaming", [o["value"] for o in self.sent(0)["chu_de"]["additional_tasks"]["dap_an"]])
         self.assertIn("none", [o["value"] for o in question["options"]])
+
+    def test_unrelated_negation_does_not_remove_confirmed_gaming(self):
+        self.post.return_value = self.plan("monitor_resolution", "target_fps", "game_stream", "multitask_habit", profile="gaming")
+        survey.generate_dynamic_questions("Chơi Valorant trên màn hình 2K không stream", step=1)
+        options = self.sent(0)["chu_de"]["additional_tasks"]["dap_an"]
+        self.assertNotIn("gaming", [option["value"] for option in options])
+
+    def test_virtual_machine_question_does_not_claim_docker_is_a_vm(self):
+        self.assertFalse(survey.valid_wording("Bạn chạy bao nhiêu máy ảo hoặc Docker?", "dev_platform_env", {}))
+        self.assertTrue(survey.valid_wording("Bạn chạy bao nhiêu máy ảo cùng lúc?", "dev_platform_env", {}))
+
+    def test_mixed_editing_allows_balanced_priority_but_forbids_outside_scope_question(self):
+        self.post.return_value = self.plan(profile="editing")
+        survey.generate_dynamic_questions("Chỉnh sửa ảnh và dựng video")
+        options = self.sent(0)["chu_de"]["software_focus"]["dap_an"]
+        self.assertEqual([option["value"] for option in options], ["photo", "video", "photo_video_balanced"])
+        self.assertIn("work_type", survey.known_topics("Dạy học trực tuyến và soạn giáo án"))
+        self.assertFalse(survey.valid_wording("Ngoài thiết kế 3D, bạn có làm thêm ảnh không?", "software_focus", {}))
+
+    def test_provider_503_routes_a_later_round_attempt_to_alternate_gemini(self):
+        response = survey.requests.Response()
+        response.status_code = 503
+        self.post.side_effect = [response, self.plan("peak_load", "storage_growth", "ram_expansion")]
+        previous = {"retail_camera": {"topic": "retail_camera", "value": "continuous"}}
+        params = {"step": 2, "previous_answers": previous, "need_profile": {"version": 1, "domain": "retail"}}
+        result = survey.generate_dynamic_questions("Quản lý quán cà phê", **params)
+        self.assertEqual(result["error_code"], "provider_overloaded")
+        self.assertEqual(result["questions"], [])
+        self.post.assert_called_once()
+        self.assertIn("/one:generateContent", self.post.call_args.args[0])
+        recovered = survey.generate_dynamic_questions("Quản lý quán cà phê", **params)
+        self.assertTrue(recovered["is_valid"])
+        self.assertEqual(recovered["provider"], "gemini")
+        self.assertEqual(self.post.call_count, 2)
+        self.assertIn("/two:generateContent", self.post.call_args.args[0])
+        self.assertEqual(self.sent(0), self.sent(1))
+
+    def test_both_models_cooling_off_then_primary_recovers(self):
+        response = survey.requests.Response()
+        response.status_code = 503
+        response.headers["Retry-After"] = "30"
+        self.post.side_effect = [response, response, self.plan("work_scale", profile="office")]
+        with patch.object(survey, "monotonic", return_value=100) as now:
+            for _ in range(3):
+                result = survey.generate_dynamic_questions("Làm kế toán")
+                self.assertEqual(result["error_code"], "provider_overloaded")
+            self.assertEqual(self.post.call_count, 2)
+            now.return_value = 131
+            survey.generate_dynamic_questions("Làm kế toán")
+            self.assertIn("/one:generateContent", self.post.call_args.args[0])
+            self.assertEqual(self.post.call_count, 3)
+
+    def test_extra_model_questions_keep_single_call_and_display_limit(self):
+        questions = [{"id": key, "label": survey.SURVEY["questions"][key]["label"]} for key in
+                     ("retail_camera", "retail_reports", "monitor_count", "multitask_habit", "storage_capacity", "ram_expansion")]
+        questions[0]["label"] = "Bạn có thường xem camera không?"
+        self.post.return_value = self.model({"need_profile": {"domain": "retail"}, "questions": questions})
+        result = survey.generate_dynamic_questions("Máy tính tiền cho quán cà phê")
+        self.assertTrue(result["is_valid"])
+        self.assertEqual(len(result["questions"]), 5)
+        self.assertEqual(result["rejected_reasons"]["retail_camera"], "invalid_wording")
+        self.post.assert_called_once()
+
+    def test_extra_candidates_survive_two_invalid_questions_without_fallback(self):
+        questions = [{"id": key, "label": survey.SURVEY["questions"][key]["label"]} for key in
+                     ("retail_camera", "retail_reports", "monitor_count", "multitask_habit", "storage_capacity", "ram_expansion")]
+        questions[0]["label"] = "Bạn có thường xem camera không?"
+        questions[1]["label"] = "Báo cáo"
+        self.post.return_value = self.model({"need_profile": {"domain": "retail"}, "questions": questions})
+        result = survey.generate_dynamic_questions("Máy tính tiền cho quán cà phê")
+        self.assertTrue(result["is_valid"])
+        self.assertEqual(len(result["questions"]), 4)
+        self.assertEqual(result["wording_fallback_count"], 0)
+        self.assertTrue(all(q["label"] in [item["label"] for item in questions[2:]] for q in result["questions"]))
+        schema = self.post.call_args.kwargs["json"]["generationConfig"]["responseJsonSchema"]
+        outside_scope, valid = schema["anyOf"]
+        self.assertEqual(valid["properties"]["questions"]["minItems"], 6)
+        self.assertEqual(valid["properties"]["questions"]["maxItems"], 6)
+        self.assertIn("retail", valid["properties"]["need_profile"]["properties"]["domain"]["enum"])
+        self.assertEqual(outside_scope["properties"]["questions"]["maxItems"], 0)
+        self.post.assert_called_once()
 
 if __name__ == "__main__":
     unittest.main()

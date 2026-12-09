@@ -29,16 +29,31 @@ export async function getAiBuilderQuestions(
   previousDomain = undefined,
   needProfile = undefined
 ) {
-  const response = await httpClient.post("/ai/builder/questions", {
-    purpose,
-    step,
-    budget,
-    previous_answers: previousAnswers,
-    personalized,
-    previous_domain: previousDomain,
-    need_profile: needProfile
-  }, { timeout: 70000 });
-  return response.data;
+  const controller = new AbortController();
+  let timer;
+  // Include time spent waiting for an authentication refresh in the survey deadline.
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error("AI phản hồi quá lâu. Bạn có thể thử lại vòng này.");
+      error.code = "ETIMEDOUT";
+      reject(error);
+      controller.abort();
+    }, 10000);
+  });
+  try {
+    const response = await Promise.race([deadline, httpClient.post("/ai/builder/questions", {
+      purpose,
+      step,
+      budget,
+      previous_answers: previousAnswers,
+      personalized,
+      previous_domain: previousDomain,
+      need_profile: needProfile
+    }, { signal: controller.signal })]);
+    return response.data;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // ==================== ADMIN AI MANAGEMENT ====================
