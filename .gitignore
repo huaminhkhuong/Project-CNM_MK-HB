@@ -51,7 +51,7 @@ scratch/
 test-results/
 playwright-report/
 .codex-run-logs/
-0
+*.vpp.bak_*
 
 # Crawler dataset (avoid git bloat)
 pc_crawler/data.zip

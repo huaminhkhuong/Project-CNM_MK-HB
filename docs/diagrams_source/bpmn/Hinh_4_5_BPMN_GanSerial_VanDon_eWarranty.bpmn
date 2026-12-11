@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:bioc="http://bpmn.io/schema/bpmn/biocolor/1.0" xmlns:color="http://www.omg.org/spec/BPMN/non-normative/color/1.0" xmlns:modeler="http://camunda.org/schema/modeler/1.0" id="Definitions_Hinh_4_5_Serial_eWarranty" targetNamespace="http://bpmn.io/schema/bpmn" exporter="Camunda Modeler" exporterVersion="5.28.0" modeler:executionPlatform="Camunda Platform" modeler:executionPlatformVersion="7.22.0">
+  <bpmn:collaboration id="Collab_Hinh_4_5_Serial_eWarranty">
+    <bpmn:participant id="Participant_Hinh_4_5_Serial_eWarranty" name="Hệ thống PC Mall" processRef="Process_Hinh_4_5_Serial_eWarranty" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_Hinh_4_5_Serial_eWarranty" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Hinh_4_5_Serial_eWarranty">
+      <bpmn:lane id="Lane_SALES" name="Nhân viên bán hàng / Admin">
+        <bpmn:flowNodeRef>Start_1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Accept</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Scan</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Assign</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Ship</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_SYS" name="Hệ thống (Serial Gate &amp; e-Warranty)">
+        <bpmn:flowNodeRef>Task_CheckSN</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_SNValid</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Gate100</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_SetShipped</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_AutoWar</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_KH" name="Khách hàng">
+        <bpmn:flowNodeRef>Task_Deliver</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Complete</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Done</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_1" name="NV mở danh sách đơn PROCESSING">
+      <bpmn:outgoing>F1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Task_Accept" name="Tiếp nhận đơn đã xác nhận / PAID ở trạng thái PROCESSING">
+      <bpmn:incoming>F1</bpmn:incoming>
+      <bpmn:outgoing>F2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:manualTask id="Task_Scan" name="Soạn linh kiện tại kho &amp; quét mã vạch Serial Number (S/N)">
+      <bpmn:incoming>F2</bpmn:incoming>
+      <bpmn:outgoing>F3</bpmn:outgoing>
+    </bpmn:manualTask>
+    <bpmn:userTask id="Task_Assign" name="Gán danh sách Serial Number vào từng dòng đơn hàng">
+      <bpmn:incoming>F3</bpmn:incoming>
+      <bpmn:incoming>F6</bpmn:incoming>
+      <bpmn:incoming>F9</bpmn:incoming>
+      <bpmn:outgoing>F4</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="Task_Ship" name="Khởi tạo vận đơn giao hàng (tracking_code) &amp; bấm Xuất kho">
+      <bpmn:incoming>F7</bpmn:incoming>
+      <bpmn:outgoing>F8</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="Task_CheckSN" name="Kiểm tra đủ số lượng &amp; chống trùng lặp S/N toàn hệ thống">
+      <bpmn:incoming>F4</bpmn:incoming>
+      <bpmn:outgoing>F5</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Gw_SNValid" name="S/N hợp lệ &amp; không trùng?">
+      <bpmn:incoming>F5</bpmn:incoming>
+      <bpmn:outgoing>F6</bpmn:outgoing>
+      <bpmn:outgoing>F7</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Gw_Gate100" name="Đủ 100% S/N &amp; có vận đơn?">
+      <bpmn:incoming>F8</bpmn:incoming>
+      <bpmn:outgoing>F9</bpmn:outgoing>
+      <bpmn:outgoing>F10</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Task_SetShipped" name="Cập nhật trạng thái Đang giao (SHIPPED) &amp; gửi thông báo">
+      <bpmn:incoming>F10</bpmn:incoming>
+      <bpmn:outgoing>F11</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_AutoWar" name="Tự động kích hoạt sổ bảo hành điện tử 1:1 theo từng S/N">
+      <bpmn:incoming>F12</bpmn:incoming>
+      <bpmn:outgoing>F13</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="Task_Deliver" name="Khách nhận hàng / Xác nhận Đã giao (DELIVERED)">
+      <bpmn:incoming>F11</bpmn:incoming>
+      <bpmn:outgoing>F12</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="Task_Complete" name="Khách kiểm tra sổ bảo hành &amp; Hoàn tất (COMPLETED)">
+      <bpmn:incoming>F13</bpmn:incoming>
+      <bpmn:outgoing>F14</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_Done" name="Hoàn tất giao hàng &amp; e-Warranty">
+      <bpmn:incoming>F14</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="F1" sourceRef="Start_1" targetRef="Task_Accept" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Task_Accept" targetRef="Task_Scan" />
+    <bpmn:sequenceFlow id="F3" sourceRef="Task_Scan" targetRef="Task_Assign" />
+    <bpmn:sequenceFlow id="F4" sourceRef="Task_Assign" targetRef="Task_CheckSN" />
+    <bpmn:sequenceFlow id="F5" sourceRef="Task_CheckSN" targetRef="Gw_SNValid" />
+    <bpmn:sequenceFlow id="F6" name="Trùng / Sai SL" sourceRef="Gw_SNValid" targetRef="Task_Assign" />
+    <bpmn:sequenceFlow id="F7" name="Hợp lệ" sourceRef="Gw_SNValid" targetRef="Task_Ship" />
+    <bpmn:sequenceFlow id="F8" sourceRef="Task_Ship" targetRef="Gw_Gate100" />
+    <bpmn:sequenceFlow id="F9" name="Thiếu S/N" sourceRef="Gw_Gate100" targetRef="Task_Assign" />
+    <bpmn:sequenceFlow id="F10" name="Đủ điều kiện" sourceRef="Gw_Gate100" targetRef="Task_SetShipped" />
+    <bpmn:sequenceFlow id="F11" sourceRef="Task_SetShipped" targetRef="Task_Deliver" />
+    <bpmn:sequenceFlow id="F12" sourceRef="Task_Deliver" targetRef="Task_AutoWar" />
+    <bpmn:sequenceFlow id="F13" sourceRef="Task_AutoWar" targetRef="Task_Complete" />
+    <bpmn:sequenceFlow id="F14" sourceRef="Task_Complete" targetRef="End_Done" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_Hinh_4_5_Serial_eWarranty">
+    <bpmndi:BPMNPlane id="BPMNPlane_Hinh_4_5_Serial_eWarranty" bpmnElement="Collab_Hinh_4_5_Serial_eWarranty">
+      <bpmndi:BPMNShape id="Participant_Hinh_4_5_Serial_eWarranty_di" bpmnElement="Participant_Hinh_4_5_Serial_eWarranty" isHorizontal="true">
+        <dc:Bounds x="160" y="80" width="1660" height="635" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_SALES_di" bpmnElement="Lane_SALES" isHorizontal="true">
+        <dc:Bounds x="190" y="80" width="1630" height="205" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_SYS_di" bpmnElement="Lane_SYS" isHorizontal="true">
+        <dc:Bounds x="190" y="285" width="1630" height="245" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_KH_di" bpmnElement="Lane_KH" isHorizontal="true">
+        <dc:Bounds x="190" y="530" width="1630" height="185" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Start_1_di" bpmnElement="Start_1" bioc:stroke="#205022" bioc:fill="#e8f5e9" color:background-color="#e8f5e9" color:border-color="#205022">
+        <dc:Bounds x="260" y="160" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="234" y="204" width="92" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Accept_di" bpmnElement="Task_Accept" bioc:stroke="#1e293b" bioc:fill="#ffffff" color:background-color="#ffffff" color:border-color="#1e293b">
+        <dc:Bounds x="355" y="135" width="178" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Scan_di" bpmnElement="Task_Scan" bioc:stroke="#334155" bioc:fill="#f1f5f9" color:background-color="#f1f5f9" color:border-color="#334155">
+        <dc:Bounds x="570" y="135" width="178" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Assign_di" bpmnElement="Task_Assign" bioc:stroke="#1e293b" bioc:fill="#ffffff" color:background-color="#ffffff" color:border-color="#1e293b">
+        <dc:Bounds x="790" y="135" width="176" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Ship_di" bpmnElement="Task_Ship" bioc:stroke="#1e293b" bioc:fill="#ffffff" color:background-color="#ffffff" color:border-color="#1e293b">
+        <dc:Bounds x="1010" y="135" width="180" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_CheckSN_di" bpmnElement="Task_CheckSN" bioc:stroke="#1565c0" bioc:fill="#e3f2fd" color:background-color="#e3f2fd" color:border-color="#1565c0">
+        <dc:Bounds x="790" y="358" width="176" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_SNValid_di" bpmnElement="Gw_SNValid" isMarkerVisible="true" bioc:stroke="#e65100" bioc:fill="#fff8e1" color:background-color="#fff8e1" color:border-color="#e65100">
+        <dc:Bounds x="1005" y="376" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="984" y="430" width="94" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_Gate100_di" bpmnElement="Gw_Gate100" isMarkerVisible="true" bioc:stroke="#e65100" bioc:fill="#fff8e1" color:background-color="#fff8e1" color:border-color="#e65100">
+        <dc:Bounds x="1160" y="376" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1198" y="424" width="92" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_SetShipped_di" bpmnElement="Task_SetShipped" bioc:stroke="#1565c0" bioc:fill="#e3f2fd" color:background-color="#e3f2fd" color:border-color="#1565c0">
+        <dc:Bounds x="1300" y="358" width="178" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_AutoWar_di" bpmnElement="Task_AutoWar" bioc:stroke="#1565c0" bioc:fill="#e3f2fd" color:background-color="#e3f2fd" color:border-color="#1565c0">
+        <dc:Bounds x="1530" y="358" width="180" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Deliver_di" bpmnElement="Task_Deliver" bioc:stroke="#1e293b" bioc:fill="#ffffff" color:background-color="#ffffff" color:border-color="#1e293b">
+        <dc:Bounds x="1300" y="578" width="178" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Complete_di" bpmnElement="Task_Complete" bioc:stroke="#1e293b" bioc:fill="#ffffff" color:background-color="#ffffff" color:border-color="#1e293b">
+        <dc:Bounds x="1530" y="578" width="180" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_Done_di" bpmnElement="End_Done" bioc:stroke="#831311" bioc:fill="#ffebee" color:background-color="#ffebee" color:border-color="#831311">
+        <dc:Bounds x="1752" y="603" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1724" y="646" width="90" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="F1_di" bpmnElement="F1">
+        <di:waypoint x="296" y="178" />
+        <di:waypoint x="355" y="178" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F2_di" bpmnElement="F2">
+        <di:waypoint x="533" y="178" />
+        <di:waypoint x="570" y="178" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F3_di" bpmnElement="F3">
+        <di:waypoint x="748" y="178" />
+        <di:waypoint x="790" y="178" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F4_di" bpmnElement="F4">
+        <di:waypoint x="878" y="221" />
+        <di:waypoint x="878" y="358" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F5_di" bpmnElement="F5">
+        <di:waypoint x="966" y="401" />
+        <di:waypoint x="1005" y="401" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F6_di" bpmnElement="F6">
+        <di:waypoint x="1030" y="376" />
+        <di:waypoint x="1030" y="258" />
+        <di:waypoint x="920" y="258" />
+        <di:waypoint x="920" y="221" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="935" y="238" width="84" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F7_di" bpmnElement="F7">
+        <di:waypoint x="1055" y="401" />
+        <di:waypoint x="1080" y="401" />
+        <di:waypoint x="1080" y="221" />
+        <di:waypoint x="1080" y="221" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1084" y="308" width="44" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F8_di" bpmnElement="F8">
+        <di:waypoint x="1185" y="221" />
+        <di:waypoint x="1185" y="221" />
+        <di:waypoint x="1185" y="376" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F9_di" bpmnElement="F9">
+        <di:waypoint x="1185" y="426" />
+        <di:waypoint x="1185" y="498" />
+        <di:waypoint x="766" y="498" />
+        <di:waypoint x="766" y="200" />
+        <di:waypoint x="790" y="200" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="948" y="478" width="64" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F10_di" bpmnElement="F10">
+        <di:waypoint x="1210" y="401" />
+        <di:waypoint x="1300" y="401" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1214" y="378" width="76" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F11_di" bpmnElement="F11">
+        <di:waypoint x="1389" y="444" />
+        <di:waypoint x="1389" y="578" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F12_di" bpmnElement="F12">
+        <di:waypoint x="1478" y="621" />
+        <di:waypoint x="1504" y="621" />
+        <di:waypoint x="1504" y="401" />
+        <di:waypoint x="1530" y="401" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F13_di" bpmnElement="F13">
+        <di:waypoint x="1620" y="444" />
+        <di:waypoint x="1620" y="578" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F14_di" bpmnElement="F14">
+        <di:waypoint x="1710" y="621" />
+        <di:waypoint x="1752" y="621" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
