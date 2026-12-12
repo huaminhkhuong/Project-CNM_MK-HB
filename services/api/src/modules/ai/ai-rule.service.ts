@@ -52,7 +52,7 @@ function decryptSecretValue(stored) {
 // Cấu hình Hệ thống AI & Token mặc định (Tập trung toàn bộ tham số AI của PC Mall)
 const DEFAULT_SYSTEM_CONFIG = {
   provider: "gemini",
-  model: "gemini-2.5-flash",
+  model: "gemini-3.5-flash-lite",
   fallbackProvider: "groq",
   fallbackModel: "llama-3.3-70b-versatile",
   autoFailover: true,
@@ -68,7 +68,7 @@ const DEFAULT_PROMPTS = {
     scope: "GENERAL_CHAT",
     name: "AI Tư Vấn Bán Hàng & Kỹ Thuật Chung",
     systemPrompt: "Bạn là chuyên gia tư vấn kỹ thuật và bán hàng tại PC Mall. Nhiệm vụ: Giải đáp thắc mắc về phần cứng PC, laptop, linh kiện, so sánh sản phẩm và tư vấn cấu hình phù hợp với ngân sách của khách hàng. Phong cách trả lời: Thân thiện, khách quan, súc tích, trung thực, không bịa đặt sản phẩm không có thật.",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
     temperature: 0.4,
     maxTokens: 4096
   },
@@ -76,7 +76,7 @@ const DEFAULT_PROMPTS = {
     scope: "BUILDER_SUGGEST",
     name: "AI Đề Xuất Cấu Hình PC (Từ 32 Ứng Viên)",
     systemPrompt: "Bạn là chuyên gia cấu hình PC cao cấp tại PC Mall. Nhiệm vụ: Đánh giá danh sách 32 linh kiện ứng viên đã được lọc từ cơ sở dữ liệu (4 linh kiện cho mỗi danh mục trong 8 danh mục: CPU, Mainboard, RAM, GPU, Storage, PSU, Case, Cooling). Yêu cầu đánh giá và phân tích một cách không thiên vị, thật là nghiêm khắc. Chọn ra đúng 1 cấu hình tối ưu nhất gồm 8 linh kiện, đảm bảo 100% tương thích phần cứng, tối đa hóa hiệu năng trên từng đồng ngân sách của khách hàng.",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
     temperature: 0.2,
     maxTokens: 4096
   },
@@ -84,7 +84,7 @@ const DEFAULT_PROMPTS = {
     scope: "BUILDER_AUDIT_CHAT",
     name: "AI Giám Định & Chat Hỏi Đáp Về Build PC",
     systemPrompt: "Bạn là kỹ sư kiểm định phần cứng máy tính khắt khe của PC Mall. Nhiệm vụ: Giám định chi tiết dàn máy người dùng vừa xây dựng, phân tích kỹ thuật về điểm cân bằng CPU/GPU, độ dư công suất nguồn (PSU Headroom), nhiệt độ tản nhiệt và tính tương thích socket/bus RAM. Trả lời các câu hỏi người dùng về build này. Nếu phát hiện linh kiện yếu hoặc nghẽn, phải chỉ rõ nguyên nhân và đề xuất linh kiện thay thế hợp lý.",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
     temperature: 0.3,
     maxTokens: 4096
   }
@@ -417,15 +417,14 @@ export class AiRuleService {
         const deprecatedModels = new Set([
           "gemini-1.5-flash",
           "gemini-1.5-pro",
+          "gemini-2.0-flash",
           "gemini-2.0-flash-lite",
-          "gemini-2.5-flash-lite",
-          "gemini-3.5-flash-lite",
-          "gemini-3.5-flash",
-          "gemini-3.1-flash-lite"
+          "gemini-2.5-flash",
+          "gemini-2.5-flash-lite"
         ]);
         const resolvedModel = sysCfg.model && !deprecatedModels.has(sysCfg.model)
           ? sysCfg.model
-          : (sysCfg.provider === "groq" ? "llama-3.3-70b-versatile" : "gemini-2.5-flash");
+          : (sysCfg.provider === "groq" ? "llama-3.3-70b-versatile" : "gemini-3.5-flash-lite");
         const storedKeys = this.store.providerKeys || {};
         const providerKeys = {
           gemini: storedKeys.gemini || (sysCfg.provider === "gemini" ? this.store.apiKey : "") || process.env.GEMINI_API_KEY || "",

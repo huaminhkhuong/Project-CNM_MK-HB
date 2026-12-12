@@ -145,12 +145,16 @@ export const adminCreateCoupon = asyncHandler(async (req: Request, res: Response
     throw new AppError(`Mã voucher '${cleanCode}' đã tồn tại trong hệ thống`, 409);
   }
 
+  const normalizedDiscountType = ["PERCENTAGE", "PERCENT"].includes(String(discount_type || "").trim().toUpperCase())
+    ? "PERCENTAGE"
+    : "FIXED_AMOUNT";
+
   const newCoupon = await prisma.coupon.create({
     data: {
       code: cleanCode,
       name: String(name).trim(),
       description: description ? String(description).trim() : null,
-      discount_type: discount_type === "PERCENTAGE" ? "PERCENTAGE" : "FIXED_AMOUNT",
+      discount_type: normalizedDiscountType,
       discount_value: Number(discount_value),
       max_discount_amount: max_discount_amount ? Number(max_discount_amount) : null,
       min_order_value: min_order_value ? Number(min_order_value) : 0,
@@ -205,7 +209,13 @@ export const adminUpdateCoupon = asyncHandler(async (req: Request, res: Response
     data: {
       ...(payload.name ? { name: String(payload.name).trim() } : {}),
       ...(payload.description !== undefined ? { description: payload.description } : {}),
-      ...(payload.discount_type ? { discount_type: payload.discount_type } : {}),
+      ...(payload.discount_type
+        ? {
+            discount_type: ["PERCENTAGE", "PERCENT"].includes(String(payload.discount_type).trim().toUpperCase())
+              ? "PERCENTAGE"
+              : "FIXED_AMOUNT"
+          }
+        : {}),
       ...(payload.discount_value !== undefined ? { discount_value: Number(payload.discount_value) } : {}),
       ...(payload.max_discount_amount !== undefined ? { max_discount_amount: payload.max_discount_amount ? Number(payload.max_discount_amount) : null } : {}),
       ...(payload.min_order_value !== undefined ? { min_order_value: Number(payload.min_order_value) } : {}),

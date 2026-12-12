@@ -18,6 +18,9 @@ let _transporter: nodemailer.Transporter | null = null;
 let _transporterReady = false;
 
 function getTransporter(): nodemailer.Transporter | null {
+  if (process.env.NODE_ENV === "test" && process.env.ENABLE_TEST_SMTP !== "true") {
+    return null; // Avoid external Gmail SMTP calls during automated test runs
+  }
   if (!env.mailUser || !env.mailPass) {
     return null; // Email not configured — skip silently
   }

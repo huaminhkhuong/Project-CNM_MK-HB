@@ -56,10 +56,14 @@ describe("AI PC Builder Core & Guardrail Integration Test Suite", () => {
         useCase: "gaming"
       });
 
+      for (const [key, candidate] of Object.entries(result.candidates)) {
+        const candReport = (candidate as any).compatibilityReport;
+        assert.ok(candReport, `${key}: compatibilityReport must exist`);
+        assert.ok(candReport.score >= 90, `${key}: Compatibility score should be >= 90, got: ${candReport.score}`);
+        assert.equal(candReport.buildReadiness, "READY", `${key}: must be READY with zero blockers`);
+      }
+
       const report = result.candidates.bestValue.compatibilityReport;
-      assert.ok(report, "Report must exist");
-      assert.ok(report.score >= 90, `Compatibility score should be >= 90, got: ${report.score}`);
-      assert.equal(report.buildReadiness, "READY");
 
       // Verify Socket match
       const cpu = result.candidates.bestValue.components.cpu;

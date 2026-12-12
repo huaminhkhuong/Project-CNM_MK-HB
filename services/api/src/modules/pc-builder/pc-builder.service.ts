@@ -199,7 +199,10 @@ class PcBuilderService {
     const left = this.normalizeText(requiredSocket);
     const right = this.normalizeText(supportedSockets);
     if (!left || !right) return true;
-    return right.includes(left) || left.includes(right);
+    if (right.includes("all") || right.includes("multi") || right.includes("universal")) return true;
+    const leftCompact = left.replace(/\s+/g, "");
+    const rightCompact = right.replace(/\s+/g, "");
+    return rightCompact.includes(leftCompact) || leftCompact.includes(rightCompact);
   }
 
   private getCoolerSockets(name: string, specs: any) {
@@ -1434,15 +1437,17 @@ class PcBuilderService {
       }
     }
 
-    // 8. Pick Cooling
+    // 8. Pick Cooling (dùng thống nhất getCoolerSockets + socketMatches với evaluateCompatibility)
     if (!excluded.includes("cooling")) {
       const coolingMax = Math.round(budget * (ratios.cooling || 0.04) * multiplier * 1.15);
       const coolingItem = pickBest(coolingPool, coolingMax, (c) => {
-        const nameUpper = String(c?.name || "").toUpperCase();
-        const specUpper = String(c?.specs?.["socket_support"] || c?.specs?.["socket hỗ trợ"] || "").toUpperCase();
-        if (specUpper) {
-          return specUpper.includes(cpuSocket) || specUpper.includes("ALL") || specUpper.includes("MULTI");
+        const nameStr = String(c?.name || "");
+        if (/fan case|quạt case|tản nhiệt ssd/i.test(nameStr)) return false;
+        const coolerSockets = this.getCoolerSockets(nameStr, c?.specs || {});
+        if (coolerSockets) {
+          return this.socketMatches(cpuSocket, coolerSockets);
         }
+        const nameUpper = nameStr.toUpperCase();
         if (cpuSocket === "AM5") return nameUpper.includes("AM5") || nameUpper.includes("AM4") || nameUpper.includes("UNIVERSAL") || nameUpper.includes("ASSASSIN") || nameUpper.includes("FROZEN") || nameUpper.includes("AIO");
         if (cpuSocket === "LGA1700") return nameUpper.includes("1700") || nameUpper.includes("LGA") || nameUpper.includes("INTEL") || nameUpper.includes("UNIVERSAL") || nameUpper.includes("ASSASSIN") || nameUpper.includes("FROZEN") || nameUpper.includes("AIO");
         return true;
@@ -1519,6 +1524,18 @@ class PcBuilderService {
           } else if (fType === "psu") {
             const minW = Math.max(500, Math.round((cpuTdp + gpuTdp + 120) * 1.25));
             validPool = validPool.filter(p => this.getPsuWattage(p) >= minW);
+          } else if (fType === "cooling") {
+            validPool = validPool.filter((p) => {
+              const nameStr = String(p?.name || "");
+              if (/fan case|quạt case|tản nhiệt ssd/i.test(nameStr)) return false;
+              return this.socketMatches(cpuSocket, this.getCoolerSockets(nameStr, p?.specs || {}));
+            });
+          } else if (fType === "case" && selectedComponents.mainboard) {
+            const mbForm = String(selectedComponents.mainboard?.specs?.["form_factor"] || selectedComponents.mainboard?.specs?.["kích thước"] || "ATX");
+            validPool = validPool.filter((p) => {
+              const csForm = String(p?.specs?.["form_factor"] || p?.specs?.["hỗ trợ mainboard"] || p?.name || "ATX");
+              return this.isFormFactorCompatible(mbForm, csForm);
+            });
           }
 
           if (validPool.length > 0) {

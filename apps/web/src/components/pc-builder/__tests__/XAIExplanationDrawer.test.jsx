@@ -16,3 +16,22 @@ it.each([
   expect(markup).toContain("Mẫu đã chọn");
   expect(markup).toContain("Bo mạch đã chọn");
 });
+
+it("renders 1-Click Auto Fix quick actions when onNavigateComponent is provided on a conflict", () => {
+  const markup = renderToStaticMarkup(
+    <XAIExplanationDrawer
+      isOpen
+      onNavigateComponent={() => {}}
+      selectedItems={{
+        cpu: { product: { name: "CPU Intel Core i5-12400F" } },
+        mainboard: { product: { name: "Mainboard ASUS TUF B650M-E" } }
+      }}
+      xaiReport={{
+        checks: [{ key: "socket", detail: "LGA1700 / AM5", ok: false, severity: "BLOCKER", explanation: { short: "Socket conflict" } }]
+      }}
+    />
+  );
+  expect(markup).toContain("Khắc phục nhanh:");
+  expect(markup).toContain("Đổi bo mạch chủ");
+  expect(markup).toContain("Đổi Vi xử lý (CPU)");
+});

@@ -300,6 +300,33 @@ def record_for(name):
     return record
 
 
+LEGACY_DOC_DISPLAY_MAP = {
+    "trÃ_nh_tá___chá__n_chá__n_tÆ_Æ_ng_thÃ_ch_pc.txt": (
+        "Trình tự chọn chuẩn tương thích PC",
+        "trinh-tu-chon-chuan-tuong-thich-pc.txt",
+    ),
+    "1._Giá__i_thiá__u_chung_vá___pháº_n_cá__ng_mÃ_.txt": (
+        "1. Giới thiệu chung về phần cứng máy tính",
+        "1-gioi-thieu-chung-ve-phan-cung-may-tinh.txt",
+    ),
+}
+
+
+def format_document_display(name: str):
+    if name in LEGACY_DOC_DISPLAY_MAP:
+        return LEGACY_DOC_DISPLAY_MAP[name]
+    stem = Path(name).stem
+    display_name = name
+    if any(marker in name for marker in ("Ã", "Æ", "á»", "áº")):
+        try:
+            repaired = name.encode("latin1").decode("utf-8")
+            display_name = repaired
+            stem = Path(repaired).stem
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+    return stem, display_name
+
+
 def document_info(record):
     name = record["name"]
     source = library.source_path(DOCS_DIR, name, record["version"])
@@ -308,7 +335,8 @@ def document_info(record):
     except FileNotFoundError:
         size = None
         record = dict(record, status="error", error="Thiếu tệp nguồn. Hãy tải lại tài liệu.")
-    return {"documentId": record["id"], "fileName": name, "title": Path(name).stem,
+    title, display_file_name = format_document_display(name)
+    return {"documentId": record["id"], "fileName": name, "displayFileName": display_file_name, "title": title,
             "version": record["version"], "activeVersion": record["active"], "indexStatus": record["status"],
             "indexError": record.get("error"), "targetService": record["scope"], "chunkCount": record.get("count"),
             "format": Path(name).suffix[1:].upper(), "fileSizeKb": size,

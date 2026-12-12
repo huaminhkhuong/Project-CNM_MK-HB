@@ -221,13 +221,14 @@ export async function validateAndCalculateCoupon(params: {
     );
   }
 
-  // Tính số tiền giảm giá
+  // Tính số tiền giảm giá (hỗ trợ cả enum chuẩn FIXED_AMOUNT/PERCENTAGE lẫn enum rút gọn FIXED/PERCENT)
   let discountAmount = 0;
   const discountVal = Number(coupon.discount_value);
+  const normalizedDiscountType = String(coupon.discount_type || "").trim().toUpperCase();
 
-  if (coupon.discount_type === "FIXED_AMOUNT") {
+  if (normalizedDiscountType === "FIXED_AMOUNT" || normalizedDiscountType === "FIXED") {
     discountAmount = Math.min(discountVal, eligibleAmount);
-  } else if (coupon.discount_type === "PERCENTAGE") {
+  } else if (normalizedDiscountType === "PERCENTAGE" || normalizedDiscountType === "PERCENT") {
     const rawDiscount = (eligibleAmount * discountVal) / 100;
     if (coupon.max_discount_amount) {
       discountAmount = Math.min(rawDiscount, Number(coupon.max_discount_amount));

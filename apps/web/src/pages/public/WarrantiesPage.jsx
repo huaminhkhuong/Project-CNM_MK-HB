@@ -417,6 +417,9 @@ export function WarrantiesPage() {
       setLookupResult(null);
       const response = await lookupWarranty(cleanCode);
       setLookupResult(response.data);
+      if (response.data) {
+        setSelectedWarranty(response.data);
+      }
     } catch (error) {
       setLookupError(getErrorMessage(error, "Không tìm thấy thông tin bảo hành. Vui lòng kiểm tra mã đơn hàng, serial hoặc số điện thoại."));
     } finally {
@@ -459,8 +462,10 @@ export function WarrantiesPage() {
     }
   }
 
-  const selectedRequest = selectedWarranty ? requests.find((item) => item.warrantyId === selectedWarranty.id) || null : null;
-  const activeTimeline = selectedRequest?.timeline || selectedWarranty?.request?.timeline || selectedWarranty?.timeline || [];
+  const selectedRequest = selectedWarranty
+    ? requests.find((item) => item.warrantyId === selectedWarranty.id) || selectedWarranty.latestRequest || selectedWarranty.request || null
+    : null;
+  const activeTimeline = selectedRequest?.timeline || selectedWarranty?.latestRequest?.timeline || selectedWarranty?.request?.timeline || selectedWarranty?.timeline || [];
   const hasRequestContext = Boolean(requestForm.warrantyId);
   const selectedHasOpenRequest = Boolean(selectedWarranty && hasOpenWarrantyRequest(selectedWarranty));
 
@@ -622,7 +627,7 @@ export function WarrantiesPage() {
                   {selectedWarranty ? (
                     <div className="warranty-request-summary" style={{ marginBottom: 16 }}>
                       <span>Sản phẩm đang theo dõi</span>
-                      <strong>{selectedWarranty.item?.productName}</strong>
+                      <strong>{selectedWarranty.productName || selectedWarranty.item?.productName}</strong>
                       <div style={{ marginTop: 6, color: "#475569" }}>
                         Mã bảo hành: {selectedWarranty.warrantyCode} · Serial: {selectedWarranty.serialNumber || selectedWarranty.item?.sku || "—"}
                       </div>
@@ -676,11 +681,11 @@ export function WarrantiesPage() {
                     <div style={{ color: "#475569" }}>Serial: {lookupResult.serialNumber || lookupResult.sku || lookupResult.item?.sku || "Chưa có"}</div>
                     <div style={{ color: "#475569" }}>Đơn hàng: {lookupResult.orderNumber || `#${lookupResult.orderId || "Chưa liên kết"}`}</div>
                     <div style={{ color: "#475569" }}>Hết hạn: {formatDate(lookupResult.endDate || lookupResult.expiresAt)}</div>
-                    {lookupResult.request ? (
+                    {(lookupResult.latestRequest || lookupResult.request) ? (
                       <div className="warranty-request-summary">
                         <span>Hồ sơ bảo hành gần nhất</span>
-                        <strong>{lookupResult.request.statusLabel || getStatusMeta(lookupResult.request.status).label}</strong>
-                        {lookupResult.request.issueDescription ? <div style={{ marginTop: 6, color: "#475569" }}>{lookupResult.request.issueDescription}</div> : null}
+                        <strong>{(lookupResult.latestRequest || lookupResult.request).statusLabel || getStatusMeta((lookupResult.latestRequest || lookupResult.request).status).label}</strong>
+                        {(lookupResult.latestRequest || lookupResult.request).issueDescription ? <div style={{ marginTop: 6, color: "#475569" }}>{(lookupResult.latestRequest || lookupResult.request).issueDescription}</div> : null}
                       </div>
                     ) : null}
                     {isWarrantyExpired(lookupResult) ? (

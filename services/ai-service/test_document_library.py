@@ -42,3 +42,16 @@ class DocumentLibraryTest(unittest.TestCase):
                 main.reindex_document("Guide.md")
                 self.assertEqual(len(main.all_cached_docs), 2)
                 self.assertIn("DDR5", library.chunks_for(root, library.read_manifest(root, "Guide.md"), active=True)[0]["text"])
+
+    def test_format_document_display_cleans_legacy_mojibake_names(self):
+        title, display_name = main.format_document_display("trÃ_nh_tá___chá__n_chá__n_tÆ_Æ_ng_thÃ_ch_pc.txt")
+        self.assertEqual(title, "Trình tự chọn chuẩn tương thích PC")
+        self.assertEqual(display_name, "trinh-tu-chon-chuan-tuong-thich-pc.txt")
+
+        title2, display_name2 = main.format_document_display("1._Giá__i_thiá__u_chung_vá___pháº_n_cá__ng_mÃ_.txt")
+        self.assertEqual(title2, "1. Giới thiệu chung về phần cứng máy tính")
+        self.assertEqual(display_name2, "1-gioi-thieu-chung-ve-phan-cung-may-tinh.txt")
+
+        normal_title, normal_name = main.format_document_display("chinh-sach-bao-hanh-doi-tra-pcmall.md")
+        self.assertEqual(normal_title, "chinh-sach-bao-hanh-doi-tra-pcmall")
+        self.assertEqual(normal_name, "chinh-sach-bao-hanh-doi-tra-pcmall.md")
