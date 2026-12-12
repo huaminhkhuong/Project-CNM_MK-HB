@@ -380,8 +380,9 @@ def request_survey_model(instruction, context, schema):
             return None
 
     # Resilient production path: in-request Gemini multi-model + Groq cross-provider failover
+    # Fits cleanly inside the API's 9000ms survey deadline
     started = monotonic()
-    deadline_s = 11.5
+    deadline_s = 8.2
     last_error = None
     saw_overload = False
     saw_rate_limit = False
@@ -395,11 +396,11 @@ def request_survey_model(instruction, context, schema):
 
         for model in gemini_candidates:
             remaining = deadline_s - (monotonic() - started)
-            if remaining < 1.5:
+            if remaining < 1.2:
                 last_error = SurveyTimeout()
                 break
             try:
-                result = _call_single_gemini_survey(model, key, instruction, context, schema, read_timeout=min(5.5, remaining))
+                result = _call_single_gemini_survey(model, key, instruction, context, schema, read_timeout=min(3.8, remaining))
                 if result is not None:
                     return result
             except requests.Timeout as exc:
@@ -420,9 +421,9 @@ def request_survey_model(instruction, context, schema):
                 continue
 
     remaining = deadline_s - (monotonic() - started)
-    if remaining >= 1.5 and os.getenv("GROQ_API_KEY", "").strip():
+    if remaining >= 1.2 and os.getenv("GROQ_API_KEY", "").strip():
         try:
-            groq_result = _call_groq_survey_fallback(instruction, context, read_timeout=min(5.5, remaining))
+            groq_result = _call_groq_survey_fallback(instruction, context, read_timeout=min(4.0, remaining))
             if groq_result is not None:
                 return groq_result
         except requests.Timeout:

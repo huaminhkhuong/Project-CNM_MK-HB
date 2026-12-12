@@ -234,7 +234,7 @@ class RagClientService {
     previousDomain?: string,
     needProfile?: Record<string, any> | null
   ) {
-    const deadline = AbortSignal.timeout(14000);
+    const deadline = AbortSignal.timeout(9000);
     try {
       const response = await fetch(`${this.baseUrl}/v1/rag/pc-builder/questions`, {
         method: "POST",
