@@ -201,3 +201,25 @@ Sau khi được duyệt, toàn bộ 3 nhóm vấn đề đã được vá tri�
 - **`apps/web`:** `tsc --noEmit` (`0` lỗi) · `vitest run` (**20/20 pass**, 3 files) · `vite build` (`0` lỗi, 275 modules, `20,50 s`).
 - **`services/ai-service`:** `compileall` (`0` lỗi) · `pytest` (**48/48 pass**, `0` fail, `0` skip, `9,92 s`).
 - **Tổng cộng:** **333 / 333 tests PASS (`100%`)** — Sẵn sàng commit & deploy lên Production `https://pcmall.id.vn` khi người dùng xác nhận!
+
+
+---
+
+## 8. KẾT QUẢ HẬU KIỂM TRỰC TIẾP TRÊN PRODUCTION `https://pcmall.id.vn` SAU DEPLOY (CHỐT SẴN SÀNG BẢO VỆ)
+
+> ### 🟢 KẾT LUẬN CUỐI CÙNG: SẴN SÀNG 100% BẢO VỆ (13/12/2026)
+
+- **Commits đã triển khai thành công lên EC2 (qua GitHub Actions CI/CD):** `03346f3` + `445815f`
+- **Trạng thái 5 container Production:** `cnm_nginx_prod`, `cnm_web_prod`, `cnm_api_prod`, `cnm_ai_service_prod`, `cnm_mysql_prod` — **5/5 `healthy`**, ổ đĩa trống **`5.7 GB` (`70%`)**, không còn lỗi `seed-reviews` khi khởi động `api`.
+
+| Hạng mục hậu kiểm live trên `https://pcmall.id.vn` | Kết quả | Bằng chứng thực đo (12/12/2026 09:15 GMT+7) |
+| :--- | :---: | :--- |
+| **#1 Mã giảm giá Production** (`POST /api/coupons/validate`) | 🟢 MƯỢT | `PCMALL50K` (`3.599.000đ` → giảm **`50.000đ`**, còn `3.549.000đ`) · `PCMALL10` (`3.000.000đ` → giảm **`300.000đ`**, còn `2.700.000đ`) · `VIPBUILD` (`20.000.000đ` → giảm **`1.000.000đ`**, còn `19.000.000đ`). |
+| **#2 Gợi ý PC Builder 20Tr Gaming** (`POST /api/pc-builder/suggest-build`) | 🟢 MƯỢT | **`1.612 ms`** · **3/3 phương án đều `100/100 READY`, `0` blocker**: `Best Value` (`20.976.000đ`, 8 LK), `Best Performance` (`22.898.000đ`, 8 LK), `Budget Safe` (`17.825.000đ`, 8 LK). |
+| **#3 XAI Drawer `1-Click Auto Fix`** (`/pc-builder`) | 🟢 MƯỢT | `hasQuickFixHeader: true`, hiện đủ nút **`Đổi Vi xử lý (CPU)`** & **`Đổi bo mạch chủ`**, bấm trực tiếp tự đóng drawer & nhảy sang Mainboard (`autoFixNavigated: true`), **`0` lỗi console/page**. |
+| **#4 Đồng bộ Model AI & 4 đèn hệ thống** | 🟢 MƯỢT | `API: UP` · `MySQL: UP` · `AI Service: UP (1.988 vectors)` · Primary **`gemini-3.5-flash-lite`** + Failover **`groq / llama-3.3-70b-versatile`**. |
+| **#5 Timeline 6 bước cho Guest** (`/warranties?lookup=SN-PCMALL-I512400F-2026-01`) | 🟢 MƯỢT | Tự động render đủ **`6/6` bước Timeline** (`Đã tiếp nhận → Đang kiểm tra → Đang sửa → Chờ linh kiện → Đổi mới → Hoàn tất`), `CPU Intel Core i5-12400F`, lỗi `> 90°C`, **`0` lỗi**. |
+| **#6 Tài liệu RAG sạch tiếng Việt** (`/admin/ai-documents`) | 🟢 MƯỢT | Hiện sạch *"Trình tự chọn chuẩn tương thích PC"* & *"1. Giới thiệu chung về phần cứng máy tính"*, **`hasMojibakeLeft: false`**, **`0` lỗi**, bảo toàn nguyên **`1.988` vectors ChromaDB**. |
+| **#7 Security Headers không trùng lặp** (`/api/health`) | 🟢 MƯỢT | `hasAnyDuplicateComma: false` — đúng 1 lớp `HSTS`, `X-Content-Type-Options`, `X-Frame-Options`, `X-XSS-Protection`. |
+| **#8 Tối ưu Lazy Image** (`/pc-builder`) | 🟢 MƯỢT | `100 / 100` ảnh linh kiện đã mang `loading="lazy" decoding="async"`. |
+| **#9 An toàn dữ liệu & Rate Limit** | 🟢 MƯỢT | Hậu kiểm dùng đúng **`2/10`** lượt login, `SN-PCMALL-I512400F-2026-01` nguyên vẹn `ACTIVE` + RMA `#1` `RECEIVED`, giỏ hàng Customer giữ nguyên `0` món. |
