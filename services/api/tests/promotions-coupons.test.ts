@@ -253,6 +253,73 @@ describe("Luồng Khuyến Mãi / Mã Giảm Giá (Voucher & Promotion System)",
     assert.equal(Number(usageRecord.discount_amount), Number(createdOrder.discountAmount));
   });
 
+  test("5. validateAndCalculateCoupon: Tương thích ngược enum rút gọn FIXED và PERCENT (Production DB)", async () => {
+    const now = new Date();
+    const start = new Date(now.getTime() - 60_000);
+    const end = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+
+    await prisma.coupon.upsert({
+      where: { code: "TESTLEGACYFIXED" },
+      update: { discount_type: "FIXED", discount_value: 50000, min_order_value: 500000, is_active: true, start_date: start, end_date: end },
+      create: {
+        code: "TESTLEGACYFIXED",
+        name: "Legacy Fixed",
+        discount_type: "FIXED",
+        discount_value: 50000,
+        min_order_value: 500000,
+        target_type: "ALL",
+        usage_limit: 100,
+        usage_limit_per_user: 10,
+        start_date: start,
+        end_date: end,
+        is_active: true
+      }
+    });
+
+    await prisma.coupon.upsert({
+      where: { code: "TESTLEGACYPERCENT" },
+      update: { discount_type: "PERCENT", discount_value: 10, max_discount_amount: 200000, min_order_value: 500000, is_active: true, start_date: start, end_date: end },
+      create: {
+        code: "TESTLEGACYPERCENT",
+        name: "Legacy Percent",
+        discount_type: "PERCENT",
+        discount_value: 10,
+        max_discount_amount: 200000,
+        min_order_value: 500000,
+        target_type: "ALL",
+        usage_limit: 100,
+        usage_limit_per_user: 10,
+        start_date: start,
+        end_date: end,
+        is_active: true
+      }
+    });
+
+    try {
+      const fixedRes = await validateAndCalculateCoupon({
+        code: "TESTLEGACYFIXED",
+        userId: testUserId,
+        items: [{ productId: 1, categoryId: 1, unitPrice: 3599000, quantity: 1, lineTotal: 3599000 }],
+        totalAmount: 3599000
+      });
+      assert.equal(fixedRes.valid, true);
+      assert.equal(fixedRes.discountAmount, 50000);
+      assert.equal(fixedRes.finalAmount, 3549000);
+
+      const percentRes = await validateAndCalculateCoupon({
+        code: "TESTLEGACYPERCENT",
+        userId: testUserId,
+        items: [{ productId: 1, categoryId: 1, unitPrice: 3000000, quantity: 1, lineTotal: 3000000 }],
+        totalAmount: 3000000
+      });
+      assert.equal(percentRes.valid, true);
+      assert.equal(percentRes.discountAmount, 200000); // 10% of 3M = 300k capped at 200k
+      assert.equal(percentRes.finalAmount, 2800000);
+    } finally {
+      await prisma.coupon.deleteMany({ where: { code: { in: ["TESTLEGACYFIXED", "TESTLEGACYPERCENT"] } } });
+    }
+  });
+
   test.after(async () => {
     try {
       const { getDbPool } = await import("../src/config/database");

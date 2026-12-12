@@ -19,8 +19,9 @@ test.describe("Senior QA Comprehensive Test Suite — PC Builder Feature", () =>
 
   // TC-01: UI/UX Smoke & Component Section Navigation
   test("TC-01: Verify Page Load, Header, 8 Hardware Sections, and Cost Ticker", async ({ page }) => {
-    // 1. Topbar and branding
-    await expect(page.locator(".builder-topbar-clean, .builder-topbar").first()).toBeVisible();
+    // 1. Intro Header and branding
+    await expect(page.locator("header.builder-intro")).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Build PC với AI/i })).toBeVisible();
     
     // 2. Cost Ticker
     await expect(page.locator(".v2-cost-ticker")).toBeVisible();
@@ -109,67 +110,51 @@ test.describe("Senior QA Comprehensive Test Suite — PC Builder Feature", () =>
     }
   });
 
-  // TC-04: AI Auto-Build Preset and Candidate Builds
-  test("TC-04: AI Preset Trigger, 3 Candidate Builds, and Batch Application", async ({ page }) => {
-    // Click first quick-select preset button ("⚡ Chọn Nhanh Bộ Này" on Gaming AAA card)
-    const presetBtn = page.locator("button").filter({ hasText: "Chọn Nhanh Bộ Này" }).first();
-    await expect(presetBtn).toBeVisible({ timeout: 10000 });
-    await presetBtn.click();
+  // TC-04: Prebuilt Templates & AI Requirement Wizard Entry
+  test("TC-04: Prebuilt Templates expand and open AI Requirement Wizard for authenticated user", async ({ page }) => {
+    // Sign in so AI requirement wizard is unlocked
+    await page.goto("/login");
+    await page.fill('input[name="email"]', "customer@pcmall.vn");
+    await page.fill('input[name="password"]', "Customer@123");
+    await page.getByRole("button", { name: "Đăng nhập" }).click();
+    await expect(page).toHaveURL(/\/(profile|home|$)/, { timeout: 10000 });
 
-    // Wait for proposal dialog or candidate builds panel to render
-    const candidatePanel = page.locator(".candidate-builds-panel");
-    await Promise.race([
-      page.locator('[role="dialog"]').waitFor({ state: "visible", timeout: 15000 }).catch(() => {}),
-      candidatePanel.waitFor({ state: "visible", timeout: 15000 }).catch(() => {})
-    ]);
-    await page.waitForTimeout(1000);
+    await page.goto("/pc-builder");
+    await page.waitForLoadState("networkidle");
 
-    // Close modal overlays in z-index order: [role="dialog"] (z=99999) FIRST, then .tradeoff-modal-overlay (z=10000)
-    for (let m = 0; m < 4; m++) {
-      const dialogClose = page.locator('[role="dialog"] button:has-text("✕")').first();
-      if (await dialogClose.isVisible().catch(() => false)) {
-        await dialogClose.click();
-        await page.waitForTimeout(400);
-        continue;
-      }
-      const tradeoffClose = page.locator('.tradeoff-modal-overlay button:has-text("✕")').first();
-      if (await tradeoffClose.isVisible().catch(() => false)) {
-        await tradeoffClose.click();
-        await page.waitForTimeout(400);
-        continue;
-      }
-      break;
-    }
+    // Expand prebuilt templates section ("Cấu hình mẫu")
+    const expandBtn = page.getByRole("button", { name: /Xem danh sách/i });
+    await expect(expandBtn).toBeVisible({ timeout: 10000 });
+    await expandBtn.click();
 
-    // Check candidate builds panel
-    await expect(candidatePanel).toBeVisible({ timeout: 15000 });
-    
-    const tabs = page.locator(".candidate-tab-card");
-    const tabCount = await tabs.count();
-    console.log(`[TC-04 PASS] Candidate build tabs count: ${tabCount}`);
-    expect(tabCount).toBe(3);
+    const customizeBtns = page.getByRole("button", { name: /Tư vấn theo mẫu này/i });
+    await expect(customizeBtns.first()).toBeVisible({ timeout: 10000 });
+    const templateCount = await customizeBtns.count();
+    console.log(`[TC-04 PASS] Prebuilt templates rendered: ${templateCount}`);
+    expect(templateCount).toBeGreaterThanOrEqual(3);
 
-    // Apply candidate build
-    const applyBtn = page.locator(".btn-candidate-apply-main").first();
-    await expect(applyBtn).toBeVisible();
-    await applyBtn.click();
-    await page.waitForTimeout(1000);
-
-    const costText = await page.locator(".v2-cost-ticker").innerText();
-    console.log(`[TC-04 PASS] Cost Ticker after AI Build: ${costText.replace(/\n/g, " ")}`);
+    // Click first template to launch AI Requirement Wizard modal
+    await customizeBtns.first().click();
+    const wizardDialog = page.locator("dialog.builder-wizard");
+    await expect(wizardDialog).toBeVisible({ timeout: 10000 });
+    console.log("[TC-04 PASS] AI Requirement Wizard opened from prebuilt template.");
   });
 
   // TC-05: XAI Explanation Drawer Inspection
   test("TC-05: Inspect XAI Explanation Drawer checks and diagnostics", async ({ page }) => {
-    // Open XAI Drawer
-    const xaiBtn = page.locator("header.builder-topbar-clean button, header.builder-topbar button").filter({ hasText: "XAI" }).first();
-    await expect(xaiBtn).toBeVisible();
-    await xaiBtn.click({ force: true });
-    await page.waitForTimeout(1200);
+    // Select first CPU so compatibility tools & XAI drawer button appear
+    const firstSelect = page.locator(".product-card .btn-select").first();
+    await expect(firstSelect).toBeVisible({ timeout: 10000 });
+    await firstSelect.click();
+
+    // Open XAI Drawer via current BuilderSummaryPanel / Sidebar trigger
+    const xaiBtn = page.getByRole("button", { name: /Kiểm tra tương thích|Xem chi tiết tương thích/i }).first();
+    await expect(xaiBtn).toBeVisible({ timeout: 10000 });
+    await xaiBtn.click();
 
     // Check overlay and content
     const drawerOverlay = page.locator(".xai-drawer-overlay");
-    await expect(drawerOverlay).toBeVisible();
+    await expect(drawerOverlay).toBeVisible({ timeout: 10000 });
 
     const drawerTitle = page.locator(".xai-drawer-content h2");
     await expect(drawerTitle).toBeVisible();
@@ -177,7 +162,7 @@ test.describe("Senior QA Comprehensive Test Suite — PC Builder Feature", () =>
     console.log(`[TC-05 PASS] XAI Drawer Header: ${titleText}`);
 
     // Check checks list
-    const checkItems = page.locator(".xai-drawer-content").locator("div").filter({ hasText: /COMP-|Socket|RAM|PSU|GPU/ });
+    const checkItems = page.locator(".xai-drawer-content").locator("div").filter({ hasText: /COMP-|Socket|RAM|PSU|GPU|Tương thích/i });
     const checkCount = await checkItems.count();
     console.log(`[TC-05 PASS] XAI Drawer checks elements found: ${checkCount}`);
     expect(checkCount).toBeGreaterThan(0);
@@ -185,8 +170,7 @@ test.describe("Senior QA Comprehensive Test Suite — PC Builder Feature", () =>
     // Close drawer
     const closeBtn = page.locator(".xai-drawer-content button").first();
     await closeBtn.click();
-    await page.waitForTimeout(500);
-    await expect(drawerOverlay).not.toBeVisible();
+    await expect(drawerOverlay).not.toBeVisible({ timeout: 5000 });
   });
 
   // TC-06: Product Detail Modal & Quick Specs
@@ -236,46 +220,20 @@ test.describe("Senior QA Comprehensive Test Suite — PC Builder Feature", () =>
     console.log("[TC-08 PASS] Guest save button clicked without exception.");
   });
 
-  // TC-09: One-Click Purchase & Final Review Modal
-  test("TC-09: Buy Whole Build button triggers Final Review Modal", async ({ page }) => {
-    // Apply Gaming preset first so we have a full build
-    const presetBtn = page.locator("button").filter({ hasText: "Chọn Nhanh Bộ Này" }).first();
-    await expect(presetBtn).toBeVisible({ timeout: 10000 });
-    await presetBtn.click();
-
-    await Promise.race([
-      page.locator('[role="dialog"]').waitFor({ state: "visible", timeout: 15000 }).catch(() => {}),
-      page.locator(".candidate-builds-panel").waitFor({ state: "visible", timeout: 15000 }).catch(() => {})
-    ]);
-    await page.waitForTimeout(1000);
-
-    // Apply build from modal if visible, otherwise close overlays and apply candidate
-    const applyModalBtn = page.locator('[role="dialog"] button').filter({ hasText: /Áp Dụng Cấu Hình|Nạp Cấu Hình/i }).first();
-    if (await applyModalBtn.isVisible().catch(() => false)) {
-      await applyModalBtn.click();
-      await page.waitForTimeout(1000);
-    }
-    for (let m = 0; m < 3; m++) {
-      const overlayClose = page.locator('.tradeoff-modal-overlay button:has-text("✕"), [role="dialog"] button:has-text("✕")').first();
-      if (await overlayClose.isVisible().catch(() => false)) {
-        await overlayClose.click();
-        await page.waitForTimeout(400);
-      }
-    }
+  // TC-09: One-Click Purchase enforces Login for Guests
+  test("TC-09: Buy Whole Build button redirects Guest to Login", async ({ page }) => {
+    // Select first CPU so build has an active compatible component
+    const firstSelect = page.locator(".product-card .btn-select").first();
+    await expect(firstSelect).toBeVisible({ timeout: 10000 });
+    await firstSelect.click();
 
     const buyBtn = page.locator(".v2-btn-order");
-    await expect(buyBtn).toBeVisible();
+    await expect(buyBtn).toBeVisible({ timeout: 10000 });
+    await expect(buyBtn).toBeEnabled({ timeout: 10000 });
+    await buyBtn.click();
 
-    const isBlocked = (await buyBtn.innerText()).includes("Bị Chặn");
-    if (!isBlocked) {
-      await expect(buyBtn).toBeEnabled({ timeout: 10000 });
-      await buyBtn.click();
-      await page.waitForTimeout(1000);
-
-      // In guest mode, clicking buy whole build redirects to /login to ensure user identity
-      const currentUrl = page.url();
-      console.log(`[TC-09 PASS] Guest buy navigation URL: ${currentUrl}`);
-      expect(currentUrl).toContain("/login");
-    }
+    // In guest mode, clicking buy whole build redirects to /login to ensure user identity
+    await expect(page).toHaveURL(/\/login/, { timeout: 10000 });
+    console.log(`[TC-09 PASS] Guest buy navigation URL: ${page.url()}`);
   });
 });

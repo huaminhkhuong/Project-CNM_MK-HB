@@ -523,10 +523,11 @@ async function ensureEssentialSeedData(connection) {
       await seedHardwareSpecs();
     }
 
-    // 3. Check & Auto-seed Reviews if empty (only when users and products already exist)
+    // 3. Check & Auto-seed Reviews if empty (chỉ chạy dev/test, không tạo đơn demo khi restart Production)
     const [userRows] = await connection.query("SELECT COUNT(*) AS total FROM users");
     const [reviewRows] = await connection.query("SELECT COUNT(*) AS total FROM product_reviews");
     if (
+      process.env.NODE_ENV !== "production" &&
       productRows && productRows[0].total > 0 &&
       userRows && userRows[0].total > 0 &&
       reviewRows && reviewRows[0].total === 0

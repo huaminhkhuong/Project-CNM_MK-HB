@@ -1,0 +1,355 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:bioc="http://bpmn.io/schema/bpmn/biocolor/1.0" xmlns:color="http://www.omg.org/spec/BPMN/non-normative/color/1.0" xmlns:modeler="http://camunda.org/schema/modeler/1.0" id="Definitions_Hinh_4_4_Checkout" targetNamespace="http://bpmn.io/schema/bpmn" exporter="Camunda Modeler" exporterVersion="5.28.0" modeler:executionPlatform="Camunda Platform" modeler:executionPlatformVersion="7.22.0">
+  <bpmn:collaboration id="Collab_Hinh_4_4_Checkout">
+    <bpmn:participant id="Participant_Hinh_4_4_Checkout" name="Hệ thống PC Mall" processRef="Process_Hinh_4_4_Checkout" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_Hinh_4_4_Checkout" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Hinh_4_4_Checkout">
+      <bpmn:lane id="Lane_KH" name="Khách hàng">
+        <bpmn:flowNodeRef>Start_1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Fill</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_ScanQR</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_OK</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_SYS" name="Hệ thống PC Mall (One-Page ACID &amp; Workers)">
+        <bpmn:flowNodeRef>Task_ValCoupon</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_LockACID</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Stock</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Rollback</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_NoStock</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_CreateOrd</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Method</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Paid</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Approve</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Timer_30m</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Expire</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Expired</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_PAY" name="Cổng thanh toán (SePay &amp; VNPay)">
+        <bpmn:flowNodeRef>Task_VNPay</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_GenQR</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_SePaySync</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_1" name="Khách mở trang Thanh toán 1 trang">
+      <bpmn:outgoing>F1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Task_Fill" name="Nhập địa chỉ, Coupon, lắp ráp/VAT &amp; chọn COD / VNPay / SePay">
+      <bpmn:incoming>F1</bpmn:incoming>
+      <bpmn:outgoing>F2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="Task_ScanQR" name="Quét mã VietQR chuyển khoản đúng số tiền &amp; PCMALL&lt;orderId&gt;">
+      <bpmn:incoming>F11</bpmn:incoming>
+      <bpmn:outgoing>F12</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_OK" name="Đặt hàng &amp; thanh toán hoàn tất">
+      <bpmn:incoming>F9</bpmn:incoming>
+      <bpmn:incoming>F15</bpmn:incoming>
+      <bpmn:incoming>F17</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Task_ValCoupon" name="Kiểm tra Coupon, Idempotency-Key &amp; tính chiết khấu">
+      <bpmn:incoming>F2</bpmn:incoming>
+      <bpmn:outgoing>F3</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_LockACID" name="Mở giao dịch ACID khóa dòng (SELECT...FOR UPDATE)">
+      <bpmn:incoming>F3</bpmn:incoming>
+      <bpmn:outgoing>F4</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Gw_Stock" name="Đủ tồn kho khả dụng?">
+      <bpmn:incoming>F4</bpmn:incoming>
+      <bpmn:outgoing>F5</bpmn:outgoing>
+      <bpmn:outgoing>F7</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Task_Rollback" name="Rollback Transaction &amp; báo lỗi thiếu tồn kho">
+      <bpmn:incoming>F5</bpmn:incoming>
+      <bpmn:outgoing>F6</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="End_NoStock" name="Đặt hàng thất bại do hết hàng">
+      <bpmn:incoming>F6</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Task_CreateOrd" name="Trừ tồn kho nguyên tử, tạo đơn, ghi Coupon &amp; xóa giỏ">
+      <bpmn:incoming>F7</bpmn:incoming>
+      <bpmn:outgoing>F8</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Gw_Method" name="Phương thức thanh toán?">
+      <bpmn:incoming>F8</bpmn:incoming>
+      <bpmn:outgoing>F9</bpmn:outgoing>
+      <bpmn:outgoing>F10</bpmn:outgoing>
+      <bpmn:outgoing>F14</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Gw_Paid" name="Khớp đủ tiền trong 30 phút?">
+      <bpmn:incoming>F13</bpmn:incoming>
+      <bpmn:outgoing>F16</bpmn:outgoing>
+      <bpmn:outgoing>F18</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Task_Approve" name="Tự duyệt PAID / PROCESSING, đẩy biên lai SSE &amp; Email">
+      <bpmn:incoming>F16</bpmn:incoming>
+      <bpmn:outgoing>F17</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:intermediateCatchEvent id="Timer_30m" name="Quá hạn 30 phút (Worker)">
+      <bpmn:incoming>F18</bpmn:incoming>
+      <bpmn:outgoing>F19</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="TimerDef_Timer_30m" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:serviceTask id="Task_Expire" name="Tự hủy đơn (EXPIRED), hoàn 100% kho &amp; ghi nhận hoàn tiền muộn">
+      <bpmn:incoming>F19</bpmn:incoming>
+      <bpmn:outgoing>F20</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="End_Expired" name="Đơn quá hạn đã hoàn kho">
+      <bpmn:incoming>F20</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Task_VNPay" name="Cổng VNPay Sandbox xác thực chữ ký HMAC-SHA512">
+      <bpmn:incoming>F14</bpmn:incoming>
+      <bpmn:outgoing>F15</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_GenQR" name="Sinh mã VietQR PCMALL&lt;id&gt; (30p) &amp; mở SSE">
+      <bpmn:incoming>F10</bpmn:incoming>
+      <bpmn:outgoing>F11</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_SePaySync" name="SePay đối soát Push Webhook + Pull 5s (hỗ trợ cộng dồn)">
+      <bpmn:incoming>F12</bpmn:incoming>
+      <bpmn:outgoing>F13</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="F1" sourceRef="Start_1" targetRef="Task_Fill" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Task_Fill" targetRef="Task_ValCoupon" />
+    <bpmn:sequenceFlow id="F3" sourceRef="Task_ValCoupon" targetRef="Task_LockACID" />
+    <bpmn:sequenceFlow id="F4" sourceRef="Task_LockACID" targetRef="Gw_Stock" />
+    <bpmn:sequenceFlow id="F5" name="Thiếu hàng" sourceRef="Gw_Stock" targetRef="Task_Rollback" />
+    <bpmn:sequenceFlow id="F6" sourceRef="Task_Rollback" targetRef="End_NoStock" />
+    <bpmn:sequenceFlow id="F7" name="Đủ hàng" sourceRef="Gw_Stock" targetRef="Task_CreateOrd" />
+    <bpmn:sequenceFlow id="F8" sourceRef="Task_CreateOrd" targetRef="Gw_Method" />
+    <bpmn:sequenceFlow id="F9" name="COD (Xác nhận ngay)" sourceRef="Gw_Method" targetRef="End_OK" />
+    <bpmn:sequenceFlow id="F10" name="SePay VietQR" sourceRef="Gw_Method" targetRef="Task_GenQR" />
+    <bpmn:sequenceFlow id="F11" sourceRef="Task_GenQR" targetRef="Task_ScanQR" />
+    <bpmn:sequenceFlow id="F12" sourceRef="Task_ScanQR" targetRef="Task_SePaySync" />
+    <bpmn:sequenceFlow id="F13" sourceRef="Task_SePaySync" targetRef="Gw_Paid" />
+    <bpmn:sequenceFlow id="F14" name="VNPay" sourceRef="Gw_Method" targetRef="Task_VNPay" />
+    <bpmn:sequenceFlow id="F15" name="VNPay IPN PAID" sourceRef="Task_VNPay" targetRef="End_OK" />
+    <bpmn:sequenceFlow id="F16" name="Khớp đủ (2–5s)" sourceRef="Gw_Paid" targetRef="Task_Approve" />
+    <bpmn:sequenceFlow id="F17" sourceRef="Task_Approve" targetRef="End_OK" />
+    <bpmn:sequenceFlow id="F18" name="Quá 30p / Hủy" sourceRef="Gw_Paid" targetRef="Timer_30m" />
+    <bpmn:sequenceFlow id="F19" sourceRef="Timer_30m" targetRef="Task_Expire" />
+    <bpmn:sequenceFlow id="F20" sourceRef="Task_Expire" targetRef="End_Expired" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_Hinh_4_4_Checkout">
+    <bpmndi:BPMNPlane id="BPMNPlane_Hinh_4_4_Checkout" bpmnElement="Collab_Hinh_4_4_Checkout">
+      <bpmndi:BPMNShape id="Participant_Hinh_4_4_Checkout_di" bpmnElement="Participant_Hinh_4_4_Checkout" isHorizontal="true">
+        <dc:Bounds x="160" y="80" width="1740" height="775" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_KH_di" bpmnElement="Lane_KH" isHorizontal="true">
+        <dc:Bounds x="190" y="80" width="1710" height="195" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_SYS_di" bpmnElement="Lane_SYS" isHorizontal="true">
+        <dc:Bounds x="190" y="275" width="1710" height="355" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_PAY_di" bpmnElement="Lane_PAY" isHorizontal="true">
+        <dc:Bounds x="190" y="630" width="1710" height="225" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Start_1_di" bpmnElement="Start_1" bioc:stroke="#205022" bioc:fill="#e8f5e9" color:background-color="#e8f5e9" color:border-color="#205022">
+        <dc:Bounds x="258" y="155" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="230" y="198" width="94" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Fill_di" bpmnElement="Task_Fill" bioc:stroke="#1e293b" bioc:fill="#ffffff" color:background-color="#ffffff" color:border-color="#1e293b">
+        <dc:Bounds x="355" y="128" width="192" height="92" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_ScanQR_di" bpmnElement="Task_ScanQR" bioc:stroke="#1e293b" bioc:fill="#ffffff" color:background-color="#ffffff" color:border-color="#1e293b">
+        <dc:Bounds x="1140" y="130" width="192" height="88" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_OK_di" bpmnElement="End_OK" bioc:stroke="#831311" bioc:fill="#ffebee" color:background-color="#ffebee" color:border-color="#831311">
+        <dc:Bounds x="1650" y="155" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1610" y="102" width="118" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_ValCoupon_di" bpmnElement="Task_ValCoupon" bioc:stroke="#1565c0" bioc:fill="#e3f2fd" color:background-color="#e3f2fd" color:border-color="#1565c0">
+        <dc:Bounds x="355" y="325" width="192" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_LockACID_di" bpmnElement="Task_LockACID" bioc:stroke="#1565c0" bioc:fill="#e3f2fd" color:background-color="#e3f2fd" color:border-color="#1565c0">
+        <dc:Bounds x="580" y="325" width="180" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_Stock_di" bpmnElement="Gw_Stock" isMarkerVisible="true" bioc:stroke="#e65100" bioc:fill="#fff8e1" color:background-color="#fff8e1" color:border-color="#e65100">
+        <dc:Bounds x="795" y="343" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="770" y="294" width="100" height="38" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Rollback_di" bpmnElement="Task_Rollback" bioc:stroke="#1565c0" bioc:fill="#e3f2fd" color:background-color="#e3f2fd" color:border-color="#1565c0">
+        <dc:Bounds x="545" y="495" width="180" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_NoStock_di" bpmnElement="End_NoStock" bioc:stroke="#831311" bioc:fill="#ffebee" color:background-color="#ffebee" color:border-color="#831311">
+        <dc:Bounds x="765" y="520" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="738" y="563" width="94" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_CreateOrd_di" bpmnElement="Task_CreateOrd" bioc:stroke="#1565c0" bioc:fill="#e3f2fd" color:background-color="#e3f2fd" color:border-color="#1565c0">
+        <dc:Bounds x="900" y="325" width="182" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_Method_di" bpmnElement="Gw_Method" isMarkerVisible="true" bioc:stroke="#e65100" bioc:fill="#fff8e1" color:background-color="#fff8e1" color:border-color="#e65100">
+        <dc:Bounds x="1145" y="343" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1198" y="348" width="88" height="38" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_Paid_di" bpmnElement="Gw_Paid" isMarkerVisible="true" bioc:stroke="#e65100" bioc:fill="#fff8e1" color:background-color="#fff8e1" color:border-color="#e65100">
+        <dc:Bounds x="1410" y="343" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1388" y="298" width="96" height="38" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Approve_di" bpmnElement="Task_Approve" bioc:stroke="#1565c0" bioc:fill="#e3f2fd" color:background-color="#e3f2fd" color:border-color="#1565c0">
+        <dc:Bounds x="1575" y="325" width="186" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Timer_30m_di" bpmnElement="Timer_30m" bioc:stroke="#e65100" bioc:fill="#fff3e0" color:background-color="#fff3e0" color:border-color="#e65100">
+        <dc:Bounds x="1417" y="520" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1388" y="564" width="94" height="38" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_Expire_di" bpmnElement="Task_Expire" bioc:stroke="#1565c0" bioc:fill="#e3f2fd" color:background-color="#e3f2fd" color:border-color="#1565c0">
+        <dc:Bounds x="1575" y="495" width="186" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="End_Expired_di" bpmnElement="End_Expired" bioc:stroke="#831311" bioc:fill="#ffebee" color:background-color="#ffebee" color:border-color="#831311">
+        <dc:Bounds x="1798" y="520" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1768" y="563" width="88" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_VNPay_di" bpmnElement="Task_VNPay" bioc:stroke="#1565c0" bioc:fill="#e3f2fd" color:background-color="#e3f2fd" color:border-color="#1565c0">
+        <dc:Bounds x="845" y="675" width="182" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_GenQR_di" bpmnElement="Task_GenQR" bioc:stroke="#1565c0" bioc:fill="#e3f2fd" color:background-color="#e3f2fd" color:border-color="#1565c0">
+        <dc:Bounds x="1082" y="675" width="178" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Task_SePaySync_di" bpmnElement="Task_SePaySync" bioc:stroke="#1565c0" bioc:fill="#e3f2fd" color:background-color="#e3f2fd" color:border-color="#1565c0">
+        <dc:Bounds x="1358" y="675" width="186" height="86" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="F1_di" bpmnElement="F1">
+        <di:waypoint x="294" y="173" />
+        <di:waypoint x="355" y="174" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F2_di" bpmnElement="F2">
+        <di:waypoint x="451" y="220" />
+        <di:waypoint x="451" y="325" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F3_di" bpmnElement="F3">
+        <di:waypoint x="547" y="368" />
+        <di:waypoint x="580" y="368" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F4_di" bpmnElement="F4">
+        <di:waypoint x="760" y="368" />
+        <di:waypoint x="795" y="368" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F5_di" bpmnElement="F5">
+        <di:waypoint x="820" y="393" />
+        <di:waypoint x="820" y="460" />
+        <di:waypoint x="635" y="460" />
+        <di:waypoint x="635" y="495" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="705" y="440" width="68" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F6_di" bpmnElement="F6">
+        <di:waypoint x="725" y="538" />
+        <di:waypoint x="765" y="538" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F7_di" bpmnElement="F7">
+        <di:waypoint x="845" y="368" />
+        <di:waypoint x="900" y="368" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="848" y="348" width="48" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F8_di" bpmnElement="F8">
+        <di:waypoint x="1082" y="368" />
+        <di:waypoint x="1145" y="368" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F9_di" bpmnElement="F9">
+        <di:waypoint x="1170" y="343" />
+        <di:waypoint x="1170" y="290" />
+        <di:waypoint x="1668" y="290" />
+        <di:waypoint x="1668" y="191" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1400" y="250" width="126" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F10_di" bpmnElement="F10">
+        <di:waypoint x="1170" y="393" />
+        <di:waypoint x="1171" y="675" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1176" y="510" width="78" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F11_di" bpmnElement="F11">
+        <di:waypoint x="1082" y="718" />
+        <di:waypoint x="1060" y="718" />
+        <di:waypoint x="1060" y="174" />
+        <di:waypoint x="1140" y="174" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F12_di" bpmnElement="F12">
+        <di:waypoint x="1332" y="174" />
+        <di:waypoint x="1345" y="174" />
+        <di:waypoint x="1345" y="718" />
+        <di:waypoint x="1358" y="718" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F13_di" bpmnElement="F13">
+        <di:waypoint x="1451" y="675" />
+        <di:waypoint x="1451" y="648" />
+        <di:waypoint x="1380" y="648" />
+        <di:waypoint x="1380" y="368" />
+        <di:waypoint x="1410" y="368" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F14_di" bpmnElement="F14">
+        <di:waypoint x="1170" y="393" />
+        <di:waypoint x="1170" y="448" />
+        <di:waypoint x="936" y="448" />
+        <di:waypoint x="936" y="675" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="955" y="428" width="46" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F15_di" bpmnElement="F15">
+        <di:waypoint x="936" y="761" />
+        <di:waypoint x="936" y="808" />
+        <di:waypoint x="1875" y="808" />
+        <di:waypoint x="1875" y="173" />
+        <di:waypoint x="1686" y="173" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1380" y="788" width="96" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F16_di" bpmnElement="F16">
+        <di:waypoint x="1460" y="368" />
+        <di:waypoint x="1575" y="368" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1474" y="348" width="86" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F17_di" bpmnElement="F17">
+        <di:waypoint x="1668" y="325" />
+        <di:waypoint x="1668" y="191" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F18_di" bpmnElement="F18">
+        <di:waypoint x="1435" y="393" />
+        <di:waypoint x="1435" y="520" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1442" y="446" width="84" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F19_di" bpmnElement="F19">
+        <di:waypoint x="1453" y="538" />
+        <di:waypoint x="1575" y="538" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="F20_di" bpmnElement="F20">
+        <di:waypoint x="1761" y="538" />
+        <di:waypoint x="1798" y="538" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

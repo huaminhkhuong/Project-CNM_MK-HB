@@ -565,13 +565,8 @@ export function ProductDetailPage() {
             <strong className="buy-sidebar__price">{formatCurrency(heroPrice)}đ</strong>
           </div>
 
-          <div className="stock-pill" style={{ color: availableStock > 0 ? "#10b981" : "#ef4444" }}>
-            <span style={{
-              width: 6, height: 6, borderRadius: "50%",
-              background: availableStock > 0 ? "#10b981" : "#ef4444",
-              display: "inline-block", marginRight: 6,
-              boxShadow: availableStock > 0 ? "0 0 6px rgba(16,185,129,0.6)" : "0 0 6px rgba(239,68,68,0.6)"
-            }} />
+          <div className={`stock-pill ${availableStock > 0 ? "stock-pill--in" : "stock-pill--out"}`}>
+            <span className="stock-pill__dot" />
             {availableStock > 0 ? `Còn hàng · ${availableStock} sản phẩm` : "Tạm hết hàng"}
           </div>
 
@@ -597,22 +592,15 @@ export function ProductDetailPage() {
 
           {/* Success animation */}
           {successMessage && (
-            <div style={{
-              display: "flex", alignItems: "center", gap: 8,
-              padding: "10px 14px", borderRadius: 12,
-              background: "rgba(5,150,105,0.1)",
-              border: "1px solid rgba(16,185,129,0.3)",
-              color: "#047857", fontSize: 13, fontWeight: 700,
-              animation: "v2-fadeIn 0.3s ease both",
-            }}>
+            <div className="sidebar-feedback sidebar-feedback--success">
               <span style={{ fontSize: 18 }}>✅</span>
               <span>Đã thêm vào giỏ!</span>
-              <Link to={routeConfig.public.cart} style={{ marginLeft: "auto", color: "#047857", fontWeight: 800, textDecoration: "underline", fontSize: 12 }}>Xem giỏ →</Link>
+              <Link to={routeConfig.public.cart} className="sidebar-feedback__link">Xem giỏ →</Link>
             </div>
           )}
 
           {actionError && (
-            <div style={{ padding: "10px 14px", borderRadius: 12, background: "rgba(220,38,38,0.08)", border: "1px solid rgba(239,68,68,0.3)", color: "#b91c1c", fontSize: 12, fontWeight: 600 }}>
+            <div className="sidebar-feedback sidebar-feedback--error">
               ⚠️ {actionError}
             </div>
           )}
@@ -668,32 +656,16 @@ export function ProductDetailPage() {
           {/* Secondary actions */}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
             <button
-              className="buy-action"
+              className="buy-action buy-action--builder"
               type="button"
               onClick={handlePcBuilder}
-              style={{
-                background: "rgba(37,99,235,0.06)",
-                border: "1px solid rgba(37,99,235,0.25)",
-                color: "#1d4ed8", fontSize: 12, fontWeight: 700,
-                transition: "all 0.2s ease",
-              }}
-              onMouseEnter={e => { e.currentTarget.style.background = "rgba(37,99,235,0.12)"; e.currentTarget.style.boxShadow = "0 4px 12px rgba(37,99,235,0.2)"; }}
-              onMouseLeave={e => { e.currentTarget.style.background = "rgba(37,99,235,0.06)"; e.currentTarget.style.boxShadow = "none"; }}
             >
               🔧 PC Builder
             </button>
             <button
-              className="buy-action"
+              className="buy-action buy-action--compare"
               type="button"
               onClick={handleCompareProduct}
-              style={{
-                background: "rgba(100,116,139,0.06)",
-                border: "1px solid rgba(100,116,139,0.2)",
-                color: "#475569", fontSize: 12, fontWeight: 700,
-                transition: "all 0.2s ease",
-              }}
-              onMouseEnter={e => { e.currentTarget.style.background = "rgba(100,116,139,0.12)"; }}
-              onMouseLeave={e => { e.currentTarget.style.background = "rgba(100,116,139,0.06)"; }}
             >
               ⚖️ So sánh
             </button>
@@ -897,19 +869,19 @@ const productDetailStyles = `
 .product-gallery__image {
   display: grid;
   place-items: center;
-  min-height: 520px;
+  min-height: 460px;
   border: 1px solid #e2e8f0;
   border-radius: 28px;
-  background: radial-gradient(circle at center, #fff, #eef6ff);
+  background: #ffffff;
   box-shadow: 0 18px 45px rgba(15, 23, 42, 0.08);
 }
 
 .product-gallery__image img {
   width: 100%;
-  max-height: 460px;
+  max-height: 420px;
   object-fit: contain;
   padding: 24px;
-  filter: drop-shadow(0 20px 38px rgba(15, 23, 42, 0.14));
+  border-radius: 16px;
 }
 
 .product-badges {
@@ -1002,14 +974,11 @@ const productDetailStyles = `
 
 .buy-sidebar {
   position: sticky;
-  top: 108px;
+  top: 112px;
   display: grid;
-  gap: 14px;
+  gap: 12px;
   padding: 22px;
-  z-index: 50;
-  max-height: calc(100vh - 124px);
-  overflow-y: auto;
-  scrollbar-width: thin;
+  z-index: 10;
 }
 
 .buy-sidebar__label,
@@ -1112,13 +1081,109 @@ const productDetailStyles = `
   gap: 8px;
   padding: 16px;
   border-radius: 18px;
+  border: 1px solid #dbeafe;
   background: #eff6ff;
+}
+
+.ai-support-box strong {
+  color: #0f172a;
 }
 
 .ai-support-box p {
   margin: 0;
   color: #475569;
   line-height: 1.6;
+}
+
+.stock-pill--in {
+  color: #047857;
+  background: rgba(5, 150, 105, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+
+.stock-pill--out {
+  color: #b91c1c;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.28);
+}
+
+.stock-pill__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+
+.stock-pill--in .stock-pill__dot {
+  background: #10b981;
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.6);
+}
+
+.stock-pill--out .stock-pill__dot {
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.6);
+}
+
+.sidebar-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 700;
+  animation: v2-fadeIn 0.3s ease both;
+}
+
+.sidebar-feedback--success {
+  background: rgba(5, 150, 105, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  color: #047857;
+}
+
+.sidebar-feedback__link {
+  margin-left: auto;
+  color: inherit;
+  font-weight: 800;
+  text-decoration: underline;
+  font-size: 12px;
+}
+
+.sidebar-feedback--error {
+  background: rgba(220, 38, 38, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.buy-action--builder {
+  background: rgba(37, 99, 235, 0.06);
+  border: 1px solid rgba(37, 99, 235, 0.25);
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 700;
+  transition: all 0.2s ease;
+}
+
+.buy-action--builder:hover {
+  background: rgba(37, 99, 235, 0.12);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2);
+}
+
+.buy-action--compare {
+  background: rgba(100, 116, 139, 0.06);
+  border: 1px solid rgba(100, 116, 139, 0.22);
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  transition: all 0.2s ease;
+}
+
+.buy-action--compare:hover {
+  background: rgba(100, 116, 139, 0.14);
 }
 
 .detail-layout {
@@ -1263,10 +1328,10 @@ const productDetailStyles = `
 
 .v2-gallery-img {
   width: 100%;
-  max-height: 460px;
+  max-height: 420px;
   object-fit: contain;
   padding: 24px;
-  filter: drop-shadow(0 20px 38px rgba(15, 23, 42, 0.14));
+  border-radius: 16px;
   transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
@@ -1386,7 +1451,8 @@ const productDetailStyles = `
 /* ── BUY SIDEBAR V2 ── */
 .buy-sidebar {
   position: sticky;
-  top: 108px;
+  top: 112px;
+  z-index: 10;
   display: grid;
   gap: 12px;
   padding: 22px;
@@ -1929,6 +1995,346 @@ const productDetailStyles = `
     flex-direction: column;
     align-items: flex-start;
   }
+}
+
+/* ============================================================
+   Dark Mode Theme Overrides — ProductDetailPage
+   ============================================================ */
+[data-theme="dark"] .product-detail-page .product-breadcrumb {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .product-detail-page .product-breadcrumb a {
+  color: #60a5fa;
+}
+
+[data-theme="dark"] .product-detail-page .product-breadcrumb strong {
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .product-detail-page .product-gallery__image {
+  background: #ffffff;
+  border-color: rgba(148, 163, 184, 0.26);
+  box-shadow: 0 20px 50px rgba(2, 6, 23, 0.55);
+}
+
+[data-theme="dark"] .product-detail-page .v2-gallery-thumb {
+  background: #ffffff;
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+[data-theme="dark"] .product-detail-page .product-badges span {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.26);
+}
+
+[data-theme="dark"] .product-detail-page .product-eyebrow {
+  color: #60a5fa;
+}
+
+[data-theme="dark"] .product-detail-page .product-info h1 {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .product-detail-page .product-info p {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .product-detail-page .product-rating span {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .product-detail-page .product-overview {
+  background: linear-gradient(155deg, rgba(30, 41, 59, 0.92), rgba(15, 23, 42, 0.96));
+  border-color: rgba(96, 165, 250, 0.28);
+}
+
+[data-theme="dark"] .product-detail-page .product-overview h2,
+[data-theme="dark"] .product-detail-page .detail-section h2,
+[data-theme="dark"] .product-detail-page .policy-card h2,
+[data-theme="dark"] .product-detail-page .product-empty h1 {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .product-detail-page .product-overview span,
+[data-theme="dark"] .product-detail-page .highlight-list div {
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .product-detail-page .product-loading,
+[data-theme="dark"] .product-detail-page .product-empty,
+[data-theme="dark"] .product-detail-page .detail-section,
+[data-theme="dark"] .product-detail-page .policy-card {
+  background: #111c33;
+  border-color: rgba(148, 163, 184, 0.22);
+  box-shadow: 0 18px 44px rgba(2, 6, 23, 0.48);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .product-detail-page .buy-sidebar {
+  background: linear-gradient(165deg, #131f37 0%, #0f172a 100%);
+  border-color: rgba(148, 163, 184, 0.24);
+  box-shadow: 0 22px 52px rgba(2, 6, 23, 0.6);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .product-detail-page .buy-sidebar__price {
+  background: linear-gradient(135deg, #60a5fa, #93c5fd);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+[data-theme="dark"] .product-detail-page .stock-pill--in {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.34);
+}
+
+[data-theme="dark"] .product-detail-page .stock-pill--out {
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.34);
+}
+
+[data-theme="dark"] .product-detail-page .buy-sidebar__label,
+[data-theme="dark"] .product-detail-page .sku-select span,
+[data-theme="dark"] .product-detail-page .quantity-row > span {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .product-detail-page .sku-select select,
+[data-theme="dark"] .product-detail-page .quantity-row input {
+  background: #0b1220;
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #f8fafc;
+  color-scheme: dark;
+}
+
+[data-theme="dark"] .product-detail-page .quantity-row button {
+  background: #1e293b;
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .product-detail-page .quantity-row button:hover {
+  background: #334155;
+}
+
+[data-theme="dark"] .product-detail-page .buy-action--builder {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(96, 165, 250, 0.36);
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .product-detail-page .buy-action--builder:hover {
+  background: rgba(59, 130, 246, 0.24);
+  color: #ffffff;
+}
+
+[data-theme="dark"] .product-detail-page .buy-action--compare {
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .product-detail-page .buy-action--compare:hover {
+  background: rgba(148, 163, 184, 0.22);
+  color: #ffffff;
+}
+
+[data-theme="dark"] .product-detail-page .sidebar-feedback--success {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.36);
+  color: #34d399;
+}
+
+[data-theme="dark"] .product-detail-page .sidebar-feedback--error {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.36);
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .product-detail-page .ai-support-box {
+  background: rgba(37, 99, 235, 0.14);
+  border-color: rgba(96, 165, 250, 0.3);
+}
+
+[data-theme="dark"] .product-detail-page .ai-support-box strong {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .product-detail-page .ai-support-box p {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .product-detail-page .ai-support-box a,
+[data-theme="dark"] .product-detail-page .policy-card a,
+[data-theme="dark"] .product-detail-page .product-empty a {
+  color: #60a5fa;
+}
+
+[data-theme="dark"] .product-detail-page .detail-section p,
+[data-theme="dark"] .product-detail-page .policy-card p,
+[data-theme="dark"] .product-detail-page .muted-text {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .product-detail-page .v2-spec-table {
+  border-color: rgba(148, 163, 184, 0.22);
+  background: #0f172a;
+}
+
+[data-theme="dark"] .product-detail-page .v2-spec-row {
+  background: #0f172a;
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+[data-theme="dark"] .product-detail-page .v2-spec-row--even {
+  background: rgba(30, 41, 59, 0.65);
+}
+
+[data-theme="dark"] .product-detail-page .v2-spec-row:hover {
+  background: rgba(59, 130, 246, 0.12);
+}
+
+[data-theme="dark"] .product-detail-page .v2-spec-key {
+  color: #94a3b8;
+  border-right-color: rgba(148, 163, 184, 0.16);
+}
+
+[data-theme="dark"] .product-detail-page .v2-spec-val {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .product-detail-page .pc-config-grid div,
+[data-theme="dark"] .product-detail-page .review-grid div,
+[data-theme="dark"] .product-detail-page .similar-grid a {
+  background: #0f172a;
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+[data-theme="dark"] .product-detail-page .pc-config-grid span {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .product-detail-page .pc-config-grid strong,
+[data-theme="dark"] .product-detail-page .similar-grid strong {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .product-detail-page .similar-grid img {
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 8px;
+}
+
+[data-theme="dark"] .product-detail-page .similar-grid span {
+  color: #60a5fa;
+}
+
+[data-theme="dark"] .product-detail-page .audience-grid div {
+  background: rgba(37, 99, 235, 0.14);
+  border-color: rgba(96, 165, 250, 0.28);
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .product-detail-page .section-header-row {
+  border-bottom-color: rgba(148, 163, 184, 0.2);
+}
+
+[data-theme="dark"] .product-detail-page .section-header-row h2,
+[data-theme="dark"] .product-detail-page .big-rating-number,
+[data-theme="dark"] .product-detail-page .verified-review-form-card h3,
+[data-theme="dark"] .product-detail-page .author-name {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .product-detail-page .section-subtext,
+[data-theme="dark"] .product-detail-page .rating-total-text,
+[data-theme="dark"] .product-detail-page .count-label,
+[data-theme="dark"] .product-detail-page .char-count,
+[data-theme="dark"] .product-detail-page .reviews-pagination .page-indicator {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .product-detail-page .reviews-summary-card,
+[data-theme="dark"] .product-detail-page .review-item-card {
+  background: #0f172a;
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+[data-theme="dark"] .product-detail-page .score-column {
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+[data-theme="dark"] .product-detail-page .star-label,
+[data-theme="dark"] .product-detail-page .review-comment-body,
+[data-theme="dark"] .product-detail-page .star-picker-row label,
+[data-theme="dark"] .product-detail-page .review-form .form-group label {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .product-detail-page .progress-track {
+  background: #1e293b;
+}
+
+[data-theme="dark"] .product-detail-page .auth-required-box {
+  background: rgba(37, 99, 235, 0.14);
+  border-color: rgba(96, 165, 250, 0.28);
+}
+
+[data-theme="dark"] .product-detail-page .box-content strong {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .product-detail-page .box-content p {
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .product-detail-page .buyer-restricted-box {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(251, 191, 36, 0.3);
+}
+
+[data-theme="dark"] .product-detail-page .restricted-text strong {
+  color: #fde68a;
+}
+
+[data-theme="dark"] .product-detail-page .restricted-text p {
+  color: #fcd34d;
+}
+
+[data-theme="dark"] .product-detail-page .verified-review-form-card {
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(52, 211, 153, 0.28);
+}
+
+[data-theme="dark"] .product-detail-page .buyer-verified-chip {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+}
+
+[data-theme="dark"] .product-detail-page .review-form textarea {
+  background: #0b1220;
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .product-detail-page .verified-buyer-tag {
+  color: #34d399;
+}
+
+[data-theme="dark"] .product-detail-page .reviews-pagination .page-btn {
+  background: #1e293b;
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .product-detail-page .reviews-pagination .page-btn:hover:not(:disabled) {
+  background: #334155;
+  border-color: #60a5fa;
 }
 `;
 

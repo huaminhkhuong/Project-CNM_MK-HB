@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 test.describe("E2E Full Checkout Flow [BUG-002]", () => {
   test.describe.configure({ mode: "serial" });
 
-  test("Complete 4-step checkout journey from cart to order placement", async ({ page }) => {
+  test("Complete one-page checkout journey from cart to COD order placement", async ({ page }) => {
     // 1. Login as Customer
     await page.goto("/login");
     await page.fill('input[name="email"]', "customer@pcmall.vn");
@@ -17,7 +17,6 @@ test.describe("E2E Full Checkout Flow [BUG-002]", () => {
     await page.goto("/cart");
     await page.waitForLoadState("networkidle");
 
-    // Check if cart is empty, if so, add an item
     const emptyNotice = page.getByText("Giỏ hàng siêu nhẹ");
     if (await emptyNotice.isVisible({ timeout: 2000 }).catch(() => false)) {
       await page.goto("/products");
@@ -25,7 +24,7 @@ test.describe("E2E Full Checkout Flow [BUG-002]", () => {
       await expect(firstCard).toBeVisible({ timeout: 5000 });
       await firstCard.locator("a").first().click();
 
-      const addBtn = page.locator('button').filter({ hasText: "Thêm vào giỏ hàng" }).first();
+      const addBtn = page.locator("button").filter({ hasText: "Thêm vào giỏ hàng" }).first();
       await expect(addBtn).toBeVisible({ timeout: 5000 });
       await addBtn.click();
       await page.waitForTimeout(1500);
@@ -38,110 +37,60 @@ test.describe("E2E Full Checkout Flow [BUG-002]", () => {
     await expect(checkoutBtn).toBeVisible({ timeout: 5000 });
     await checkoutBtn.click();
 
-    // 4. Verify we are on /checkout
+    // 4. Verify One-Page Checkout renders all core sections
     await expect(page).toHaveURL(/\/checkout/, { timeout: 10000 });
-    await expect(page.locator("h1")).toContainText("Thanh toán");
+    await expect(page.getByRole("heading", { name: /Thanh toán đơn hàng/i })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("heading", { name: "Địa chỉ nhận hàng" })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("heading", { name: /Sản phẩm & Hình thức nhận hàng/i })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("heading", { name: "Phương thức thanh toán" })).toBeVisible({ timeout: 10000 });
 
-    // --- STEP 1: Customer Info ---
-    await expect(page.getByRole("heading", { name: "Bước 1: Thông tin khách hàng" })).toBeVisible({ timeout: 10000 });
-    const phoneInput = page.locator('input[placeholder="Ví dụ: 0901234567"]').first();
-    await expect(phoneInput).toBeVisible({ timeout: 10000 });
-
-    // Test invalid phone validation
-    await phoneInput.fill("12345");
-    const saveOrNextBtn = page.getByRole("button", { name: /Lưu và tiếp tục|Tiếp tục sang địa chỉ/i });
-    await saveOrNextBtn.click();
-    await expect(page.locator("text=/không hợp lệ|số điện thoại/i").first()).toBeVisible({ timeout: 5000 });
-
-    // Restore valid phone
-    await phoneInput.fill("0909876543");
-    await page.getByRole("button", { name: /Lưu và tiếp tục|Tiếp tục sang địa chỉ/i }).click();
-
-    // --- STEP 2: Shipping Address ---
-    await expect(page.getByRole("heading", { name: "Bước 2: Địa chỉ giao hàng" })).toBeVisible({ timeout: 10000 });
-
-    // Test Adding a New Address (open form if saved addresses exist)
-    const openNewAddrBtn = page.getByRole("button", { name: /Thêm địa chỉ giao hàng mới/i });
-    if (await openNewAddrBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await openNewAddrBtn.click();
+    // 5. Ensure a shipping address is selected (if none saved yet, add one)
+    const addFirstAddrBtn = page.getByRole("button", { name: /Thêm địa chỉ giao hàng mới|Thêm địa chỉ/i }).first();
+    const changeAddrBtn = page.getByRole("button", { name: "Thay đổi" });
+    if (!(await changeAddrBtn.isVisible({ timeout: 2000 }).catch(() => false)) && await addFirstAddrBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await addFirstAddrBtn.click();
+      await page.locator('input[placeholder*="Nguyễn Văn"]').first().fill("Nguyễn Văn E2E");
+      await page.locator('input[placeholder*="090"]').first().fill("0987654321");
+      await page.locator('input[placeholder*="Hồ Chí Minh"]').first().fill("TP. Hồ Chí Minh");
+      await page.locator('input[placeholder*="Quận"]').first().fill("Quận 1");
+      await page.locator('input[placeholder*="Phường"]').first().fill("Phường Bến Nghé");
+      await page.locator('input[placeholder*="Số nhà"]').first().fill("Số 99 Đường E2E Test");
+      await page.getByRole("button", { name: /Lưu địa chỉ/i }).click();
+      await expect(changeAddrBtn).toBeVisible({ timeout: 10000 });
     }
 
-    // Form inputs inside #address-form-section
-    const addrForm = page.locator("#address-form-section");
-    await expect(addrForm).toBeVisible({ timeout: 5000 });
-    await addrForm.locator('input[placeholder="Ví dụ: Nguyễn Văn A"]').fill("Nguyễn Văn E2E");
-    await addrForm.locator('input[placeholder="Ví dụ: 0901234567"]').fill("0987654321");
-    await addrForm.locator('input[placeholder="Hồ Chí Minh, Hà Nội..."]').fill("TP. Hồ Chí Minh");
-    await addrForm.locator('input[placeholder="Quận 1, Cầu Giấy..."]').fill("Quận 1");
-    await addrForm.locator('input[placeholder="Phường Bến Nghé..."]').fill("Phường Bến Nghé");
-    await addrForm.locator('input[placeholder="Số nhà, tên đường, tòa nhà..."]').fill("Số 99 Đường E2E Test");
+    // 6. Toggle free technician assembly option and fill order note
+    const assemblyCheckbox = page.getByRole("checkbox", { name: /lắp ráp/i });
+    await expect(assemblyCheckbox).toBeVisible();
+    await assemblyCheckbox.check();
+    await expect(assemblyCheckbox).toBeChecked();
 
-    // Click Save address
-    const saveAddrBtn = addrForm.getByRole("button", { name: /Lưu địa chỉ và chọn|Cập nhật địa chỉ/i });
-    await expect(saveAddrBtn).toBeVisible();
-    await saveAddrBtn.click();
+    const noteInput = page.locator('input[placeholder*="Giao giờ hành chính"], textarea[placeholder*="Giao giờ hành chính"]').first();
+    await expect(noteInput).toBeVisible();
+    await noteInput.fill("Đơn hàng test tự động E2E - Giao giờ hành chính");
 
-    // Verify newly added address is selected on Step 2
-    await expect(page.locator(".address-card.selected")).toContainText("Nguyễn Văn E2E", { timeout: 10000 });
-
-    // Proceed to Step 3 via Next button
-    const step2NextBtn = page.getByRole("button", { name: /Tiếp tục bước 3/i });
-    await expect(step2NextBtn).toBeVisible();
-    await step2NextBtn.click();
-
-    // --- STEP 3: Payment Method ---
-    await expect(page.getByRole("heading", { name: "Bước 3: Phương thức thanh toán" })).toBeVisible({ timeout: 10000 });
-
-    // Test Back button to Step 2 and return to Step 3
-    const backStep2Btn = page.getByRole("button", { name: /Quay lại bước 2/i });
-    await expect(backStep2Btn).toBeVisible();
-    await backStep2Btn.click();
-    await expect(page.getByRole("heading", { name: "Bước 2: Địa chỉ giao hàng" })).toBeVisible({ timeout: 5000 });
-    await expect(page.locator(".address-card.selected")).toContainText("Nguyễn Văn E2E");
-    await page.getByRole("button", { name: /Tiếp tục bước 3/i }).click();
-    await expect(page.getByRole("heading", { name: "Bước 3: Phương thức thanh toán" })).toBeVisible({ timeout: 10000 });
-
-    // Test Bank Transfer selection (shows VietQR vault details)
+    // 7. Verify VietQR (SePay) payment card shows Sacombank / PCMALL syntax
     const bankOption = page.locator("#payment-method-card-bank_transfer");
     await expect(bankOption).toBeVisible();
     await bankOption.click();
-    await expect(page.locator(".vietqr-vault")).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText(/PCMALL<Mã đơn>|SePay Auto/i).first()).toBeVisible({ timeout: 5000 });
 
-    // Select COD
+    // 8. Switch to COD and place order
     const codOption = page.locator("#payment-method-card-cod");
     await expect(codOption).toBeVisible();
     await codOption.click();
 
-    // Proceed to Step 4
-    const step3NextBtn = page.getByRole("button", { name: /Tiếp tục bước 4/i });
-    await expect(step3NextBtn).toBeVisible();
-    await step3NextBtn.click();
-
-    // --- STEP 4: Order Confirmation ---
-    await expect(page.getByRole("heading", { name: "Bước 4: Xác nhận thông tin đơn hàng" })).toBeVisible({ timeout: 10000 });
-
-    // Verify confirmation summary
-    await expect(page.locator("text=Nguyễn Văn E2E")).toBeVisible();
-    await expect(page.locator("text=Thanh toán khi nhận hàng").first()).toBeVisible();
-
-    // Fill note
-    const noteArea = page.locator('textarea[name="note"]');
-    await noteArea.fill("Đơn hàng test tự động E2E - Giao giờ hành chính");
-
-    // Place Order
-    const placeOrderBtn = page.getByRole("button", { name: /Đặt hàng ngay/i });
+    const placeOrderBtn = page.getByRole("button", { name: /Đặt hàng ngay/i }).first();
     await expect(placeOrderBtn).toBeVisible();
     await expect(placeOrderBtn).toBeEnabled();
     await placeOrderBtn.click();
 
-    // Should redirect to /orders
+    // 9. Should redirect to /orders and list the COD order
     await expect(page).toHaveURL(/\/orders/, { timeout: 15000 });
-
-    // Verify orders list shows the new order
     await expect(page.locator("text=/COD|Tiền mặt|Thanh toán khi nhận hàng/i").first()).toBeVisible({ timeout: 10000 });
   });
 
-  test("Step indicator direct navigation and VNPay payment gateway redirect", async ({ page }) => {
+  test("One-page delivery mode switching and VNPay payment gateway redirect", async ({ page }) => {
     // 1. Login as Customer
     await page.goto("/login");
     await page.fill('input[name="email"]', "customer@pcmall.vn");
@@ -155,55 +104,34 @@ test.describe("E2E Full Checkout Flow [BUG-002]", () => {
     await expect(firstCard).toBeVisible({ timeout: 15000 });
     await firstCard.locator("a").first().click();
 
-    const addBtn = page.locator('button').filter({ hasText: "Thêm vào giỏ hàng" }).first();
+    const addBtn = page.locator("button").filter({ hasText: "Thêm vào giỏ hàng" }).first();
     await expect(addBtn).toBeVisible({ timeout: 10000 });
     await addBtn.click();
     await page.waitForTimeout(1500);
 
-    // 3. Go directly to /checkout
+    // 3. Go directly to /checkout (One-Page Checkout)
     await page.goto("/checkout");
     await page.waitForLoadState("networkidle");
-    await expect(page.locator("h1")).toContainText("Thanh toán");
+    await expect(page.getByRole("heading", { name: /Thanh toán đơn hàng/i })).toBeVisible({ timeout: 10000 });
 
-    // Advance cleanly from Step 1 -> Step 2 -> Step 3 (or handle restored step)
-    if (await page.getByRole("heading", { name: "Bước 1: Thông tin khách hàng" }).isVisible().catch(() => false)) {
-      await page.getByRole("button", { name: /Lưu và tiếp tục|Tiếp tục sang địa chỉ/i }).click();
-    }
-    if (await page.getByRole("heading", { name: "Bước 2: Địa chỉ giao hàng" }).isVisible({ timeout: 3000 }).catch(() => false)) {
-      const firstAddr = page.locator(".address-card").first();
-      if (await firstAddr.isVisible().catch(() => false)) {
-        await firstAddr.click();
-      }
-      await page.getByRole("button", { name: /Tiếp tục bước 3/i }).click();
-    }
+    // 4. Toggle between Showroom Pickup and Standard Delivery
+    const showroomBtn = page.getByRole("button", { name: /Nhận tại Showroom/i });
+    const standardBtn = page.getByRole("button", { name: /Giao hàng tiêu chuẩn/i });
+    await expect(showroomBtn).toBeVisible();
+    await showroomBtn.click();
+    await expect(standardBtn).toBeVisible();
+    await standardBtn.click();
 
-    await expect(page.getByRole("heading", { name: "Bước 3: Phương thức thanh toán" })).toBeVisible({ timeout: 10000 });
-
-    // Select VNPay payment method
+    // 5. Select VNPay payment method and verify CTA label updates
     const vnpayOption = page.locator("#payment-method-card-vnpay");
     await expect(vnpayOption).toBeVisible();
     await vnpayOption.click();
 
-    // Proceed to Step 4
-    await page.getByRole("button", { name: /Tiếp tục bước 4/i }).click();
-    await expect(page.getByRole("heading", { name: "Bước 4: Xác nhận thông tin đơn hàng" })).toBeVisible({ timeout: 5000 });
-
-    // Test navigating back via completed Step 1 indicator
-    await page.locator(".step-node").filter({ hasText: "1. Khách hàng" }).click();
-    await expect(page.getByRole("heading", { name: "Bước 1: Thông tin khách hàng" })).toBeVisible({ timeout: 5000 });
-
-    // Advance back to Step 4
-    await page.getByRole("button", { name: /Lưu và tiếp tục|Tiếp tục sang địa chỉ/i }).click();
-    await page.getByRole("button", { name: /Tiếp tục bước 3/i }).click();
-    await page.getByRole("button", { name: /Tiếp tục bước 4/i }).click();
-    await expect(page.getByRole("heading", { name: "Bước 4: Xác nhận thông tin đơn hàng" })).toBeVisible({ timeout: 5000 });
-
-    // Check VNPay label is shown on place order button
-    const placeOrderBtn = page.getByRole("button", { name: "Đặt hàng ngay (VNPay)" });
-    await expect(placeOrderBtn).toBeVisible();
+    const placeOrderBtn = page.getByRole("button", { name: /Đặt hàng ngay \(VNPay\)/i });
+    await expect(placeOrderBtn).toBeVisible({ timeout: 5000 });
     await placeOrderBtn.click();
 
-    // Should redirect to VNPay mock/sandbox payment gateway
+    // 6. Should redirect to VNPay mock/sandbox payment gateway
     await expect(page).toHaveURL(/(payment\/mock|vnpayment\.vn|payment-result)/, { timeout: 15000 });
   });
 });

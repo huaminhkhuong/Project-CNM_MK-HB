@@ -2519,6 +2519,17 @@ export function PcBuilderPage() {
         selectedItems={selectedItems}
         isLoading={isXaiLoading}
         onRecheck={fetchBackendXaiCompatibility}
+        onNavigateComponent={(targetCategory) => {
+          setIsXaiDrawerOpen(false);
+          if (targetCategory) {
+            setActiveComponent(targetCategory);
+            setSearchTerm("");
+            setTimeout(() => {
+              const el = document.getElementById("builder-catalog") || document.getElementById("workspace");
+              if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+            }, 80);
+          }
+        }}
       />
 
       {/* ── AI ADVISOR DRAWER ────────────────────────────────── */}

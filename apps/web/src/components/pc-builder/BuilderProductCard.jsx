@@ -213,6 +213,7 @@ export function ProductImageContainer({ product, activeComponent, isSelected }) 
           className="product-card__img"
           src={imageSrc}
           alt={getProductName(product)}
+          loading="lazy"
           decoding="async"
           onLoad={() => setLoaded(true)}
           onError={handleImageError}

@@ -216,6 +216,16 @@ export function RegisterPage() {
         .register-submit:disabled { opacity: 0.68; cursor: not-allowed; box-shadow: none; }
         .register-spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.45); border-top-color: #fff; animation: registerSpin 0.8s linear infinite; }
         @keyframes registerSpin { to { transform: rotate(360deg); } }
+        [data-theme="dark"] .register-page { background: radial-gradient(circle at 0% 0%, rgba(59, 130, 246, 0.16), transparent 44%), radial-gradient(circle at 100% 100%, rgba(16, 185, 129, 0.10), transparent 44%), #080d1a; }
+        [data-theme="dark"] .register-form-card { background: rgba(15, 23, 42, 0.94); border-color: rgba(96, 165, 250, 0.24); box-shadow: 0 26px 64px rgba(0, 0, 0, 0.55); color: #f8fafc; }
+        [data-theme="dark"] .register-form-card h2 { color: #f8fafc !important; }
+        [data-theme="dark"] .register-field label { color: #e2e8f0; }
+        [data-theme="dark"] .register-input { background: rgba(30, 41, 59, 0.88); border-color: rgba(148, 163, 184, 0.28); color: #f8fafc; }
+        [data-theme="dark"] .register-input::placeholder { color: #64748b; }
+        [data-theme="dark"] .register-input:focus { background: #1e293b; border-color: #60a5fa; box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.22); }
+        [data-theme="dark"] .register-toggle { background: rgba(51, 65, 85, 0.9); color: #e2e8f0; }
+        [data-theme="dark"] .register-trust span { background: rgba(30, 41, 59, 0.8); border-color: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
+        [data-theme="dark"] [data-testid="password-criteria-list"] { background: rgba(30, 41, 59, 0.78) !important; border-color: rgba(148, 163, 184, 0.22) !important; }
         @media (max-width: 980px) { .register-shell { grid-template-columns: 1fr; } .register-brand { min-height: auto; } }
         @media (max-width: 640px) { .register-page { padding: 20px 12px 48px; } .register-form-card, .register-brand { padding: 22px; border-radius: 24px; } .register-grid-2, .register-trust { grid-template-columns: 1fr; } }
       `}</style>

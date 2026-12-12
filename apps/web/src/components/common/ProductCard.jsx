@@ -76,33 +76,32 @@ function QuickViewOverlay() {
         bottom: 0,
         left: 0,
         right: 0,
-        height: 44,
+        height: 40,
         background: hov
           ? "linear-gradient(135deg, #1d4ed8, #3b82f6)"
-          : "rgba(10, 14, 28, 0.82)",
+          : "rgba(10, 14, 28, 0.86)",
         backdropFilter: "blur(8px)",
         WebkitBackdropFilter: "blur(8px)",
         color: "#ffffff",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        gap: 8,
-        fontSize: 13,
+        gap: 6,
+        fontSize: 12.5,
         fontWeight: 700,
-        borderRadius: "0 0 12px 12px",
         transform: "translateY(100%)",
-        transition: "transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.2s ease",
+        transition: "transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.2s ease",
         zIndex: 5,
         letterSpacing: "0.02em",
         boxShadow: hov ? "0 -4px 20px rgba(37,99,235,0.4)" : "none",
-        borderTop: "1px solid rgba(255,255,255,0.08)",
+        borderTop: "1px solid rgba(255,255,255,0.1)",
         cursor: "pointer"
       }}
       className="v2-quickview"
       onMouseEnter={() => setHov(true)}
       onMouseLeave={() => setHov(false)}
     >
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
         <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
         <circle cx="12" cy="12" r="3" />
       </svg>
@@ -178,90 +177,75 @@ export function ProductCard({ product, eager = false }) {
   const href = `/products/${productSlug}`;
 
   return (
-    <>
-      <style>{`
-        .v2-product-card:hover .v2-quickview {
-          transform: translateY(0) !important;
-        }
-        .v2-product-card:hover .v2-card-img {
-          transform: scale(1.05) !important;
-        }
-        .v2-product-card:hover .v2-card-glow {
-          opacity: 1 !important;
-        }
-      `}</style>
-
       <article
         ref={cardRef}
         className="market-product-card v2-product-card"
         data-testid="product-card"
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
-        style={{ overflow: "hidden" }}
       >
         <Link className="market-product-card__link" to={href}>
           {/* ── Image Media ── */}
-          <div
-            className={`market-product-card__media ${imageLoaded ? "is-loaded" : "is-loading"}`}
-            style={{ position: "relative", overflow: "hidden" }}
-          >
-            {/* Shimmer skeleton V2 */}
-            {!imageLoaded && (
-              <div style={{
-                position: "absolute",
-                inset: 0,
-                background: "linear-gradient(90deg, var(--market-surface-soft) 25%, rgba(255,255,255,0.12) 50%, var(--market-surface-soft) 75%)",
-                backgroundSize: "600px 100%",
-                animation: "v2-shimmer 1.6s ease-in-out infinite",
-                zIndex: 3,
-              }} />
-            )}
+          <div className={`market-product-card__media ${imageLoaded ? "is-loaded" : "is-loading"}`}>
+            {/* Dedicated centered image stage — never collides with bottom badges */}
+            <div className="market-product-card__stage">
+              {/* Shimmer skeleton V2 */}
+              {!imageLoaded && (
+                <div className="market-product-card__shimmer" />
+              )}
 
-            {/* Glow overlay on hover */}
-            <div
-              className="v2-card-glow"
-              style={{
-                position: "absolute",
-                inset: 0,
-                background: "radial-gradient(circle at center, rgba(59,130,246,0.08) 0%, transparent 70%)",
-                opacity: 0,
-                transition: "opacity 0.3s ease",
-                zIndex: 2,
-                pointerEvents: "none",
-              }}
-            />
+              {/* Glow overlay on hover */}
+              <div className="v2-card-glow market-product-card__glow" />
 
-            <img
-              src={imageSrc}
-              alt={productName}
-              loading={eager ? "eager" : "lazy"}
-              fetchPriority={eager ? "high" : "auto"}
-              className="v2-card-img"
-              style={{ transition: "transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1)" }}
-              onLoad={() => setImageLoaded(true)}
-              onError={handleImageError}
-            />
+              <img
+                src={imageSrc}
+                alt={productName}
+                loading={eager ? "eager" : "lazy"}
+                fetchPriority={eager ? "high" : "auto"}
+                className="v2-card-img"
+                onLoad={() => setImageLoaded(true)}
+                onError={handleImageError}
+              />
 
-            {/* Badges: Discount (real promo only) */}
-            {(hasDiscount || coolingType) && (
-              <div className="market-product-card__badges">
-                {hasDiscount && (
-                  <span className="market-product-card__discount">
-                    -{discountPercent}%
-                  </span>
-                )}
-                {coolingType && (
-                  <span className="market-product-card__type">{coolingType}</span>
-                )}
-              </div>
-            )}
+              {/* Badges: Discount / Type (top corners of image stage) */}
+              {(hasDiscount || coolingType) && (
+                <div className="market-product-card__badges">
+                  {hasDiscount && (
+                    <span className="market-product-card__discount">
+                      -{discountPercent}%
+                    </span>
+                  )}
+                  {coolingType && (
+                    <span className="market-product-card__type">{coolingType}</span>
+                  )}
+                </div>
+              )}
+            </div>
 
-            {/* Badges: Mall + Stock */}
+            {/* Dedicated bottom status bar: Mall + Stock (always full text, never clipped) */}
             <div className="market-product-card__flags">
               {isMall && (
-                <span className="market-product-card__mall">🏬 Mall</span>
+                <span className="market-product-card__mall">
+                  <svg
+                    width="11"
+                    height="11"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M3 9l1.5-5h15L21 9" />
+                    <path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0" />
+                    <path d="M5 12v8h14v-8" />
+                  </svg>
+                  Mall
+                </span>
               )}
               <span className={`market-product-card__status market-product-card__status--${stockMeta.tone}`}>
+                <span className="market-product-card__status-dot" aria-hidden="true" />
                 {stockMeta.label}
               </span>
             </div>
@@ -347,6 +331,5 @@ export function ProductCard({ product, eager = false }) {
           </Link>
         </div>
       </article>
-    </>
   );
 }

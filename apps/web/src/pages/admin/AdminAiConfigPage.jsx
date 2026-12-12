@@ -81,13 +81,13 @@ const LLM_PROVIDER_PRESETS = {
     badgeBg: "#dbeafe",
     badgeColor: "#1d4ed8",
     desc: "Tốt cho tiếng Việt & đồng bộ với Gemini Embedding. Nên bật kèm dự phòng Groq tránh lỗi 503/429 Free Tier.",
-    defaultModel: "gemini-2.5-flash",
+    defaultModel: "gemini-3.5-flash-lite",
     keyUrl: "https://aistudio.google.com/apikey",
     keyPlaceholder: "AIza... (Lấy tại aistudio.google.com/apikey)",
     models: [
-      { value: "gemini-2.5-flash", label: "gemini-2.5-flash (Khuyên dùng - Cân bằng tốc độ & tiếng Việt)" },
-      { value: "gemini-2.0-flash", label: "gemini-2.0-flash (Nhanh, ổn định, dự phòng tốt)" },
-      { value: "gemini-3-flash-preview", label: "gemini-3-flash-preview (Preview mới - giới hạn quota Free)" }
+      { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (Khuyên dùng - Nhanh, tối ưu tiếng Việt & RAG)" },
+      { value: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite (Dự phòng ổn định khi 3.5 quá tải 503)" },
+      { value: "gemini-2.5-flash", label: "gemini-2.5-flash (Tương thích ngược thế hệ 2.5)" }
     ]
   },
   openai: {
@@ -1576,6 +1576,19 @@ export function AdminAiConfigPage({ initialTab }) {
                       <tbody>
                         {filteredDocuments.map((doc, idx) => {
                           const extClass = doc.format === "PDF" ? "is-pdf" : doc.format === "MD" ? "is-md" : "is-txt";
+                          const legacyDisplayMap = {
+                            "trÃ_nh_tá___chá__n_chá__n_tÆ_Æ_ng_thÃ_ch_pc.txt": {
+                              title: "Trình tự chọn chuẩn tương thích PC",
+                              fileName: "trinh-tu-chon-chuan-tuong-thich-pc.txt"
+                            },
+                            "1._Giá__i_thiá__u_chung_vá___pháº_n_cá__ng_mÃ_.txt": {
+                              title: "1. Giới thiệu chung về phần cứng máy tính",
+                              fileName: "1-gioi-thieu-chung-ve-phan-cung-may-tinh.txt"
+                            }
+                          };
+                          const legacyDisplay = legacyDisplayMap[doc.fileName];
+                          const shownTitle = legacyDisplay?.title || doc.title || doc.fileName;
+                          const shownFileName = legacyDisplay?.fileName || doc.displayFileName || doc.fileName;
                           return (
                             <tr key={doc.fileName || idx}>
                               <td>
@@ -1583,10 +1596,10 @@ export function AdminAiConfigPage({ initialTab }) {
                                   <span className={`ai-doc-ext-badge ${extClass}`}>{doc.format}</span>
                                   <div style={{ minWidth: 0 }}>
                                     <div style={{ fontWeight: 700, color: "#0f172a", fontSize: 13.5, lineHeight: 1.3 }}>
-                                      {doc.title || doc.fileName}
+                                      {shownTitle}
                                     </div>
                                     <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 2 }}>
-                                      <code>{doc.fileName}</code> • {doc.fileSizeKb} KB
+                                      <code>{shownFileName}</code> • {doc.fileSizeKb} KB
                                     </div>
                                   </div>
                                 </div>
