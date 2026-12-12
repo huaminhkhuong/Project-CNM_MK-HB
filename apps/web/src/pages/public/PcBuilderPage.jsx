@@ -72,7 +72,9 @@ import {
   getProductSocket,
   getProductRamType,
   getPsuWattageValue,
-  findOptimalAlternative
+  findOptimalAlternative,
+  computeCompatibleFilterForCategory,
+  productMatchesCompatibleFilter
 } from "../../components/pc-builder/pcBuilderUtils";
 import "./PcBuilderPage.css";
 
@@ -623,6 +625,7 @@ export function PcBuilderPage() {
   const [filterPriceRange, setFilterPriceRange] = useState({ min: 0, max: 0 });
   const [filterBrands, setFilterBrands] = useState([]);
   const [filterAiScoreMin, setFilterAiScoreMin] = useState(0);
+  const [compatibleFilter, setCompatibleFilter] = useState(null);
 
   /* ── COMPATIBILITY CHANGE TOAST DETECTOR ────────────────────── */
   const [activeCompatToast, setActiveCompatToast] = useState(null);
@@ -932,10 +935,27 @@ export function PcBuilderPage() {
     });
   }, [activeComponent, optionsByComponent, selectedItems]);
 
+  /* Compatible-filtered products when guided from XAI 1-Click Replace */
+  const activeCompatFilter =
+    compatibleFilter && compatibleFilter.componentType === activeComponent ? compatibleFilter : null;
+
+  const { compatibleSlice, isStrictCompatFilterActive } = useMemo(() => {
+    if (!activeCompatFilter || !activeCompatFilter.summary) {
+      return { compatibleSlice: dedupedComponentProducts, isStrictCompatFilterActive: false };
+    }
+    const matched = dedupedComponentProducts.filter((p) =>
+      productMatchesCompatibleFilter(p, activeCompatFilter)
+    );
+    if (matched.length === 0) {
+      return { compatibleSlice: dedupedComponentProducts, isStrictCompatFilterActive: false };
+    }
+    return { compatibleSlice: matched, isStrictCompatFilterActive: true };
+  }, [dedupedComponentProducts, activeCompatFilter]);
+
   /* Filtered products — search + advanced filters */
   const activeProducts = useMemo(() => {
     const keyword = normalizeText(debouncedSearchTerm);
-    let products = dedupedComponentProducts.filter((p) => {
+    let products = compatibleSlice.filter((p) => {
       const text = `${getProductName(p)} ${getProductBrand(p)} ${findSpec(p, SPEC_ALIASES.coolingType)} ${findSpec(p, SPEC_ALIASES.socket)} ${findSpec(p, SPEC_ALIASES.ramType)}`;
       return !keyword || normalizeText(text).includes(keyword);
     });
@@ -961,16 +981,16 @@ export function PcBuilderPage() {
     }
 
     return products;
-  }, [activeComponent, dedupedComponentProducts, debouncedSearchTerm, filterPriceRange, filterBrands, filterAiScoreMin]);
+  }, [activeComponent, compatibleSlice, debouncedSearchTerm, filterPriceRange, filterBrands, filterAiScoreMin]);
 
   /* Total count before filters (for display purposes) */
   const totalProductsBeforeFilter = useMemo(() => {
     const keyword = normalizeText(debouncedSearchTerm);
-    return dedupedComponentProducts.filter((p) => {
+    return compatibleSlice.filter((p) => {
       const text = `${getProductName(p)} ${getProductBrand(p)}`;
       return !keyword || normalizeText(text).includes(keyword);
     }).length;
-  }, [dedupedComponentProducts, debouncedSearchTerm]);
+  }, [compatibleSlice, debouncedSearchTerm]);
 
   /* Reset filters when switching component type */
   useEffect(() => {
@@ -978,6 +998,7 @@ export function PcBuilderPage() {
     setFilterPriceRange({ min: 0, max: 0 });
     setFilterAiScoreMin(0);
     setShowFilters(false);
+    setCompatibleFilter((prev) => (prev && prev.componentType === activeComponent ? prev : null));
   }, [activeComponent]);
 
   /* Check visibility — show key checks only */
@@ -1067,7 +1088,9 @@ export function PcBuilderPage() {
       const selectedVariant = variants.find(v => v.variant_id && v.stock > 0 && v.price > 0 && v.status !== "INACTIVE"
         && (!product.sku_id || Number(v.variant_id) === Number(product.sku_id)));
       if (!selectedVariant) throw new Error("SKU đã chọn không còn khả dụng. Vui lòng làm mới danh mục.");
-      return await actions.applyComponent(type, selectedVariant.variant_id, { ...product, ...detail }, variants);
+      const applied = await actions.applyComponent(type, selectedVariant.variant_id, { ...product, ...detail }, variants);
+      setCompatibleFilter((prev) => (prev && prev.componentType === type ? null : prev));
+      return applied;
     } catch (err) {
       actions.setError(err.response?.data?.message || err.message || "Không thể kiểm tra SKU của sản phẩm.");
     }
@@ -2403,6 +2426,37 @@ export function PcBuilderPage() {
             {/* Product workspace body */}
             <div className="workspace-body">
 
+              {/* Smart 1-Click Compatible Replacement Banner (after clicking "Đổi ..." in XAI Drawer) */}
+              {activeCompatFilter && (
+                <div className="compat-filter-banner" role="status" aria-live="polite">
+                  <div className="compat-filter-banner__body">
+                    <span className="compat-filter-banner__icon" aria-hidden="true">🎯</span>
+                    <div>
+                      <strong className="compat-filter-banner__title">
+                        {activeCompatFilter.removedName
+                          ? `Đã gỡ ${activeCompatFilter.removedName} bị xung đột`
+                          : `Đang chọn lại ${activeSection.label} tương thích`}
+                        {isStrictCompatFilterActive && activeCompatFilter.summary
+                          ? ` · Đang hiển thị ${activeProducts.length} mẫu phù hợp (${activeCompatFilter.summary})`
+                          : ""}
+                      </strong>
+                      <p className="compat-filter-banner__desc">
+                        {isStrictCompatFilterActive
+                          ? "Các mẫu bên dưới đều đã khớp thông số với cấu hình hiện tại — chỉ cần bấm Chọn 1 sản phẩm."
+                          : "Hãy bấm Chọn 1 mẫu phù hợp bên dưới để hoàn tất cấu hình."}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="compat-filter-banner__clear"
+                    onClick={() => setCompatibleFilter(null)}
+                  >
+                    {isStrictCompatFilterActive ? "Hiện tất cả" : "Đóng"}
+                  </button>
+                </div>
+              )}
+
               {/* Advanced Filter Bar */}
               <ProductFilterBar
                 isOpen={showFilters}
@@ -2553,16 +2607,35 @@ export function PcBuilderPage() {
         selectedItems={selectedItems}
         isLoading={isXaiLoading}
         onRecheck={fetchBackendXaiCompatibility}
-        onNavigateComponent={(targetCategory) => {
+        onNavigateComponent={async (targetCategory) => {
           setIsXaiDrawerOpen(false);
-          if (targetCategory) {
-            setActiveComponent(targetCategory);
-            setSearchTerm("");
-            setTimeout(() => {
-              const el = document.getElementById("builder-catalog") || document.getElementById("workspace");
-              if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-            }, 80);
+          if (!targetCategory) return;
+
+          const existingEntry = selectedItems[targetCategory];
+          const removedName = existingEntry ? getProductName(getSelectedProduct(existingEntry)) : "";
+          const remainingItems = { ...selectedItems };
+          delete remainingItems[targetCategory];
+
+          const nextFilter = computeCompatibleFilterForCategory(
+            targetCategory,
+            remainingItems,
+            insights,
+            removedName
+          );
+
+          setCompatibleFilter(nextFilter);
+          setActiveComponent(targetCategory);
+          setSearchTerm("");
+          setActiveCompatToast(null);
+
+          if (existingEntry && typeof actions?.removeComponent === "function") {
+            await actions.removeComponent(targetCategory);
           }
+
+          setTimeout(() => {
+            const el = document.getElementById("builder-catalog") || document.getElementById("workspace");
+            if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+          }, 80);
         }}
       />
 

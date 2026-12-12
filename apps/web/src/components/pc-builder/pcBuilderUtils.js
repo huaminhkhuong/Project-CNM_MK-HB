@@ -160,10 +160,64 @@ export function estimateProductPerformance(product, type) {
 
   if (type === "cooling") {
     const cap = parseNumber(findSpec(product, SPEC_ALIASES.coolingCapacity), 180);
-    return Math.max(40, Math.min(96, Math.round(cap / 4)));
+    return Math.max(58, Math.min(96, Math.round(cap / 3)));
   }
 
-  return Math.min(98, Math.max(35, Math.round(price / 450000)));
+  if (type === "mainboard") {
+    let score = 72;
+    if (/(z890|x870|z790|x670|trx50|wrx90)/.test(name)) score = 90;
+    else if (/(b850|b860|b760|b650|z690)/.test(name)) score = 82;
+    else if (/(b660|b550|a620|x570)/.test(name)) score = 75;
+    else if (/(h610|a520|h510|b450)/.test(name)) score = 66;
+    if (/(wifi|wi-fi|ddr5|tuf|rog|aorus|mag|mpg|proart|steel legend)/.test(name)) score += 4;
+    return Math.min(96, Math.max(60, score));
+  }
+
+  if (type === "ram") {
+    let score = 74;
+    if (/\b(64|96|128)\s*gb\b/.test(name)) score = 92;
+    else if (/\b(32|48)\s*gb\b/.test(name)) score = 84;
+    else if (/\b16\s*gb\b/.test(name)) score = 76;
+    else if (/\b8\s*gb\b/.test(name)) score = 64;
+    if (name.includes("ddr5")) score += 6;
+    return Math.min(96, Math.max(60, score));
+  }
+
+  if (type === "storage" || type === "storage_2") {
+    let score = 74;
+    if (/(gen\s*5|pcie\s*5)/.test(name)) score = 94;
+    else if (/(gen\s*4|pcie\s*4)/.test(name)) score = 86;
+    else if (/(nvme|m\.2|pcie)/.test(name)) score = 78;
+    else if (name.includes("hdd")) score = 64;
+    if (/\b(2|4)\s*tb\b/.test(name)) score += 5;
+    else if (/\b1\s*tb\b/.test(name)) score += 3;
+    return Math.min(96, Math.max(60, score));
+  }
+
+  if (type === "psu") {
+    const watt = getPsuWattageValue(product);
+    let score = watt >= 1000 ? 92 : watt >= 850 ? 87 : watt >= 750 ? 82 : watt >= 650 ? 77 : watt >= 550 ? 70 : 62;
+    if (/(platinum|titanium|gold|pcie\s*5|atx\s*3)/.test(name)) score += 4;
+    return Math.min(96, Math.max(60, score));
+  }
+
+  if (type === "case") {
+    let score = 74;
+    if (/(e-?atx|panorama|airflow|air|mesh|o11|h9|h6)/.test(name)) score = 82;
+    else if (price >= 2000000) score = 84;
+    else if (price >= 1000000) score = 76;
+    return Math.min(94, Math.max(64, score));
+  }
+
+  if (type === "monitor") {
+    let score = 74;
+    if (/(oled|360hz|240hz|4k|uhd)/.test(name)) score = 90;
+    else if (/(2k|1440p|qhd|180hz|165hz|144hz)/.test(name)) score = 82;
+    else if (/(100hz|120hz|ips)/.test(name)) score = 76;
+    return Math.min(96, Math.max(64, score));
+  }
+
+  return Math.min(94, Math.max(62, Math.round(62 + price / 1200000)));
 }
 
 export function getCoolingBadge(product) {
@@ -182,14 +236,124 @@ export function getStockState(stock) {
 
 export function getProductSocket(product, componentType = "cpu") {
   const spec = findSpec(product, SPEC_ALIASES.socket);
-  if (spec) return spec.toUpperCase();
+  if (spec) return spec.replace(/\s+/g, "").toUpperCase();
   const name = getProductName(product).toUpperCase();
-  if (name.includes("LGA1851") || name.includes("1851") || name.includes("ARROW LAKE") || name.includes("ULTRA 7") || name.includes("ULTRA 9") || name.includes("ULTRA 5")) return "LGA1851";
-  if (name.includes("LGA1700") || name.includes("1700") || name.includes("12400") || name.includes("13400") || name.includes("14400") || name.includes("14600") || name.includes("14700") || name.includes("14900") || name.includes("B760") || name.includes("Z790")) return "LGA1700";
-  if (name.includes("LGA1200") || name.includes("1200") || name.includes("10400") || name.includes("11400")) return "LGA1200";
-  if (name.includes("AM5") || name.includes("7600") || name.includes("7700") || name.includes("7800") || name.includes("7900") || name.includes("7950") || name.includes("9600") || name.includes("9700") || name.includes("9800") || name.includes("B650") || name.includes("X670")) return "AM5";
-  if (name.includes("AM4") || name.includes("3600") || name.includes("5600") || name.includes("5700") || name.includes("5800") || name.includes("5900") || name.includes("B550") || name.includes("A520") || name.includes("B450")) return "AM4";
+  if (/(LGA\s*1851|\b1851\b|ARROW\s*LAKE|ULTRA\s*[579]|\b(Z890|B860)[A-Z0-9-]*\b)/.test(name)) return "LGA1851";
+  if (/(LGA\s*1700|\b1700\b|12100|12400|12600|12700|12900|13100|13400|13600|13700|13900|14100|14400|14600|14700|14900|\b(H610|B660|B760|Z690|Z790)[A-Z0-9-]*\b)/.test(name)) return "LGA1700";
+  if (/(LGA\s*1200|\b1200\b|10100|10400|10700|11400|11700|\b(H510|B560|Z590)[A-Z0-9-]*\b)/.test(name)) return "LGA1200";
+  if (/(\bAM5\b|7500|7600|7700|7800|7900|7950|8400|8500|8600|8700|9600|9700|9800|9900|9950|\b(A620|B650|B850|X670|X870)[A-Z0-9-]*\b)/.test(name)) return "AM5";
+  if (/(\bAM4\b|3200|3600|4500|5500|5600|5700|5800|5900|5950|\b(A520|B450|B550|X570)[A-Z0-9-]*\b)/.test(name)) return "AM4";
   return "UNIVERSAL";
+}
+
+export function getProductRamTypeStrict(product) {
+  const spec = findSpec(product, SPEC_ALIASES.ramType);
+  if (spec) {
+    const s = spec.toUpperCase();
+    if (s.includes("DDR5")) return "DDR5";
+    if (s.includes("DDR4")) return "DDR4";
+  }
+  const name = getProductName(product).toUpperCase();
+  if (/\bDDR5\b|\bD5\b/.test(name)) return "DDR5";
+  if (/\bDDR4\b|\bD4\b|\bDRR4\b/.test(name)) return "DDR4";
+  return "";
+}
+
+/**
+ * computeCompatibleFilterForCategory — Tính điều kiện lọc linh kiện tương thích sau khi bấm "Đổi <linh kiện>" từ XAI Drawer
+ */
+export function computeCompatibleFilterForCategory(targetCategory, remainingSelectedItems = {}, insights = null, removedName = "") {
+  const cpu = getSelectedProduct(remainingSelectedItems?.cpu);
+  const mainboard = getSelectedProduct(remainingSelectedItems?.mainboard);
+  const ram = getSelectedProduct(remainingSelectedItems?.ram);
+  const gpu = getSelectedProduct(remainingSelectedItems?.gpu);
+
+  const cpuSocket = getProductId(cpu) ? getProductSocket(cpu, "cpu") : "";
+  const boardSocket = getProductId(mainboard) ? getProductSocket(mainboard, "mainboard") : "";
+  const ramType = getProductId(ram) ? getProductRamTypeStrict(ram) : "";
+  const boardRam = getProductId(mainboard) ? getProductRamTypeStrict(mainboard) : "";
+
+  const constraints = {};
+  const labelParts = [];
+
+  if (targetCategory === "mainboard") {
+    if (cpuSocket && cpuSocket !== "UNIVERSAL") {
+      constraints.socket = cpuSocket;
+      labelParts.push(`Socket ${cpuSocket}`);
+    }
+    if (ramType) {
+      constraints.ramType = ramType;
+      labelParts.push(`RAM ${ramType}`);
+    }
+  } else if (targetCategory === "cpu") {
+    if (boardSocket && boardSocket !== "UNIVERSAL") {
+      constraints.socket = boardSocket;
+      labelParts.push(`Socket ${boardSocket}`);
+    }
+  } else if (targetCategory === "ram") {
+    if (boardRam) {
+      constraints.ramType = boardRam;
+      labelParts.push(`chuẩn ${boardRam}`);
+    }
+  } else if (targetCategory === "psu") {
+    const power = Number(insights?.power || 0);
+    const minWatts = power > 0 ? Math.max(450, Math.ceil((power * 1.25) / 50) * 50) : 0;
+    if (minWatts > 0) {
+      constraints.minPsuWatts = minWatts;
+      labelParts.push(`từ ${minWatts}W trở lên`);
+    }
+  } else if (targetCategory === "case") {
+    const gpuLen = getProductId(gpu) ? parseNumber(findSpec(gpu, SPEC_ALIASES.gpuLength), 0) : 0;
+    if (gpuLen > 0) {
+      constraints.minGpuClearance = gpuLen;
+      labelParts.push(`chứa GPU ≥ ${gpuLen}mm`);
+    }
+  } else if (targetCategory === "cooling") {
+    if (cpuSocket && cpuSocket !== "UNIVERSAL") {
+      constraints.coolerSocket = cpuSocket;
+      labelParts.push(`hỗ trợ ${cpuSocket}`);
+    }
+  }
+
+  return {
+    componentType: targetCategory,
+    removedName: removedName || "",
+    constraints,
+    summary: labelParts.join(" · "),
+  };
+}
+
+export function productMatchesCompatibleFilter(product, compatFilter) {
+  if (!compatFilter || !compatFilter.constraints) return true;
+  const { socket, ramType, minPsuWatts, minGpuClearance, coolerSocket } = compatFilter.constraints;
+
+  if (socket) {
+    const candSocket = getProductSocket(product, compatFilter.componentType);
+    if (candSocket === "UNIVERSAL" || candSocket !== socket.toUpperCase()) return false;
+  }
+
+  if (ramType) {
+    const candRam = getProductRamTypeStrict(product);
+    if (candRam && candRam !== ramType.toUpperCase()) return false;
+  }
+
+  if (minPsuWatts) {
+    const candWatts = getPsuWattageValue(product);
+    if (candWatts < minPsuWatts) return false;
+  }
+
+  if (minGpuClearance) {
+    const rawClearance = parseNumber(findSpec(product, SPEC_ALIASES.caseGpuClearance), 0);
+    const clearance = rawClearance > 250 ? rawClearance : 0;
+    if (clearance > 0 && clearance < minGpuClearance) return false;
+  }
+
+  if (coolerSocket) {
+    const coolerSockets = findSpec(product, SPEC_ALIASES.socketSupport);
+    if (coolerSockets && !socketMatches(coolerSocket, coolerSockets)) return false;
+  }
+
+  return true;
 }
 
 export function getProductRamType(product) {

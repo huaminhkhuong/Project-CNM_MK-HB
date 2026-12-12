@@ -74,9 +74,9 @@ export function BuildSummarySidebar({
     processingComponent === "cart"
       ? "⏳ Đang xử lý..."
       : isHardwareBlocker
-      ? "⛔ Bị Chặn — Xung đột linh kiện"
+      ? "🔒 Tạm khóa đặt mua (cần sửa xung đột)"
       : isBlocked
-      ? "⛔ Bị Chặn — Vượt ngân sách"
+      ? "🔒 Tạm khóa đặt mua (vượt ngân sách)"
       : "🚀 Đặt Mua Nguyên Bộ";
 
   return (
