@@ -1,4 +1,4 @@
-﻿.admin-command-page {
+.admin-command-page {
   max-width: 100%;
   margin: 0 auto;
   padding: 0;
@@ -76,6 +76,12 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+}
+
+.admin-command-health__head a,
+.admin-command-health__head button {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .admin-command-health__head span,
@@ -198,9 +204,10 @@
 .admin-command-kpi strong {
   display: block;
   color: #0f172a;
-  font-size: 25px;
-  line-height: 1.05;
-  letter-spacing: 0;
+  font-size: clamp(20px, 1.7vw, 25px);
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .admin-command-kpi p,
@@ -730,6 +737,12 @@
 @keyframes adminCommandShimmer {
   0% { background-position: -240px 0; }
   100% { background-position: calc(100% + 240px) 0; }
+}
+
+@media (max-width: 1480px) {
+  .admin-command-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 1280px) {

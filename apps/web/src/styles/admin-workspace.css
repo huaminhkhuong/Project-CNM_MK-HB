@@ -258,11 +258,13 @@
 .admin-main-wrap {
   flex: 1;
   min-width: 0;
+  max-width: calc(100% - var(--admin-sidebar-w));
   margin-left: var(--admin-sidebar-w);
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-  transition: margin-left 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  overflow-x: clip;
+  transition: margin-left 0.2s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .admin-topbar {
@@ -465,6 +467,11 @@
   margin: 0 auto;
   padding: 20px 24px 48px;
   min-width: 0;
+}
+
+.admin-content > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .admin-page {
@@ -1006,6 +1013,7 @@
 
   .admin-main-wrap {
     margin-left: 0;
+    max-width: 100%;
   }
 
   .admin-mobile-menu-btn {
