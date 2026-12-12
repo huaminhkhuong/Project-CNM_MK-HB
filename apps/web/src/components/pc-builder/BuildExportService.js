@@ -1,8 +1,8 @@
 /**
  * BuildExportService.js — Xuất PDF cấu hình PC đẹp có logo PC Mall
  *
- * Mở một cửa sổ in riêng với layout A4 chuẩn, không in toàn bộ trang web.
- * Sau khi render xong, tự động mở hộp thoại In / Lưu PDF.
+ * Mở một cửa sổ xem trước riêng với layout A4 chuẩn, không in toàn bộ trang web.
+ * Người dùng xem đầy đủ phiếu báo giá rồi chủ động bấm nút "In / Lưu PDF".
  */
 
 /* ── PRIVATE UTILITY FUNCTIONS ──────────────────────────────────── */
@@ -23,15 +23,16 @@ const _itemPrice = (item) => {
 };
 
 const SECTIONS = [
-  { type: "cpu",       label: "CPU",              icon: "💻" },
-  { type: "mainboard", label: "Mainboard",         icon: "🔌" },
-  { type: "ram",       label: "RAM",               icon: "🧠" },
-  { type: "gpu",       label: "GPU / VGA",         icon: "🎮" },
-  { type: "storage",   label: "Ổ cứng chính (SSD)", icon: "💾" },
-  { type: "storage_2", label: "Ổ phụ (SSD 2/HDD)",  icon: "💽" },
-  { type: "psu",       label: "Nguồn (PSU)",       icon: "⚡" },
-  { type: "case",      label: "Case / Vỏ máy",     icon: "📦" },
-  { type: "cooling",   label: "Tản nhiệt",         icon: "❄️" },
+  { type: "cpu",       label: "CPU",                 icon: "💻" },
+  { type: "mainboard", label: "Mainboard",           icon: "🔌" },
+  { type: "ram",       label: "RAM",                 icon: "🧠" },
+  { type: "gpu",       label: "GPU / VGA",           icon: "🎮" },
+  { type: "storage",   label: "Ổ cứng chính (SSD)",  icon: "💾" },
+  { type: "storage_2", label: "Ổ phụ (SSD 2/HDD)",   icon: "💽", optional: true },
+  { type: "psu",       label: "Nguồn (PSU)",         icon: "⚡" },
+  { type: "case",      label: "Case / Vỏ máy",       icon: "📦" },
+  { type: "cooling",   label: "Tản nhiệt",           icon: "❄️" },
+  { type: "monitor",   label: "Màn hình",            icon: "🖥️", optional: true },
 ];
 
 const PURPOSE_VI = {
@@ -80,8 +81,9 @@ function generateBuildHtml({ buildName, selectedItems, totalPrice, insights, xai
 
   const scoreColor = score >= 80 ? "#059669" : score >= 50 ? "#d97706" : "#dc2626";
 
-  /* ─ Component Rows ─ */
-  const componentRows = SECTIONS.map((sec, idx) => {
+  /* ─ Component Rows (hide unselected optional slots like storage_2 / monitor) ─ */
+  const visibleSections = SECTIONS.filter((sec) => !sec.optional || Boolean(si[sec.type]));
+  const componentRows = visibleSections.map((sec, idx) => {
     const item    = si[sec.type];
     const product = _product(item);
     const qty     = Math.max(1, Number(item?.quantity || 1));
@@ -471,6 +473,10 @@ function generateBuildHtml({ buildName, selectedItems, totalPrice, insights, xai
 
     /* ── PRINT MEDIA ─────────────────────────────────────────────── */
     @media print {
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
       body { background: #fff; }
       .print-toolbar { display: none !important; }
       .page-wrap {
@@ -481,7 +487,7 @@ function generateBuildHtml({ buildName, selectedItems, totalPrice, insights, xai
       }
       @page {
         size: A4;
-        margin: 0;
+        margin: 8mm;
       }
     }
   </style>
@@ -509,7 +515,7 @@ function generateBuildHtml({ buildName, selectedItems, totalPrice, insights, xai
         <div class="brand-name">PC<span> MALL</span></div>
         <div class="brand-tagline">AI-Powered PC Building Platform</div>
         <div class="brand-contact">
-          🌐 pcmall.vn &nbsp;|&nbsp; 📞 1800-6789 &nbsp;|&nbsp; 📧 support@pcmall.vn<br>
+          🌐 pcmall.id.vn &nbsp;|&nbsp; 📞 1800-6789 &nbsp;|&nbsp; 📧 support@pcmall.id.vn<br>
           🏢 Hệ thống cửa hàng linh kiện máy tính toàn quốc
         </div>
       </div>
@@ -529,7 +535,7 @@ function generateBuildHtml({ buildName, selectedItems, totalPrice, insights, xai
           <div class="build-name-label">Tên cấu hình</div>
           <div class="build-name-val">🖥️ ${buildName || "Cấu hình PC"}</div>
         </div>
-        <span class="count-badge">${selectedCount}/8 linh kiện</span>
+        <span class="count-badge">${selectedCount} linh kiện</span>
       </div>
       <div class="build-meta">
         <div class="build-meta-item">🎯 Mục đích: <strong>${purpose}</strong></div>
@@ -540,7 +546,7 @@ function generateBuildHtml({ buildName, selectedItems, totalPrice, insights, xai
     </div>
 
     <!-- SECTION: COMPONENT LIST -->
-    <div class="section-label">🔩 Danh sách linh kiện (${selectedCount}/8 đã chọn)</div>
+    <div class="section-label">🔩 Danh sách linh kiện (${selectedCount} đã chọn)</div>
     <table class="component-table">
       <thead>
         <tr>
@@ -615,7 +621,7 @@ function generateBuildHtml({ buildName, selectedItems, totalPrice, insights, xai
         • Giá trên <strong>chưa bao gồm VAT 10%</strong> và phí lắp ráp (nếu có).
         Bảo hành chính hãng theo từng sản phẩm (12–36 tháng).<br>
         • Để đặt hàng hoặc được tư vấn thêm, vui lòng liên hệ
-        <strong>1800-6789</strong> hoặc truy cập <strong>pcmall.vn</strong>
+        <strong>1800-6789</strong> hoặc truy cập <strong>pcmall.id.vn</strong>
       </div>
     </div>
 
@@ -626,8 +632,8 @@ function generateBuildHtml({ buildName, selectedItems, totalPrice, insights, xai
         <div style="font-size:11px;color:rgba(255,255,255,0.6);margin-top:3px">AI-Powered PC Building Platform</div>
       </div>
       <div class="footer-info">
-        🌐 pcmall.vn &nbsp;|&nbsp; 📞 1800-6789<br>
-        📧 support@pcmall.vn<br>
+        🌐 pcmall.id.vn &nbsp;|&nbsp; 📞 1800-6789<br>
+        📧 support@pcmall.id.vn<br>
         Được tạo bởi PC Mall Smart Builder AI
       </div>
       <div class="footer-note">
@@ -638,13 +644,6 @@ function generateBuildHtml({ buildName, selectedItems, totalPrice, insights, xai
     </div>
 
   </div><!-- end .page-wrap -->
-
-  <script>
-    // Auto-print after page fully renders
-    window.addEventListener('load', function() {
-      setTimeout(function() { window.print(); }, 900);
-    });
-  </script>
 </body>
 </html>`;
 }
