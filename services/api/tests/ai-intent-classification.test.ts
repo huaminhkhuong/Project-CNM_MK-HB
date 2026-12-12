@@ -1,6 +1,6 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
-import { classifyAiQuestion } from "../src/modules/ai/ai.service";
+import { classifyAiQuestion, sanitizeAiReply } from "../src/modules/ai/ai.service";
 
 describe("AI Intent Classification (Component Advice vs Full PC Build)", () => {
   test("routes single-component & standard comparison questions with PC budget context to general_knowledge", () => {
@@ -50,4 +50,13 @@ describe("AI Intent Classification (Component Advice vs Full PC Build)", () => {
     assert.equal(classifyAiQuestion("Chính sách bảo hành tại PC Mall"), "policy");
     assert.equal(classifyAiQuestion("Tư vấn dòng CPU Intel mới nhất hiện nay"), "tech_recommendation");
   });
+
+  test("sanitizeAiReply strips leaked internal mojibake chunk citations while keeping clean rule tags", () => {
+    const dirty =
+      "Cần cân nhắc độ tương thích với vỏ case [doc_trÀ_nh_tâ___châ__n_châ__n_tÆ_Æ_ng_thÁ_ch_pc_chunk_19]. Áp dụng [LUẬT: COMP-001].";
+    const cleaned = sanitizeAiReply(dirty);
+    assert.equal(cleaned, "Cần cân nhắc độ tương thích với vỏ case. Áp dụng [LUẬT: COMP-001].");
+    assert.equal(cleaned.includes("doc_"), false);
+  });
 });
+

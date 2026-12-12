@@ -420,6 +420,19 @@ function buildAdviceInput(buildSnapshot, payload: AdvisorInput = {}) {
   return inputParts.join("\n\n");
 }
 
+function sanitizeAiReply(text) {
+  if (!text) return "";
+  return String(text)
+    // Loại bỏ hoàn toàn các mã chunk nội bộ kiểu [doc_..._chunk_19] hoặc [ID: doc_...] tránh lộ chuỗi lỗi font
+    .replace(/\s*\[\s*(?:(?:ID|MÃ|MA|NGUỒN|NGUON|TÀI LIỆU|TAI LIEU)\s*:\s*)?doc_[^\]]+\]/gi, "")
+    .replace(/\s*\(\s*(?:(?:ID|MÃ|MA)\s*:\s*)?doc_[^)]+\)/gi, "")
+    .replace(/\bdoc_[^\s.,;:!?)\]]*_chunk_\d+\b/gi, "")
+    // Dọn khoảng trắng thừa trước dấu câu sau khi gỡ citation lỗi
+    .replace(/[ \t]+([.,;:!?])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
 async function createResponsesRequest(instructions, userInput, options: { temperature?: number; maxTokens?: number } = {}) {
   const { unifiedLlmService } = require("./unified-llm.service");
   const res = await unifiedLlmService.generateText({
@@ -440,7 +453,7 @@ async function createResponsesRequest(instructions, userInput, options: { temper
 
   return {
     model: res.model,
-    output_text: res.text || "",
+    output_text: sanitizeAiReply(res.text || ""),
     usage: res.usage ? {
       prompt_tokens: res.usage.promptTokens,
       completion_tokens: res.usage.completionTokens,
@@ -2454,6 +2467,7 @@ async function askBuildAdvisor(userId, buildId, payload: AdvisorInput = {}) {
 export {
   PC_MALL_SALES_SYSTEM_PROMPT,
   classifyAiQuestion,
+  sanitizeAiReply,
   askDatabaseGroundedAdvisor as askTechnicalAdvisor,
   askBuildAdvisor,
   saveUserAiChat,

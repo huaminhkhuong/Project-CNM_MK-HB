@@ -70,10 +70,113 @@ function escapeHtml(raw) {
     .replace(/'/g, "&#39;");
 }
 
+function formatInlineMarkdown(escapedLine) {
+  return escapedLine
+    .replace(/`([^`]+)`/g, '<code class="ai-md-code">$1</code>')
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+}
+
+function splitMarkdownTableRow(line) {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((cell) => cell.trim());
+}
+
+function isMarkdownTableSeparator(line) {
+  const trimmed = line.trim();
+  if (!trimmed.includes("-")) return false;
+  return /^\|?(\s*:?-{3,}:?\s*\|)+(\s*:?-{3,}:?\s*)?\|?$/.test(trimmed);
+}
+
 function renderContent(content) {
-  return escapeHtml(content)
-    .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-    .replace(/\n/g, "<br/>");
+  const lines = escapeHtml(content).replace(/\r\n/g, "\n").split("\n");
+  const blocks = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // Markdown table: header row + separator row (|---|---|) + body rows
+    if (trimmed.includes("|") && i + 1 < lines.length && isMarkdownTableSeparator(lines[i + 1])) {
+      const headers = splitMarkdownTableRow(trimmed);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].trim().includes("|") && lines[i].trim() !== "") {
+        bodyRows.push(splitMarkdownTableRow(lines[i]));
+        i += 1;
+      }
+      const thead = `<thead><tr>${headers.map((h) => `<th>${formatInlineMarkdown(h)}</th>`).join("")}</tr></thead>`;
+      const tbody = `<tbody>${bodyRows
+        .map(
+          (row) =>
+            `<tr>${headers
+              .map((_, colIdx) => `<td>${formatInlineMarkdown(row[colIdx] || "")}</td>`)
+              .join("")}</tr>`
+        )
+        .join("")}</tbody>`;
+      blocks.push(`<div class="ai-md-table-wrap"><table class="ai-md-table">${thead}${tbody}</table></div>`);
+      continue;
+    }
+
+    // Headings (## / ### / ####)
+    const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      blocks.push(`<div class="ai-md-heading">${formatInlineMarkdown(headingMatch[1])}</div>`);
+      i += 1;
+      continue;
+    }
+
+    // Unordered list (* / - / •)
+    if (/^(?:[-*•])\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^(?:[-*•])\s+/.test(lines[i].trim())) {
+        items.push(`<li>${formatInlineMarkdown(lines[i].trim().replace(/^(?:[-*•])\s+/, ""))}</li>`);
+        i += 1;
+      }
+      blocks.push(`<ul class="ai-md-list">${items.join("")}</ul>`);
+      continue;
+    }
+
+    // Ordered list (1. / 2.)
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(`<li>${formatInlineMarkdown(lines[i].trim().replace(/^\d+\.\s+/, ""))}</li>`);
+        i += 1;
+      }
+      blocks.push(`<ol class="ai-md-list ai-md-list--ordered">${items.join("")}</ol>`);
+      continue;
+    }
+
+    // Regular paragraph lines
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() !== "" &&
+      !/^#{1,4}\s+/.test(lines[i].trim()) &&
+      !/^(?:[-*•])\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim()) &&
+      !(lines[i].trim().includes("|") && i + 1 < lines.length && isMarkdownTableSeparator(lines[i + 1]))
+    ) {
+      paraLines.push(formatInlineMarkdown(lines[i].trim()));
+      i += 1;
+    }
+    if (paraLines.length > 0) {
+      blocks.push(`<p class="ai-md-para">${paraLines.join("<br/>")}</p>`);
+    }
+  }
+
+  return blocks.join("");
 }
 
 function getBuildComponents(build) {
@@ -1309,6 +1412,91 @@ const aiChatStyles = `
 
 .ai-composer-foot-hints strong {
   color: #64748b;
+}
+
+/* MARKDOWN RENDERER TRONG BONG BÓNG CHAT AI */
+.ai-md-para {
+  margin: 0 0 8px;
+}
+
+.ai-md-para:last-child {
+  margin-bottom: 0;
+}
+
+.ai-md-heading {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+  margin: 12px 0 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.ai-md-heading:first-child {
+  margin-top: 0;
+}
+
+.ai-md-list {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ai-md-list li {
+  line-height: 1.55;
+}
+
+.ai-md-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #f1f5f9;
+  color: #1d4ed8;
+  border: 1px solid #e2e8f0;
+}
+
+.ai-md-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 10px 0 12px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.ai-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.ai-md-table th {
+  background: #f8fafc;
+  color: #0f172a;
+  font-weight: 800;
+  padding: 8px 10px;
+  border-bottom: 1px solid #cbd5e1;
+  white-space: nowrap;
+}
+
+.ai-md-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #f1f5f9;
+  color: #334155;
+  vertical-align: top;
+}
+
+.ai-md-table tr:last-child td {
+  border-bottom: none;
+}
+
+.ai-md-table tbody tr:nth-child(even) {
+  background: #fafcff;
 }
 
 @media (max-width: 768px) {

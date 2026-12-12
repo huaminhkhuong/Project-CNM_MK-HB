@@ -55,3 +55,20 @@ class DocumentLibraryTest(unittest.TestCase):
         normal_title, normal_name = main.format_document_display("chinh-sach-bao-hanh-doi-tra-pcmall.md")
         self.assertEqual(normal_title, "chinh-sach-bao-hanh-doi-tra-pcmall")
         self.assertEqual(normal_name, "chinh-sach-bao-hanh-doi-tra-pcmall.md")
+
+    def test_grounded_prompt_never_leaks_legacy_mojibake_chunk_ids(self):
+        from src.generation.prompt_builder import build_grounded_system_prompt
+
+        prompt = build_grounded_system_prompt([
+            {
+                "id": "doc_trÀ_nh_tâ___châ__n_châ__n_tÆ_Æ_ng_thÁ_ch_pc_chunk_19",
+                "text": "Kiểm tra kích thước Radiator AIO và độ cao tản khí với vỏ case.",
+                "metadata": {
+                    "doc_type": "custom_document",
+                    "file_name": "trÃ_nh_tá___chá__n_chá__n_tÆ_Æ_ng_thÃ_ch_pc.txt",
+                },
+            }
+        ])
+        self.assertNotIn("doc_tr", prompt)
+        self.assertNotIn("chunk_19", prompt)
+        self.assertIn("Trình tự chọn chuẩn tương thích PC", prompt)
