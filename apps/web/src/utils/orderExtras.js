@@ -26,6 +26,44 @@ export function validateVatTaxId(taxId) {
   return /^\d{10}(-\d{3})?$/.test(normalized);
 }
 
+export function getVatTaxIdFeedback(taxId) {
+  const normalized = String(taxId || "").trim();
+  if (!normalized) {
+    return {
+      valid: false,
+      level: "empty",
+      message: "Vui lòng nhập mã số thuế doanh nghiệp (10 chữ số, hoặc 10 số + '-XXX')."
+    };
+  }
+  if (validateVatTaxId(normalized)) {
+    return {
+      valid: true,
+      level: "valid",
+      message: "Mã số thuế hợp lệ"
+    };
+  }
+  if (/[^0-9-]/.test(normalized)) {
+    return {
+      valid: false,
+      level: "invalid_chars",
+      message: "Mã số thuế chỉ gồm chữ số (VD: 0316888999 hoặc 0316888999-001), không chứa chữ cái hoặc ký tự đặc biệt."
+    };
+  }
+  const digitCount = normalized.replace(/-/g, "").length;
+  if (digitCount < 10) {
+    return {
+      valid: false,
+      level: "invalid_length",
+      message: `Mã số thuế cần đúng 10 chữ số (hiện có ${digitCount}/10 số) hoặc dạng chi nhánh 0316888999-001.`
+    };
+  }
+  return {
+    valid: false,
+    level: "invalid_format",
+    message: "Sai định dạng MST. Nhập đúng 10 chữ số (VD: 0316888999) hoặc 10 số + '-XXX' (VD: 0316888999-001)."
+  };
+}
+
 export function buildOrderExtrasNote({
   deliveryMode = "STANDARD",
   requiresPcAssembly = false,

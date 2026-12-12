@@ -443,6 +443,48 @@
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
+.ck-input--error {
+  border-color: #ef4444 !important;
+  background: #fef2f2 !important;
+}
+
+.ck-input--error:focus {
+  border-color: #dc2626 !important;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16) !important;
+}
+
+.ck-input--valid {
+  border-color: #10b981 !important;
+}
+
+.ck-input--valid:focus {
+  border-color: #059669 !important;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.14) !important;
+}
+
+.ck-field-error {
+  margin-top: 5px;
+  font-size: 11.8px;
+  font-weight: 750;
+  color: #dc2626;
+  line-height: 1.4;
+}
+
+.ck-field-ok {
+  margin-top: 5px;
+  font-size: 11.8px;
+  font-weight: 800;
+  color: #059669;
+  line-height: 1.4;
+}
+
+.ck-field-hint {
+  margin-top: 4px;
+  font-size: 11.2px;
+  font-weight: 600;
+  color: #64748b;
+}
+
 .ck-field-label {
   display: block;
   font-size: 12px;
@@ -1589,6 +1631,27 @@
 [data-theme="dark"] .ck-input:focus {
   background: #0f172a;
   border-color: #60a5fa;
+}
+
+[data-theme="dark"] .ck-input--error {
+  border-color: #f87171 !important;
+  background: rgba(127, 29, 29, 0.25) !important;
+}
+
+[data-theme="dark"] .ck-input--valid {
+  border-color: #34d399 !important;
+}
+
+[data-theme="dark"] .ck-field-error {
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .ck-field-ok {
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .ck-field-hint {
+  color: #94a3b8;
 }
 
 [data-theme="dark"] .ck-delivery-card,

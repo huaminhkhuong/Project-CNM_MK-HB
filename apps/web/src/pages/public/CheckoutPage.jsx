@@ -18,7 +18,7 @@ import { BANK_ACCOUNT_CONFIG } from "../../config/bank-account";
 import { getPublicStoreInfo } from "../../services/store-info.service";
 import { routeConfig } from "../../routes/routeConfig";
 import { resolveProductImage } from "../../utils/productImage";
-import { buildOrderExtrasNote, validateVatTaxId } from "../../utils/orderExtras";
+import { buildOrderExtrasNote, getVatTaxIdFeedback, validateVatTaxId } from "../../utils/orderExtras";
 import {
   getAppliedCouponSummary,
   getCouponDescriptionText,
@@ -272,6 +272,12 @@ export function CheckoutPage() {
     email: authState?.user?.email || "",
     address: ""
   });
+  const [vatTouched, setVatTouched] = useState({
+    companyName: false,
+    taxId: false,
+    email: false
+  });
+  const vatSectionRef = useRef(null);
 
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(true);
@@ -453,6 +459,23 @@ export function CheckoutPage() {
     () => getAppliedCouponSummary(appliedCoupon, availableCoupons),
     [appliedCoupon, availableCoupons]
   );
+
+  // Real-time VAT e-Invoice validation states
+  const vatTaxIdFeedback = useMemo(() => getVatTaxIdFeedback(vatForm.taxId), [vatForm.taxId]);
+  const vatTaxIdTrimmed = String(vatForm.taxId || "").trim();
+  const showVatTaxIdError =
+    requestVatInvoice &&
+    !vatTaxIdFeedback.valid &&
+    (vatTouched.taxId || (vatTaxIdTrimmed.length > 0 && (vatTaxIdFeedback.level === "invalid_chars" || vatTaxIdFeedback.level === "invalid_format")));
+  const showVatTaxIdValid = requestVatInvoice && vatTaxIdTrimmed.length > 0 && vatTaxIdFeedback.valid;
+
+  const showVatCompanyError = requestVatInvoice && vatTouched.companyName && !String(vatForm.companyName || "").trim();
+  const vatEmailTrimmed = String(vatForm.email || "").trim();
+  const showVatEmailError =
+    requestVatInvoice &&
+    vatEmailTrimmed.length > 0 &&
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(vatEmailTrimmed) &&
+    (vatTouched.email || vatEmailTrimmed.includes("@"));
 
   function validatePhone(phone) {
     return /^(0|\+84)(\d{9,10})$/.test(String(phone).replace(/\s/g, ""));
@@ -658,16 +681,23 @@ export function CheckoutPage() {
       return;
     }
     if (requestVatInvoice) {
+      const nextTouched = { companyName: true, taxId: true, email: true };
       if (!String(vatForm.companyName || "").trim()) {
+        setVatTouched(nextTouched);
         setErrorMessage("Vui lòng nhập Tên công ty / Đơn vị để xuất hóa đơn VAT.");
+        vatSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
         return;
       }
       if (!validateVatTaxId(vatForm.taxId)) {
-        setErrorMessage("Mã số thuế doanh nghiệp không hợp lệ (gồm 10 chữ số, hoặc 10 số + '-XXX').");
+        setVatTouched(nextTouched);
+        setErrorMessage(getVatTaxIdFeedback(vatForm.taxId).message);
+        vatSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
         return;
       }
       if (vatForm.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(vatForm.email).trim())) {
+        setVatTouched(nextTouched);
         setErrorMessage("Email nhận hóa đơn VAT điện tử không hợp lệ.");
+        vatSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
         return;
       }
     }
@@ -1141,7 +1171,7 @@ export function CheckoutPage() {
                   </div>
                 </label>
 
-                <div className={`ck-vat-box ${requestVatInvoice ? "active" : ""}`}>
+                <div ref={vatSectionRef} className={`ck-vat-box ${requestVatInvoice ? "active" : ""}`}>
                   <label className="ck-vat-head">
                     <div style={{ display: "flex", alignItems: "flex-start", gap: 12, minWidth: 0, flex: 1 }}>
                       <input
@@ -1150,6 +1180,9 @@ export function CheckoutPage() {
                         checked={requestVatInvoice}
                         onChange={(e) => {
                           setRequestVatInvoice(e.target.checked);
+                          if (!e.target.checked) {
+                            setVatTouched({ companyName: false, taxId: false, email: false });
+                          }
                           setErrorMessage("");
                         }}
                       />
@@ -1165,38 +1198,71 @@ export function CheckoutPage() {
 
                   {requestVatInvoice ? (
                     <div className="ck-vat-form">
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
                         <div>
                           <label className="ck-field-label">Tên công ty / Đơn vị *</label>
                           <input
                             type="text"
-                            className="ck-input"
+                            className={`ck-input ${showVatCompanyError ? "ck-input--error" : ""}`}
                             placeholder="VD: Công ty TNHH Công Nghệ ABC"
                             value={vatForm.companyName}
-                            onChange={(e) => setVatForm((p) => ({ ...p, companyName: e.target.value }))}
+                            aria-invalid={showVatCompanyError}
+                            onBlur={() => setVatTouched((p) => ({ ...p, companyName: true }))}
+                            onChange={(e) => {
+                              setVatForm((p) => ({ ...p, companyName: e.target.value }));
+                              setErrorMessage("");
+                            }}
                           />
+                          {showVatCompanyError ? (
+                            <div className="ck-field-error">⚠️ Vui lòng nhập tên công ty hoặc đơn vị xuất hóa đơn.</div>
+                          ) : null}
                         </div>
                         <div>
-                          <label className="ck-field-label">Mã số thuế (10–13 số) *</label>
+                          <label className="ck-field-label">Mã số thuế (10 số hoặc 10-3 số) *</label>
                           <input
                             type="text"
-                            className="ck-input"
-                            placeholder="VD: 0316888999"
+                            inputMode="numeric"
+                            className={`ck-input ${showVatTaxIdError ? "ck-input--error" : showVatTaxIdValid ? "ck-input--valid" : ""}`}
+                            placeholder="VD: 0316888999 hoặc 0316888999-001"
                             value={vatForm.taxId}
-                            onChange={(e) => setVatForm((p) => ({ ...p, taxId: e.target.value }))}
+                            aria-invalid={showVatTaxIdError}
+                            onBlur={() => setVatTouched((p) => ({ ...p, taxId: true }))}
+                            onChange={(e) => {
+                              setVatForm((p) => ({ ...p, taxId: e.target.value }));
+                              setErrorMessage("");
+                            }}
                           />
+                          {showVatTaxIdError ? (
+                            <div className="ck-field-error" data-testid="vat-taxid-error">
+                              ⚠️ {vatTaxIdFeedback.message}
+                            </div>
+                          ) : showVatTaxIdValid ? (
+                            <div className="ck-field-ok" data-testid="vat-taxid-valid">
+                              ✓ {vatTaxIdFeedback.message}
+                            </div>
+                          ) : (
+                            <div className="ck-field-hint">Định dạng chuẩn: 10 chữ số hoặc 10 số + "-XXX" cho chi nhánh.</div>
+                          )}
                         </div>
                       </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
                         <div>
                           <label className="ck-field-label">Email nhận hóa đơn điện tử</label>
                           <input
                             type="email"
-                            className="ck-input"
+                            className={`ck-input ${showVatEmailError ? "ck-input--error" : ""}`}
                             placeholder="ketoan@congty.vn"
                             value={vatForm.email}
-                            onChange={(e) => setVatForm((p) => ({ ...p, email: e.target.value }))}
+                            aria-invalid={showVatEmailError}
+                            onBlur={() => setVatTouched((p) => ({ ...p, email: true }))}
+                            onChange={(e) => {
+                              setVatForm((p) => ({ ...p, email: e.target.value }));
+                              setErrorMessage("");
+                            }}
                           />
+                          {showVatEmailError ? (
+                            <div className="ck-field-error">⚠️ Email nhận hóa đơn không đúng định dạng (VD: ketoan@congty.vn).</div>
+                          ) : null}
                         </div>
                         <div>
                           <label className="ck-field-label">Địa chỉ xuất hóa đơn (tuỳ chọn)</label>
