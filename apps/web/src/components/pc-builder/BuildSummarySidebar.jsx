@@ -31,6 +31,7 @@ export function BuildSummarySidebar({
   handleBuyWholeBuild,
   processingComponent,
   hasBlockerSeverity,
+  isBudgetBlocked = false,
   xaiBuildReadiness,
   blockerReasonTooltip,
   isAuthenticated,
@@ -50,6 +51,34 @@ export function BuildSummarySidebar({
   formatCurrency,
   onExportPdf,
   }) {
+  const allChecks = Array.isArray(xaiReport?.checks) ? xaiReport.checks : [];
+  const hardwareBlockerChecks = allChecks.filter(
+    (c) => c?.applicable !== false && c?.ok === false && c?.severity === "BLOCKER"
+  );
+  const warningChecks = allChecks.filter(
+    (c) => c?.applicable !== false && c?.ok === false && c?.severity !== "BLOCKER"
+  );
+  const isBlocked = Boolean(hasBlockerSeverity || xaiBuildReadiness === "BLOCKED");
+  const isHardwareBlocker = hardwareBlockerChecks.length > 0 || (isBlocked && !isBudgetBlocked);
+  const compatScore = Math.round(Number(xaiReport?.score ?? insights?.compatibilityScore ?? 100));
+  const compatTone =
+    selectedCount === 0
+      ? "empty"
+      : isBlocked
+      ? "blocker"
+      : warningChecks.length > 0
+      ? "warn"
+      : "ok";
+
+  const orderButtonLabel =
+    processingComponent === "cart"
+      ? "⏳ Đang xử lý..."
+      : isHardwareBlocker
+      ? "⛔ Bị Chặn — Xung đột linh kiện"
+      : isBlocked
+      ? "⛔ Bị Chặn — Vượt ngân sách"
+      : "🚀 Đặt Mua Nguyên Bộ";
+
   return (
     <aside className="builder-summary" aria-label="Build summary">
 
@@ -61,19 +90,15 @@ export function BuildSummarySidebar({
       />
 
       {/* CTA Buttons V2 */}
-      <div className="v2-summary-cta" style={{ marginBottom: 12 }}>
+      <div className="v2-summary-cta">
         <button
           type="button"
-          className="v2-btn-order"
+          className={`v2-btn-order ${isBlocked ? "v2-btn-order--blocked" : ""}`}
           onClick={handleBuyWholeBuild}
-          disabled={processingComponent === "cart" || selectedCount === 0 || hasBlockerSeverity || xaiBuildReadiness === "BLOCKED"}
+          disabled={processingComponent === "cart" || selectedCount === 0 || isBlocked}
           title={blockerReasonTooltip || "Đặt mua toàn bộ linh kiện đã chọn trong cấu hình"}
-          style={{
-            opacity: (hasBlockerSeverity || xaiBuildReadiness === "BLOCKED") ? 0.55 : 1,
-            cursor: (hasBlockerSeverity || xaiBuildReadiness === "BLOCKED") ? "not-allowed" : "pointer"
-          }}
         >
-          {processingComponent === "cart" ? "⏳ Đang xử lý..." : hasBlockerSeverity ? "⛔ Bị Chặn" : "🚀 Đặt Mua Nguyên Bộ"}
+          {orderButtonLabel}
         </button>
 
         <button
@@ -86,36 +111,74 @@ export function BuildSummarySidebar({
         </button>
       </div>
 
-
-      {/* Blocker / Compatibility Advisory Card */}
-      {hasBlockerSeverity && (
-        <div style={{
-          background: "#fffbe6",
-          color: "#7c2d12",
-          border: "1px solid #fef08a",
-          borderRadius: 12,
-          padding: "10px 14px",
-          fontSize: 11.5,
-          marginBottom: 12,
-          fontWeight: 600,
-          lineHeight: 1.45,
-          boxShadow: "0 2px 8px rgba(245, 158, 11, 0.12)",
-          display: "flex",
-          alignItems: "flex-start",
-          gap: "8px"
-        }}>
-          <span style={{ fontSize: "15px", flexShrink: 0 }}>⚠️</span>
-          <div>
-            <strong style={{ display: "block", color: "#9a3412", fontSize: "12px", marginBottom: "2px", fontWeight: "700" }}>
-              Gợi Ý Tối Ưu Cấu Hình
+      {/* Prominent Always-Visible Compatibility Status & XAI Action Card */}
+      <div
+        className={`compat-quick-card compat-quick-card--${compatTone}`}
+        role={compatTone === "blocker" ? "alert" : "region"}
+        aria-label="Trạng thái tương thích phần cứng"
+      >
+        <div className="compat-quick-card__header">
+          <div className="compat-quick-card__title-wrap">
+            <span className="compat-quick-card__icon" aria-hidden="true">
+              {compatTone === "blocker" ? "⛔" : compatTone === "warn" ? "⚠️" : compatTone === "ok" ? "✅" : "🛡️"}
+            </span>
+            <strong className="compat-quick-card__title">
+              {compatTone === "blocker"
+                ? isHardwareBlocker
+                  ? "Phát hiện xung đột linh kiện"
+                  : "Vượt hạn mức ngân sách"
+                : compatTone === "warn"
+                ? `Có ${warningChecks.length} lưu ý tối ưu`
+                : compatTone === "ok"
+                ? `Tương thích ${compatScore}/100`
+                : "Kiểm tra tương thích tự động"}
             </strong>
-            <span>{blockerReasonTooltip}</span>
           </div>
+          {compatTone !== "empty" && (
+            <span className={`compat-quick-card__badge compat-quick-card__badge--${compatTone}`}>
+              {compatTone === "blocker"
+                ? isHardwareBlocker
+                  ? `${Math.max(1, hardwareBlockerChecks.length)} LỖI`
+                  : "BLOCKED"
+                : compatTone === "warn"
+                ? "CẢNH BÁO"
+                : "READY"}
+            </span>
+          )}
         </div>
-      )}
+
+        <p className="compat-quick-card__desc">
+          {compatTone === "blocker"
+            ? blockerReasonTooltip || "Cấu hình đang có xung đột phần cứng. Vui lòng xem chi tiết và đổi linh kiện."
+            : compatTone === "warn"
+            ? warningChecks[0]?.detail || "Một số thông số cần lưu ý để hệ thống chạy ổn định hơn."
+            : compatTone === "ok"
+            ? `Đã kiểm tra ${selectedCount} linh kiện — chưa phát hiện xung đột Socket, RAM, PSU hay Case.`
+            : "Khi bạn chọn linh kiện, hệ thống sẽ đối chiếu Socket, RAM, nguồn PSU & kích thước Case ngay tại đây."}
+        </p>
+
+        <button
+          type="button"
+          className={`compat-quick-card__btn compat-quick-card__btn--${compatTone}`}
+          onClick={() => onOpenXaiDrawer(true)}
+        >
+          <span>
+            {compatTone === "blocker"
+              ? "🔍 Xem chi tiết tương thích & Sửa lỗi"
+              : "🔍 Xem chi tiết tương thích"}
+          </span>
+          <span aria-hidden="true">→</span>
+        </button>
+
+        {compatTone === "blocker" && isHardwareBlocker && (
+          <div className="compat-quick-card__hint">
+            Bấm để xem bảng đối chiếu thông số & nút đổi linh kiện nhanh 1 chạm.
+          </div>
+        )}
+      </div>
 
       {/* Secondary actions row */}
-      <div className="summary-secondary-actions" style={{ marginBottom: 16 }}>
+      <div className="summary-secondary-actions">
         <button type="button" className="btn-summary-action" onClick={onSaveBuild}>
           {isAuthenticated ? "💾 Lưu TK" : "💾 Lưu"}
         </button>
@@ -142,6 +205,7 @@ export function BuildSummarySidebar({
       {/* 🤖 AI Advisor CTA Button — Mở Slide-Over Drawer */}
       <button
         type="button"
+        className="btn-ai-advisor-cta"
         onClick={onOpenAiDrawer}
         style={{
           width: "100%",
@@ -152,7 +216,6 @@ export function BuildSummarySidebar({
           background: "linear-gradient(135deg, rgba(37,99,235,0.08), rgba(99,102,241,0.08))",
           border: "1.5px solid rgba(37,99,235,0.3)",
           borderRadius: 14,
-          marginBottom: 16,
           cursor: "pointer",
           transition: "all 0.2s ease",
           boxShadow: "0 4px 12px rgba(37,99,235,0.08)",

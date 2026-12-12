@@ -2362,7 +2362,31 @@ export function PcBuilderPage() {
                       : "CPU đã có tản nhiệt đi kèm. Bạn có thể nâng cấp để mát và êm hơn."
                     : `Chọn ${activeSection.label} tương thích với cấu hình hiện tại.`}
                 </p>
-                {selectedCount > 0 && <strong className="builder-workspace-total" aria-live="polite">Tổng cấu hình {formatCurrency(totalPrice)} ₫</strong>}
+                {selectedCount > 0 && (
+                  <div className="workspace-total-row">
+                    <strong className="builder-workspace-total" aria-live="polite">
+                      Tổng cấu hình {formatCurrency(totalPrice)} ₫
+                    </strong>
+                    <button
+                      type="button"
+                      className={`workspace-compat-pill ${
+                        hasBlockerSeverity
+                          ? "workspace-compat-pill--blocker"
+                          : insights.warningCount > 0
+                          ? "workspace-compat-pill--warn"
+                          : "workspace-compat-pill--ok"
+                      }`}
+                      onClick={() => setIsXaiDrawerOpen(true)}
+                      title="Mở bảng đối chiếu thông số và kiểm tra tương thích phần cứng"
+                    >
+                      {hasBlockerSeverity
+                        ? "⛔ Có xung đột • Xem chi tiết tương thích →"
+                        : insights.warningCount > 0
+                        ? `⚠️ ${insights.warningCount} lưu ý • Xem chi tiết tương thích →`
+                        : `✅ Tương thích ${Math.round(Number(xaiReport?.score ?? 100))}/100 • Xem chi tiết →`}
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="workspace-search-wrap">
                 <span className="workspace-search-icon" aria-hidden>🔍</span>
@@ -2487,6 +2511,7 @@ export function PcBuilderPage() {
             handleBuyWholeBuild={handleBuyWholeBuild}
             processingComponent={processingComponent}
             hasBlockerSeverity={hasBlockerSeverity || isBudgetBlocked}
+            isBudgetBlocked={isBudgetBlocked}
             xaiBuildReadiness={isBudgetBlocked ? "BLOCKED" : xaiReport.buildReadiness}
             blockerReasonTooltip={
               isBudgetBlocked
@@ -2969,6 +2994,7 @@ export function PcBuilderPage() {
               }}
               processingComponent={processingComponent}
               hasBlockerSeverity={hasBlockerSeverity || isBudgetBlocked}
+              isBudgetBlocked={isBudgetBlocked}
               xaiBuildReadiness={isBudgetBlocked ? "BLOCKED" : xaiReport.buildReadiness}
               blockerReasonTooltip={blockerReasonTooltip}
               isAuthenticated={isAuthenticated}
