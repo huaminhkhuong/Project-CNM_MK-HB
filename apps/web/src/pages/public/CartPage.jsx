@@ -6,7 +6,16 @@ import { useAuth } from "../../hooks/useAuth";
 import { httpClient } from "../../services/http";
 import { getCart, removeCartItem, updateCartItem } from "../../services/cart.service";
 import { getAvailableCoupons } from "../../services/coupon.service";
+import { getPublicStoreInfo } from "../../services/store-info.service";
 import { resolveProductImage } from "../../utils/productImage";
+import {
+  getAppliedCouponSummary,
+  getCouponDescriptionText,
+  getCouponDiscountHeadline,
+  getCouponIssuerLabel,
+  getCouponUsageMeta,
+  rankCouponsForCart
+} from "../../utils/couponDisplay";
 
 function getErrorMessage(error, fallbackMessage) {
   if (axios.isAxiosError(error)) {
@@ -48,9 +57,31 @@ export function CartPage() {
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [isApplyingCoupon, setIsApplyingCoupon] = useState(false);
   const [couponMessage, setCouponMessage] = useState(null);
+  const [showVoucherListWhenApplied, setShowVoucherListWhenApplied] = useState(false);
+  const [freeShippingThreshold, setFreeShippingThreshold] = useState(5000000);
 
   const items = useMemo(() => cart?.items || [], [cart]);
   const totalAmount = Number(cart?.totalAmount || 0);
+  const totalItemsCount = useMemo(
+    () => Number(cart?.totalItems || items.reduce((sum, it) => sum + Number(it.quantity || 1), 0)),
+    [cart?.totalItems, items]
+  );
+  const isFreeShipping = totalAmount > 0 && totalAmount >= freeShippingThreshold;
+  const missingForFreeship = Math.max(0, freeShippingThreshold - totalAmount);
+  const rankedCoupons = useMemo(
+    () => rankCouponsForCart(availableCoupons, totalAmount, 0),
+    [availableCoupons, totalAmount]
+  );
+  const eligibleCouponCount = useMemo(
+    () => rankedCoupons.filter((c) => c.eligible).length,
+    [rankedCoupons]
+  );
+  const appliedSummary = useMemo(
+    () => getAppliedCouponSummary(appliedCoupon, availableCoupons),
+    [appliedCoupon, availableCoupons]
+  );
+  const discountAmount = Number(appliedCoupon?.discountAmount || 0);
+  const finalTotal = Math.max(0, totalAmount - discountAmount);
 
   async function validateCouponForCart(codeToValidate, targetCart = cart, silent = false) {
     const cleanCode = String(codeToValidate || "").trim();
@@ -84,10 +115,8 @@ export function CartPage() {
         const data = res.data.data;
         setCouponInput(data.code || cleanCode.toUpperCase());
         setAppliedCoupon(data);
-        setCouponMessage({
-          type: "success",
-          text: `Đã áp dụng mã ${data.code || cleanCode.toUpperCase()}: Giảm ${formatCurrency(data.discountAmount)} đ`
-        });
+        setShowVoucherListWhenApplied(false);
+        setCouponMessage(null);
       }
     } catch (err) {
       const msg = err.response?.data?.message || err.message || "Mã giảm giá không hợp lệ";
@@ -109,6 +138,7 @@ export function CartPage() {
     setAppliedCoupon(null);
     setCouponInput("");
     setCouponMessage(null);
+    setShowVoucherListWhenApplied(false);
   }
 
   useEffect(() => {
@@ -116,13 +146,17 @@ export function CartPage() {
       try {
         setLoading(true);
         setErrorMessage("");
-        const [cartResponse, couponsResponse] = await Promise.all([
+        const [cartResponse, couponsResponse, storeInfo] = await Promise.all([
           getCart(),
-          getAvailableCoupons().catch(() => ({ data: [] }))
+          getAvailableCoupons().catch(() => ({ data: [] })),
+          getPublicStoreInfo().catch(() => null)
         ]);
         setCart(normalizeCartResponse(cartResponse));
         const couponsList = couponsResponse?.data || couponsResponse || [];
         setAvailableCoupons(Array.isArray(couponsList) ? couponsList : []);
+        if (storeInfo?.freeShippingThreshold !== undefined) {
+          setFreeShippingThreshold(Number(storeInfo.freeShippingThreshold));
+        }
       } catch (error) {
         setErrorMessage(getErrorMessage(error, "Không thể tải giỏ hàng"));
       } finally {
@@ -185,7 +219,7 @@ export function CartPage() {
         @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
         .cart-layout {
           display: grid;
-          grid-template-columns: minmax(0, 1.55fr) minmax(320px, 390px);
+          grid-template-columns: minmax(0, 1.45fr) minmax(340px, 420px);
           gap: 28px;
           align-items: start;
           width: 100%;
@@ -302,7 +336,265 @@ export function CartPage() {
           gap: 12px;
           flex-wrap: wrap;
         }
-        .cart-divider { height: 1px; background: var(--market-border, #e2e8f0); margin: 8px 0; }
+        .cart-divider { height: 1px; background: var(--market-border, #e2e8f0); margin: 6px 0; }
+        .cart-voucher-panel {
+          padding: 14px;
+          border-radius: 18px;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+          display: grid;
+          gap: 10px;
+          min-width: 0;
+        }
+        .cart-voucher-head {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .cart-voucher-title {
+          font-size: 13.5px;
+          font-weight: 850;
+          color: #0f172a;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .cart-voucher-count-pill {
+          font-size: 11px;
+          font-weight: 800;
+          padding: 3px 9px;
+          border-radius: 999px;
+          background: #dbeafe;
+          color: #1d4ed8;
+          white-space: nowrap;
+        }
+        .cart-voucher-applied {
+          padding: 12px 13px;
+          border-radius: 14px;
+          background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%);
+          border: 1px solid #86efac;
+          border-left: 4px solid #10b981;
+          display: grid;
+          gap: 6px;
+        }
+        .cart-voucher-applied-top {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+        }
+        .cart-voucher-issuer-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 2px 7px;
+          border-radius: 6px;
+          font-size: 10.5px;
+          font-weight: 850;
+          background: #dbeafe;
+          color: #1e40af;
+          white-space: nowrap;
+        }
+        .cart-voucher-issuer-badge.verified {
+          background: #d1fae5;
+          color: #065f46;
+        }
+        .cart-voucher-code {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+          font-size: 13px;
+          font-weight: 900;
+          color: #1d4ed8;
+          letter-spacing: 0.02em;
+        }
+        .cart-voucher-applied .cart-voucher-code {
+          color: #047857;
+        }
+        .cart-voucher-remove-btn {
+          padding: 4px 10px;
+          border-radius: 8px;
+          border: 1px solid #fecaca;
+          background: #ffffff;
+          color: #dc2626;
+          font-size: 11.5px;
+          font-weight: 800;
+          cursor: pointer;
+          flex-shrink: 0;
+          transition: all 0.15s;
+        }
+        .cart-voucher-remove-btn:hover {
+          background: #fee2e2;
+        }
+        .cart-voucher-applied-desc {
+          font-size: 12.5px;
+          font-weight: 700;
+          color: #0f172a;
+          line-height: 1.4;
+        }
+        .cart-voucher-applied-calc {
+          font-size: 12px;
+          font-weight: 800;
+          color: #047857;
+          line-height: 1.4;
+        }
+        .cart-voucher-meta-line {
+          font-size: 11px;
+          font-weight: 650;
+          color: #64748b;
+          line-height: 1.4;
+        }
+        .cart-voucher-applied .cart-voucher-meta-line {
+          color: #065f46;
+          opacity: 0.85;
+        }
+        .cart-voucher-toggle-btn {
+          background: transparent;
+          border: none;
+          padding: 2px 0;
+          color: #2563eb;
+          font-size: 12px;
+          font-weight: 800;
+          cursor: pointer;
+          text-align: left;
+          width: fit-content;
+        }
+        .cart-voucher-toggle-btn:hover {
+          text-decoration: underline;
+        }
+        .cart-voucher-list {
+          display: grid;
+          gap: 8px;
+        }
+        .cart-voucher-card {
+          padding: 10px 12px;
+          border-radius: 13px;
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
+          border-left: 4px solid #2563eb;
+          display: grid;
+          gap: 5px;
+          min-width: 0;
+          transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .cart-voucher-card.is-best {
+          border-color: #bfdbfe;
+          border-left-color: #2563eb;
+          background: linear-gradient(135deg, #ffffff 0%, #eff6ff 100%);
+        }
+        .cart-voucher-card.is-active {
+          border-color: #86efac;
+          border-left-color: #10b981;
+          background: #f0fdf4;
+        }
+        .cart-voucher-card.is-ineligible {
+          border-left-color: #cbd5e1;
+          background: #f8fafc;
+          opacity: 0.92;
+        }
+        .cart-voucher-card-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+        .cart-voucher-best-pill {
+          font-size: 10px;
+          font-weight: 850;
+          padding: 2px 7px;
+          border-radius: 999px;
+          background: #fef3c7;
+          color: #b45309;
+          white-space: nowrap;
+        }
+        .cart-voucher-headline {
+          font-size: 13px;
+          font-weight: 850;
+          color: #0f172a;
+          line-height: 1.35;
+        }
+        .cart-voucher-card-foot {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          margin-top: 2px;
+        }
+        .cart-voucher-hint-ok {
+          font-size: 11.5px;
+          font-weight: 800;
+          color: #059669;
+          line-height: 1.35;
+        }
+        .cart-voucher-hint-warn {
+          font-size: 11.5px;
+          font-weight: 750;
+          color: #b45309;
+          line-height: 1.35;
+        }
+        .cart-voucher-hint-muted {
+          font-size: 11.5px;
+          font-weight: 700;
+          color: #64748b;
+        }
+        .cart-voucher-apply-btn {
+          padding: 5px 11px;
+          border-radius: 9px;
+          border: none;
+          background: #2563eb;
+          color: #ffffff;
+          font-size: 11.5px;
+          font-weight: 850;
+          cursor: pointer;
+          white-space: nowrap;
+          flex-shrink: 0;
+          transition: opacity 0.15s, transform 0.15s;
+        }
+        .cart-voucher-apply-btn:hover:not(:disabled) {
+          opacity: 0.92;
+          transform: translateY(-1px);
+        }
+        .cart-voucher-apply-btn.is-active {
+          background: #d1fae5;
+          color: #047857;
+          cursor: default;
+        }
+        .cart-voucher-apply-btn:disabled:not(.is-active) {
+          background: #e2e8f0;
+          color: #94a3b8;
+          cursor: not-allowed;
+        }
+        .cart-voucher-error {
+          padding: 9px 11px;
+          border-radius: 10px;
+          background: #fef2f2;
+          border: 1px solid #fecaca;
+          color: #b91c1c;
+          font-size: 12px;
+          font-weight: 750;
+          line-height: 1.4;
+        }
+        .cart-freeship-hint {
+          font-size: 11.5px;
+          font-weight: 700;
+          color: #2563eb;
+          background: #eff6ff;
+          border: 1px solid #dbeafe;
+          border-radius: 10px;
+          padding: 7px 10px;
+          line-height: 1.4;
+        }
+        .cart-savings-pill {
+          display: inline-block;
+          margin-top: 4px;
+          padding: 2px 9px;
+          border-radius: 999px;
+          background: #dcfce7;
+          color: #15803d;
+          font-size: 11.5px;
+          font-weight: 850;
+        }
         .cart-trust-box {
           margin-top: 24px;
           padding: 16px;
@@ -318,9 +610,37 @@ export function CartPage() {
         [data-theme="dark"] .cart-item-card h3 { color: #f8fafc !important; }
         [data-theme="dark"] .cart-page-root h1,
         [data-theme="dark"] .cart-page-root h2 { color: #f8fafc !important; }
-        [data-theme="dark"] .cart-coupon-input { background: #1e293b; color: #f8fafc; border-color: rgba(148, 163, 184, 0.35); }
+        [data-theme="dark"] .cart-coupon-input { background: #0f172a; color: #f8fafc; border-color: rgba(148, 163, 184, 0.35); }
         [data-theme="dark"] .cart-guest-banner { background: rgba(37, 99, 235, 0.15); border-color: rgba(96, 165, 250, 0.35); color: #bfdbfe; }
         [data-theme="dark"] .cart-guest-banner a { color: #93c5fd !important; }
+        [data-theme="dark"] .cart-voucher-panel { background: rgba(15, 23, 42, 0.55); border-color: rgba(148, 163, 184, 0.22); }
+        [data-theme="dark"] .cart-voucher-title { color: #f8fafc; }
+        [data-theme="dark"] .cart-voucher-count-pill { background: rgba(59, 130, 246, 0.22); color: #93c5fd; }
+        [data-theme="dark"] .cart-voucher-applied { background: rgba(16, 185, 129, 0.12); border-color: rgba(52, 211, 153, 0.38); border-left-color: #10b981; }
+        [data-theme="dark"] .cart-voucher-issuer-badge { background: rgba(59, 130, 246, 0.22); color: #93c5fd; }
+        [data-theme="dark"] .cart-voucher-issuer-badge.verified { background: rgba(16, 185, 129, 0.25); color: #6ee7b7; }
+        [data-theme="dark"] .cart-voucher-code { color: #93c5fd; }
+        [data-theme="dark"] .cart-voucher-applied .cart-voucher-code { color: #6ee7b7; }
+        [data-theme="dark"] .cart-voucher-remove-btn { background: rgba(239, 68, 68, 0.15); border-color: rgba(248, 113, 113, 0.35); color: #fca5a5; }
+        [data-theme="dark"] .cart-voucher-applied-desc { color: #f1f5f9; }
+        [data-theme="dark"] .cart-voucher-applied-calc { color: #6ee7b7; }
+        [data-theme="dark"] .cart-voucher-meta-line { color: #94a3b8; }
+        [data-theme="dark"] .cart-voucher-applied .cart-voucher-meta-line { color: #a7f3d0; }
+        [data-theme="dark"] .cart-voucher-toggle-btn { color: #60a5fa; }
+        [data-theme="dark"] .cart-voucher-card { background: rgba(30, 41, 59, 0.85); border-color: rgba(148, 163, 184, 0.24); border-left-color: #3b82f6; }
+        [data-theme="dark"] .cart-voucher-card.is-best { background: linear-gradient(135deg, rgba(30, 41, 59, 0.92) 0%, rgba(30, 58, 138, 0.32) 100%); border-color: rgba(96, 165, 250, 0.4); border-left-color: #3b82f6; }
+        [data-theme="dark"] .cart-voucher-card.is-active { background: rgba(6, 78, 59, 0.32); border-color: rgba(52, 211, 153, 0.4); border-left-color: #10b981; }
+        [data-theme="dark"] .cart-voucher-card.is-ineligible { background: rgba(15, 23, 42, 0.65); border-left-color: #475569; }
+        [data-theme="dark"] .cart-voucher-best-pill { background: rgba(245, 158, 11, 0.22); color: #fcd34d; }
+        [data-theme="dark"] .cart-voucher-headline { color: #f8fafc; }
+        [data-theme="dark"] .cart-voucher-hint-ok { color: #6ee7b7; }
+        [data-theme="dark"] .cart-voucher-hint-warn { color: #fcd34d; }
+        [data-theme="dark"] .cart-voucher-hint-muted { color: #94a3b8; }
+        [data-theme="dark"] .cart-voucher-apply-btn.is-active { background: rgba(16, 185, 129, 0.24); color: #6ee7b7; }
+        [data-theme="dark"] .cart-voucher-apply-btn:disabled:not(.is-active) { background: rgba(51, 65, 85, 0.8); color: #94a3b8; }
+        [data-theme="dark"] .cart-voucher-error { background: rgba(127, 29, 29, 0.35); border-color: rgba(248, 113, 113, 0.35); color: #fca5a5; }
+        [data-theme="dark"] .cart-freeship-hint { background: rgba(37, 99, 235, 0.16); border-color: rgba(96, 165, 250, 0.3); color: #bfdbfe; }
+        [data-theme="dark"] .cart-savings-pill { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; }
         [data-theme="dark"] .cart-trust-title { color: #6ee7b7; }
         [data-theme="dark"] .cart-trust-sub   { color: #a7f3d0; }
         @media (max-width: 1024px) {
@@ -462,31 +782,35 @@ export function CartPage() {
           {/* Checkout Summary */}
           <aside className="cart-summary-aside">
             <div className="cart-summary-card" style={SECTION_STYLE}>
-              <h2 style={{ margin: "0 0 20px", fontSize: 22, fontWeight: 950, color: "var(--market-text, #0f172a)" }}>Tạm tính</h2>
-              
-              <div style={{ display: "grid", gap: 14, marginBottom: 24 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 12, color: "var(--market-muted, #64748b)", fontSize: 15, fontWeight: 600 }}>
-                  <span>Số lượng:</span>
-                  <span style={{ fontWeight: 800, color: "var(--market-text, #1e293b)" }}>{cart?.totalItems || 0} sản phẩm</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 12, color: "var(--market-muted, #64748b)", fontSize: 15, fontWeight: 600 }}>
-                  <span>Phí vận chuyển:</span>
-                  <span style={{ fontWeight: 800, color: '#10b981' }}>Miễn phí</span>
-                </div>
-                <div className="cart-divider" />
+              <h2 style={{ margin: "0 0 18px", fontSize: 22, fontWeight: 950, color: "var(--market-text, #0f172a)" }}>Tạm tính</h2>
 
-                {/* Coupon Code Input */}
-                <div style={{ margin: '4px 0', minWidth: 0 }}>
-                  <label style={{ display: 'block', fontSize: 13, fontWeight: 800, color: 'var(--market-muted, #475569)', marginBottom: 8 }}>
-                    🏷️ Mã giảm giá / Voucher
-                  </label>
+              <div style={{ display: "grid", gap: 12, marginBottom: 22 }}>
+                {/* Transparent Voucher Panel */}
+                <div className="cart-voucher-panel">
+                  <div className="cart-voucher-head">
+                    <span className="cart-voucher-title">🏷️ {getCouponIssuerLabel()}</span>
+                    {rankedCoupons.length > 0 && (
+                      <span className="cart-voucher-count-pill">
+                        {eligibleCouponCount > 0
+                          ? `${eligibleCouponCount}/${rankedCoupons.length} mã dùng được`
+                          : `${rankedCoupons.length} mã ưu đãi`}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Manual Code Input */}
                   <div className="cart-coupon-row">
                     <input
                       type="text"
                       className="cart-coupon-input"
-                      placeholder="VD: PCMALL10, VIPBUILD..."
+                      placeholder="Nhập mã (VD: PCMALL10...)"
                       value={couponInput}
                       onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && couponInput.trim() && !isApplyingCoupon && !appliedCoupon) {
+                          handleApplyCoupon();
+                        }
+                      }}
                       disabled={isApplyingCoupon || !!appliedCoupon}
                     />
                     {appliedCoupon ? (
@@ -494,18 +818,18 @@ export function CartPage() {
                         type="button"
                         onClick={handleRemoveCoupon}
                         style={{
-                          padding: '10px 14px',
+                          padding: "10px 14px",
                           borderRadius: 12,
-                          border: 'none',
-                          background: '#fee2e2',
-                          color: '#dc2626',
+                          border: "none",
+                          background: "#fee2e2",
+                          color: "#dc2626",
                           fontWeight: 800,
                           fontSize: 13,
-                          cursor: 'pointer',
+                          cursor: "pointer",
                           flexShrink: 0
                         }}
                       >
-                        Hủy
+                        Gỡ mã
                       </button>
                     ) : (
                       <button
@@ -513,68 +837,177 @@ export function CartPage() {
                         onClick={() => handleApplyCoupon()}
                         disabled={isApplyingCoupon || !couponInput.trim()}
                         style={{
-                          padding: '10px 16px',
+                          padding: "10px 16px",
                           borderRadius: 12,
-                          border: 'none',
-                          background: isApplyingCoupon ? '#94a3b8' : 'var(--market-primary)',
-                          color: '#fff',
+                          border: "none",
+                          background: isApplyingCoupon || !couponInput.trim() ? "#94a3b8" : "var(--market-primary)",
+                          color: "#fff",
                           fontWeight: 800,
                           fontSize: 13,
-                          cursor: isApplyingCoupon ? 'not-allowed' : 'pointer',
+                          cursor: isApplyingCoupon || !couponInput.trim() ? "not-allowed" : "pointer",
                           flexShrink: 0
                         }}
                       >
-                        {isApplyingCoupon ? '...' : 'Áp dụng'}
+                        {isApplyingCoupon ? "..." : "Áp dụng"}
                       </button>
                     )}
                   </div>
-                  {availableCoupons.length > 0 && !appliedCoupon && (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
-                      {availableCoupons.slice(0, 4).map((c) => (
+
+                  {couponMessage && couponMessage.type === "error" && (
+                    <div className="cart-voucher-error">⚠️ {couponMessage.text}</div>
+                  )}
+
+                  {/* Applied Voucher Verification Card */}
+                  {appliedSummary && (
+                    <div className="cart-voucher-applied" data-testid="cart-applied-voucher">
+                      <div className="cart-voucher-applied-top">
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
+                          <span className="cart-voucher-issuer-badge verified">🏢 {appliedSummary.issuer}</span>
+                          <span className="cart-voucher-code">{appliedSummary.code}</span>
+                        </div>
                         <button
-                          key={c.id || c.code}
                           type="button"
-                          onClick={() => handleApplyCoupon(c.code)}
-                          disabled={isApplyingCoupon}
-                          title={c.description || c.name}
-                          style={{
-                            padding: "4px 10px",
-                            borderRadius: 999,
-                            border: "1px dashed #3b82f6",
-                            background: "#eff6ff",
-                            color: "#1d4ed8",
-                            fontSize: 11,
-                            fontWeight: 800,
-                            cursor: "pointer"
-                          }}
+                          className="cart-voucher-remove-btn"
+                          onClick={handleRemoveCoupon}
                         >
-                          🎟️ {c.code}
+                          Gỡ
                         </button>
-                      ))}
+                      </div>
+                      <div className="cart-voucher-applied-desc">{appliedSummary.description}</div>
+                      <div className="cart-voucher-applied-calc">✓ {appliedSummary.calculationNote}</div>
+                      <div className="cart-voucher-meta-line">
+                        {appliedSummary.scopeLabel}
+                        {appliedSummary.expiryLabel ? ` · HSD: ${appliedSummary.expiryLabel}` : ""}
+                        {" · Đã xác thực từ hệ thống"}
+                      </div>
                     </div>
                   )}
-                  {couponMessage && (
-                    <div style={{ fontSize: 12, marginTop: 6, fontWeight: 700, color: couponMessage.type === 'success' ? '#16a34a' : '#dc2626' }}>
-                      {couponMessage.text}
+
+                  {/* Toggle to switch voucher when one is already applied */}
+                  {appliedSummary && rankedCoupons.length > 1 && (
+                    <button
+                      type="button"
+                      className="cart-voucher-toggle-btn"
+                      onClick={() => setShowVoucherListWhenApplied((prev) => !prev)}
+                    >
+                      {showVoucherListWhenApplied
+                        ? "▴ Thu gọn danh sách voucher"
+                        : `▾ Xem / đổi sang voucher khác (${rankedCoupons.length})`}
+                    </button>
+                  )}
+
+                  {/* Transparent Voucher Cards List */}
+                  {rankedCoupons.length > 0 && (!appliedSummary || showVoucherListWhenApplied) && (
+                    <div className="cart-voucher-list">
+                      {rankedCoupons.map((c) => {
+                        const isActive = appliedSummary?.code === String(c.code || "").toUpperCase();
+                        const metaLine = getCouponUsageMeta(c).join(" · ");
+                        return (
+                          <div
+                            key={c.id || c.code}
+                            className={`cart-voucher-card ${isActive ? "is-active" : c.isBest ? "is-best" : ""} ${!c.eligible ? "is-ineligible" : ""}`}
+                          >
+                            <div className="cart-voucher-card-top">
+                              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
+                                <span className={`cart-voucher-issuer-badge ${isActive ? "verified" : ""}`}>🏢 PC Mall</span>
+                                <span className="cart-voucher-code">{c.code}</span>
+                              </div>
+                              {c.isBest && !isActive && (
+                                <span className="cart-voucher-best-pill">★ Giảm sâu nhất</span>
+                              )}
+                            </div>
+
+                            <div className="cart-voucher-headline">{getCouponDiscountHeadline(c)}</div>
+                            <div className="cart-voucher-meta-line" title={getCouponDescriptionText(c)}>
+                              {metaLine}
+                            </div>
+
+                            <div className="cart-voucher-card-foot">
+                              {c.eligible ? (
+                                <span className="cart-voucher-hint-ok">
+                                  {c.estimatedDiscount > 0
+                                    ? `Giảm dự kiến -${formatCurrency(c.estimatedDiscount)} đ`
+                                    : "Đủ điều kiện áp dụng"}
+                                </span>
+                              ) : c.reason === "MIN_ORDER" ? (
+                                <span className="cart-voucher-hint-warn">
+                                  Mua thêm {formatCurrency(c.missingAmount)} đ để dùng mã
+                                </span>
+                              ) : (
+                                <span className="cart-voucher-hint-muted">{c.statusLabel}</span>
+                              )}
+
+                              <button
+                                type="button"
+                                className={`cart-voucher-apply-btn ${isActive ? "is-active" : ""}`}
+                                disabled={!c.eligible || isApplyingCoupon || isActive}
+                                onClick={() => handleApplyCoupon(c.code)}
+                              >
+                                {isActive ? "Đang dùng" : c.eligible ? "Áp dụng" : c.statusLabel}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
 
-                {appliedCoupon && (
-                  <div style={{ display: "flex", justifyContent: "space-between", color: "#16a34a", fontSize: 16, fontWeight: 700 }}>
-                    <span>Giảm giá ({appliedCoupon.code}):</span>
-                    <span>-{formatCurrency(appliedCoupon.discountAmount)} đ</span>
+                <div className="cart-divider" />
+
+                {/* Transparent 4-line Price Breakdown */}
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 12, color: "var(--market-muted, #64748b)", fontSize: 14.5, fontWeight: 650 }}>
+                  <span>Tạm tính ({totalItemsCount} sản phẩm):</span>
+                  <span style={{ fontWeight: 800, color: "var(--market-text, #1e293b)", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+                    {formatCurrency(totalAmount)} đ
+                  </span>
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 12, color: "var(--market-muted, #64748b)", fontSize: 14.5, fontWeight: 650 }}>
+                  <span>Phí vận chuyển:</span>
+                  {isFreeShipping ? (
+                    <span style={{ fontWeight: 800, color: "#10b981", whiteSpace: "nowrap" }}>Miễn phí</span>
+                  ) : (
+                    <span style={{ fontWeight: 750, color: "var(--market-text, #475569)", whiteSpace: "nowrap" }}>
+                      Tính ở bước thanh toán
+                    </span>
+                  )}
+                </div>
+
+                {!isFreeShipping && totalAmount > 0 && (
+                  <div className="cart-freeship-hint">
+                    🚚 Mua thêm <strong>{formatCurrency(missingForFreeship)} đ</strong> để được <strong>Miễn phí vận chuyển</strong> (đơn từ {formatCurrency(freeShippingThreshold)} đ).
+                  </div>
+                )}
+
+                {appliedSummary && discountAmount > 0 && (
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 12, color: "#16a34a", fontSize: 14.5, fontWeight: 800 }}>
+                    <span>Ưu đãi Voucher ({appliedSummary.code}):</span>
+                    <span style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+                      -{formatCurrency(discountAmount)} đ
+                    </span>
                   </div>
                 )}
 
                 <div className="cart-divider" />
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: 'flex-end', gap: 12, marginTop: 8 }}>
-                  <span style={{ fontWeight: 900, fontSize: 17, color: "var(--market-text, #0f172a)" }}>Tổng cộng</span>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: 26, fontWeight: 950, color: 'var(--market-primary)', whiteSpace: 'nowrap' }}>
-                      {formatCurrency(Math.max(0, totalAmount - Number(appliedCoupon?.discountAmount || 0)))} đ
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, marginTop: 4 }}>
+                  <span style={{ fontWeight: 900, fontSize: 17, color: "var(--market-text, #0f172a)" }}>Tổng thanh toán</span>
+                  <div style={{ textAlign: "right" }}>
+                    {discountAmount > 0 && (
+                      <div style={{ fontSize: 13.5, color: "#94a3b8", textDecoration: "line-through", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
+                        {formatCurrency(totalAmount)} đ
+                      </div>
+                    )}
+                    <div style={{ fontSize: 26, fontWeight: 950, color: "var(--market-primary)", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+                      {formatCurrency(finalTotal)} đ
                     </div>
-                    <div style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600, marginTop: 4 }}>(Đã tính thuế VAT)</div>
+                    {discountAmount > 0 && (
+                      <div className="cart-savings-pill">
+                        Tiết kiệm {formatCurrency(discountAmount)} đ
+                      </div>
+                    )}
+                    <div style={{ fontSize: 12, color: "#94a3b8", fontWeight: 600, marginTop: 4 }}>(Đã tính thuế VAT)</div>
                   </div>
                 </div>
               </div>

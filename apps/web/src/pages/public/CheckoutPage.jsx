@@ -19,6 +19,13 @@ import { getPublicStoreInfo } from "../../services/store-info.service";
 import { routeConfig } from "../../routes/routeConfig";
 import { resolveProductImage } from "../../utils/productImage";
 import { buildOrderExtrasNote, validateVatTaxId } from "../../utils/orderExtras";
+import {
+  getAppliedCouponSummary,
+  getCouponDescriptionText,
+  getCouponDiscountHeadline,
+  getCouponUsageMeta,
+  rankCouponsForCart
+} from "../../utils/couponDisplay";
 import { InstallmentCalculatorCard } from "../../components/marketplace/InstallmentCalculatorCard";
 import "../../styles/checkout-modern.css";
 
@@ -218,28 +225,6 @@ function loadDirectCheckoutDraft() {
   } catch {
     return null;
   }
-}
-
-function estimateCouponDiscount(coupon, subtotal, shippingFee) {
-  const minOrder = Number(coupon?.min_order_amount ?? coupon?.minOrderAmount ?? 0);
-  if (minOrder > 0 && subtotal < minOrder) {
-    return { eligible: false, missingAmount: Math.ceil(minOrder - subtotal), estimatedDiscount: 0 };
-  }
-  const type = String(coupon?.discount_type || coupon?.discountType || "").toUpperCase();
-  const value = Number(coupon?.discount_value ?? coupon?.discountValue ?? 0);
-  const maxDiscount = Number(coupon?.max_discount_amount ?? coupon?.maxDiscountAmount ?? 0);
-
-  let discount = 0;
-  if (type === "PERCENT" || type === "PERCENTAGE") {
-    discount = Math.round((subtotal * value) / 100);
-    if (maxDiscount > 0) discount = Math.min(discount, maxDiscount);
-  } else if (type === "FREESHIP" || type === "SHIPPING") {
-    discount = Math.min(shippingFee, value > 0 ? value : shippingFee);
-  } else {
-    discount = Math.min(subtotal, value);
-  }
-
-  return { eligible: true, missingAmount: 0, estimatedDiscount: Math.max(0, Math.round(discount)) };
 }
 
 /* ── Main One-Page Checkout Component ────────────────────────────────────── */
@@ -457,24 +442,17 @@ export function CheckoutPage() {
   const effectivePhone = String(phoneInput || "").trim() || currentPhone || selectedAddress?.phone || "";
   const hasPhoneValue = Boolean(effectivePhone);
 
-  // Rank available vouchers by eligibility & estimated savings
-  const rankedCoupons = useMemo(() => {
-    const mapped = (availableCoupons || []).map((coupon) => ({
-      ...coupon,
-      ...estimateCouponDiscount(coupon, totalAmount, shippingFee)
-    }));
-    mapped.sort((a, b) => {
-      if (a.eligible !== b.eligible) return a.eligible ? -1 : 1;
-      return b.estimatedDiscount - a.estimatedDiscount;
-    });
-    const bestEligible = mapped.find((c) => c.eligible && c.estimatedDiscount > 0);
-    return mapped.map((c) => ({
-      ...c,
-      isBest: Boolean(bestEligible && (c.id || c.code) === (bestEligible.id || bestEligible.code))
-    }));
-  }, [availableCoupons, totalAmount, shippingFee]);
+  // Rank available vouchers by eligibility & estimated savings (reads real minOrderValue + userRemainingUses)
+  const rankedCoupons = useMemo(
+    () => rankCouponsForCart(availableCoupons, totalAmount, shippingFee),
+    [availableCoupons, totalAmount, shippingFee]
+  );
 
   const eligibleCouponCount = useMemo(() => rankedCoupons.filter((c) => c.eligible).length, [rankedCoupons]);
+  const appliedCouponSummary = useMemo(
+    () => getAppliedCouponSummary(appliedCoupon, availableCoupons),
+    [appliedCoupon, availableCoupons]
+  );
 
   function validatePhone(phone) {
     return /^(0|\+84)(\d{9,10})$/.test(String(phone).replace(/\s/g, ""));
@@ -1485,21 +1463,34 @@ export function CheckoutPage() {
                   ) : null}
                 </div>
 
-                {appliedCoupon ? (
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 12, background: "#ecfdf5", border: "1px solid #a7f3d0" }}>
-                    <div>
-                      <strong style={{ fontSize: 13.5, color: "#047857" }}>{appliedCoupon.code}</strong>
-                      <div style={{ fontSize: 12, color: "#059669", fontWeight: 700 }}>
-                        Tiết kiệm -{formatCurrency(discountAmount)} đ
+                {appliedCoupon && appliedCouponSummary ? (
+                  <div style={{ display: "grid", gap: 6, padding: "11px 12px", borderRadius: 12, background: "#ecfdf5", border: "1px solid #a7f3d0", borderLeft: "4px solid #10b981" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <span style={{ fontSize: 10.5, fontWeight: 850, padding: "2px 6px", borderRadius: 6, background: "#d1fae5", color: "#065f46" }}>
+                          🏢 PC Mall
+                        </span>
+                        <strong style={{ fontSize: 13.5, fontFamily: "ui-monospace, monospace", color: "#047857" }}>
+                          {appliedCouponSummary.code}
+                        </strong>
                       </div>
+                      <button
+                        type="button"
+                        onClick={handleRemoveCoupon}
+                        style={{ padding: "4px 9px", borderRadius: 8, border: "1px solid #fecaca", background: "#ffffff", color: "#dc2626", fontSize: 11.5, fontWeight: 800, cursor: "pointer", flexShrink: 0 }}
+                      >
+                        Gỡ mã
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleRemoveCoupon}
-                      style={{ padding: "5px 10px", borderRadius: 8, border: "1px solid #fecaca", background: "#ffffff", color: "#dc2626", fontSize: 12, fontWeight: 800, cursor: "pointer" }}
-                    >
-                      Gỡ mã
-                    </button>
+                    <div style={{ fontSize: 12, color: "#047857", fontWeight: 750, lineHeight: 1.4 }}>
+                      ✓ {appliedCouponSummary.calculationNote}
+                    </div>
+                    <div style={{ fontSize: 11, color: "#065f46", opacity: 0.85, fontWeight: 650 }}>
+                      {appliedCouponSummary.scopeLabel}
+                      {appliedCouponSummary.expiryLabel ? ` · HSD: ${appliedCouponSummary.expiryLabel}` : ""}
+                      {" · Tiết kiệm -"}
+                      {formatCurrency(discountAmount)} đ
+                    </div>
                   </div>
                 ) : (
                   <button
@@ -1809,32 +1800,45 @@ export function CheckoutPage() {
                 <div style={{ display: "grid", gap: 10 }}>
                   {rankedCoupons.map((c) => {
                     const isApplied = appliedCoupon?.code === c.code;
+                    const metaLine = getCouponUsageMeta(c).join(" · ");
                     return (
                       <div
                         key={c.id || c.code}
                         className={`ck-voucher-card ${c.isBest ? "best" : ""} ${!c.eligible ? "ineligible" : ""}`}
                       >
                         <div style={{ display: "grid", gap: 4 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                            <strong style={{ fontSize: 14.5, fontFamily: "ui-monospace, monospace", color: "#1d4ed8" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <span style={{ fontSize: 10.5, fontWeight: 850, padding: "2px 6px", borderRadius: 6, background: "#dbeafe", color: "#1e40af" }}>
+                              🏢 PC Mall
+                            </span>
+                            <strong style={{ fontSize: 14, fontFamily: "ui-monospace, monospace", color: "#1d4ed8" }}>
                               {c.code}
                             </strong>
                             {c.isBest ? (
-                              <span style={{ fontSize: 10.5, fontWeight: 850, padding: "2px 8px", borderRadius: 999, background: "#dbeafe", color: "#1d4ed8" }}>
-                                Giảm sâu nhất
+                              <span style={{ fontSize: 10.5, fontWeight: 850, padding: "2px 8px", borderRadius: 999, background: "#fef3c7", color: "#b45309" }}>
+                                ★ Giảm sâu nhất
                               </span>
                             ) : null}
                           </div>
-                          <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>{c.name || c.description}</div>
+                          <div style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>
+                            {getCouponDiscountHeadline(c)}
+                          </div>
+                          <div style={{ fontSize: 11.5, fontWeight: 650, color: "#64748b" }} title={getCouponDescriptionText(c)}>
+                            {metaLine}
+                          </div>
                           {c.eligible ? (
                             <div style={{ fontSize: 12, fontWeight: 750, color: "#059669" }}>
                               {c.estimatedDiscount > 0
-                                ? `Ước tính giảm ~${formatCurrency(c.estimatedDiscount)} đ`
+                                ? `Ước tính giảm -${formatCurrency(c.estimatedDiscount)} đ`
                                 : "Đủ điều kiện áp dụng"}
                             </div>
-                          ) : (
+                          ) : c.reason === "MIN_ORDER" ? (
                             <div style={{ fontSize: 12, fontWeight: 700, color: "#b45309" }}>
                               Mua thêm {formatCurrency(c.missingAmount)} đ để sử dụng mã này
+                            </div>
+                          ) : (
+                            <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b" }}>
+                              {c.statusLabel}
                             </div>
                           )}
                         </div>
@@ -1852,7 +1856,7 @@ export function CheckoutPage() {
                             cursor: !c.eligible || isApplied ? "not-allowed" : "pointer"
                           }}
                         >
-                          {isApplied ? "Đã dùng" : "Áp dụng"}
+                          {isApplied ? "Đang dùng" : c.eligible ? "Áp dụng" : c.statusLabel}
                         </button>
                       </div>
                     );
