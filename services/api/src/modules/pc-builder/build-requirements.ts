@@ -104,6 +104,7 @@ minRam, minStorage, minVram là số GB BẮT BUỘC mà khách yêu cầu rõ c
 Dung lượng tệp, lượng dữ liệu hiện có, tên mẫu GPU và số GB của thiết bị cũ không phải dung lượng bắt buộc. 1 TB = 1000 GB.
 ramType chỉ DDR4/DDR5 nếu khách yêu cầu rõ. gpuBrand chỉ nvidia/amd/intel nếu khách yêu cầu hãng GPU cụ thể.
 graphics là integrated nếu khách muốn dùng đồ họa tích hợp, discrete nếu tác vụ cần card rời, either khi cả hai cách đều có thể đáp ứng.
+workload ai là huấn luyện AI trên máy, luôn cần graphics discrete kể cả khi ngân sách thấp.
 minDisplays là số màn hình dùng đồng thời khách đã xác nhận, minHdmi là số cổng HDMI trực tiếp bắt buộc. Mặc định 0. displayQuote chép nguyên cụm từ của khách làm căn cứ. Dữ liệu tham khảo giúp hiểu tác vụ, không được dùng làm lời khách hoặc làm giá bán.
 Ngân sách chi phối các ưu tiên mềm. preferredRam chọn 8/16/32/64/128 GB dựa trên tác vụ đồng thời, camera, máy ảo, độ nặng tệp.
 preferredStorage chọn 256/512/1000/2000/4000 GB tùy lưu trữ tại máy, dự án và ổ ngoài.
@@ -159,7 +160,7 @@ export function readBuildRequirements(payload: any, budget: number, modelPlan: u
     ramType: plan.ramType && text.includes(plan.ramType.toLowerCase()) ? plan.ramType : undefined,
     gpuBrand: plan.gpuBrand && text.includes(plan.gpuBrand) ? plan.gpuBrand : undefined
   };
-  if (requirements.minVram || requirements.gpuBrand) requirements.graphics = "discrete";
+  if (requirements.workload === "ai" || requirements.minVram || requirements.gpuBrand) requirements.graphics = "discrete";
   return { requirements, reason };
 }
 
@@ -374,7 +375,10 @@ export function synthesizeBuildRequirements(payload: any, budget: number): Synth
 
   const unknowns: string[] = [];
   let graphics: "integrated" | "discrete" | "either" = "either";
-  if (clarifications.graphics_mode) {
+  // The AI workload means local training; budget cannot relax its GPU requirement.
+  if (workload === "ai") {
+    graphics = "discrete";
+  } else if (clarifications.graphics_mode) {
     graphics = clarifications.graphics_mode as "integrated" | "discrete";
   } else if (wantsIntegrated && wantsDiscrete) {
     unknowns.push("graphics_mode");
@@ -385,8 +389,6 @@ export function synthesizeBuildRequirements(payload: any, budget: number): Synth
     graphics = "integrated";
   } else if (workload === "gaming" || workload === "editing") {
     graphics = "discrete";
-  } else if (workload === "ai") {
-    graphics = budget >= 15_000_000 ? "discrete" : "either";
   }
 
   if (minDisplays >= 2 && minHdmi === 0 && minDisplayPort === 0 && !clarifications.display_ports) {

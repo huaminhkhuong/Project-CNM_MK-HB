@@ -111,7 +111,7 @@ export function requirementIssues(parts: ProposalParts, requirements: BuildRequi
     requirements.minVram > (gpu ? gpuMemoryGb(gpu) : 0) && `Cần GPU có ít nhất ${requirements.minVram} GB bộ nhớ đồ họa.`,
     requirements.gpuBrand && (!gpu || !includesGpuBrand(gpu, requirements.gpuBrand)) && `Cần GPU ${requirements.gpuBrand.toUpperCase()}.`,
     requirements.graphics === "integrated" && (gpu || !cpu || !hasIntegratedGraphics(cpu)) && "Cần CPU có đồ họa tích hợp.",
-    requirements.graphics === "discrete" && !gpu && "Cần card đồ họa rời.",
+    (requirements.workload === "ai" || requirements.graphics === "discrete") && !gpu && "Cần card đồ họa rời.",
     requirements.keepRamSlot && (!layout || !slots || layout.sticks * ramQuantity >= slots) && "Cần giữ ít nhất một khe RAM trống."
   ].filter((reason): reason is string => typeof reason === "string");
 }
@@ -178,7 +178,8 @@ export function searchCatalog(
   const gpus = get("gpu").filter(gpu => gpuMemoryGb(gpu) >= Math.max(graphicsFloor, requirements.minVram) &&
     (!requirements.gpuBrand || includesGpuBrand(gpu, requirements.gpuBrand)) &&
     (requirements.workload === "ai" || /\b(?:geforce|rtx\s*[2345]\d{3}|gtx|radeon|rx\s*\d{3,4}|arc)\b/i.test(gpu.name)));
-  const gpuModes = requirements.graphics === "either" ? [false, true] : [requirements.graphics === "discrete"];
+  const gpuModes = requirements.workload === "ai" ? [true] :
+    requirements.graphics === "either" ? [false, true] : [requirements.graphics === "discrete"];
   const requestedRam = Math.max(requirements.minRam, requirements.preferredRam);
   const requestedStorage = Math.max(requirements.minStorage, requirements.preferredStorage);
   const out: SearchState[] = [];

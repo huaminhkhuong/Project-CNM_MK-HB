@@ -15,6 +15,40 @@ const editingPlan = { workload: "editing", resolution: "4k", graphics: "discrete
   minStorage: 1000, preferredRam: 32, preferredStorage: 1000, ramType: "DDR5", keepRamSlot: true,
   priority: "balanced", reason: "Ưu tiên RAM cho tác vụ dựng phim." };
 
+test("local AI training requires a discrete GPU even at 10 million and cannot fall back to integrated graphics", () => {
+  const payload = { surveyDomain: "ai", usageDescription: "Train AI trên máy" };
+  for (const budget of [10_000_000, 14_999_999, 15_000_000]) {
+    assert.equal(synthesizeBuildRequirements(payload, budget).requirements.graphics, "discrete");
+  }
+  assert.equal(synthesizeBuildRequirements({ ...payload, clarifications: { graphics_mode: "integrated" } },
+    10_000_000).requirements.graphics, "discrete");
+  const { requirements } = readBuildRequirements(payload, 10_000_000,
+    { ...editingPlan, workload: "ai", graphics: "either", minRam: 0, minStorage: 0, keepRamSlot: false });
+  assert.equal(requirements.graphics, "discrete");
+  const inventory = [
+    part(1, "CPU", "AMD Ryzen 5 5600G", 3_000_000, { socket: "AM4" }),
+    part(2, "MAINBOARD", "B550M", 2_000_000, { socket: "AM4", ram_type: "DDR4", ram_slots: "4" }),
+    part(3, "RAM", "DDR4 1x16GB", 500_000), part(4, "SSD", "SSD 512GB", 900_000),
+    part(5, "PSU", "PSU 550W", 800_000), part(6, "CASE", "Case mATX", 500_000),
+    part(7, "COOLING", "Cooler", 400_000)
+  ];
+  const rules = { cpuSocket: (p: CatalogPart) => p.specs.socket, boardSocket: (p: CatalogPart) => p.specs.socket,
+    boardRam: (p: CatalogPart) => p.specs.ram_type, fitsBoard: () => true, fitsCase: () => true,
+    fitsCooler: () => true, fitsPower: () => true };
+  // Control: the same inventory can build an office PC within budget.
+  const office = searchCatalog(inventory, { ...requirements, workload: "office", graphics: "integrated" }, {}, rules);
+  assert.ok(office.length);
+  // Also reject stale requirements generated before the fix.
+  const stale = { ...requirements, graphics: "either" as const };
+  assert.ok(requirementIssues(office[0].parts, stale).includes("Cần card đồ họa rời."));
+  assert.deepEqual(searchCatalog(inventory, stale, {}, rules), []);
+  const withGpu = [...inventory, part(8, "GPU", "RTX 3060 12GB", 4_000_000)];
+  assert.deepEqual(searchCatalog(withGpu, stale, {}, rules), []);
+  const affordable = searchCatalog(withGpu, { ...stale, budget: 15_000_000 }, {}, rules);
+  assert.ok(affordable.length);
+  assert.ok(affordable.every(build => build.parts.gpu));
+});
+
 test("separates the vendor BIOS minimum from the version recorded for inventory", () => {
   const board = modelSheet("Mainboard ASROCK B550M PRO4")!.fields;
   const cpu = "CPU AMD Ryzen 7 5700G";
