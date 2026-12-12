@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AIAdvisorPanel } from "./AIAdvisorPanel";
 import { CompatibilityGauge, PowerMeter, CostTicker } from "./BuilderMetricsV2";
 
@@ -78,6 +78,50 @@ export function BuildSummarySidebar({
       : isBlocked
       ? "🔒 Tạm khóa đặt mua (vượt ngân sách)"
       : "🚀 Đặt Mua Nguyên Bộ";
+
+  /* Interactive What-If Target Budget State */
+  const WHATIF_MIN_BUDGET = 8000000;
+  const whatIfMaxBudget = Math.max(80000000, Math.ceil((Number(totalPrice || 0) + 25000000) / 10000000) * 10000000);
+  const whatIfBasePrice = totalPrice > 0 ? totalPrice : (Number(suggestionFormBudget) > 0 ? Number(suggestionFormBudget) : 20000000);
+  const computeDefaultSimBudget = (base, hasBuild) => {
+    const raw = hasBuild ? base + 5000000 : 20000000;
+    const rounded = Math.round(raw / 1000000) * 1000000;
+    return Math.min(whatIfMaxBudget, Math.max(WHATIF_MIN_BUDGET, rounded));
+  };
+  const [simTargetBudget, setSimTargetBudget] = useState(() =>
+    computeDefaultSimBudget(whatIfBasePrice, totalPrice > 0)
+  );
+  const [simInputMillions, setSimInputMillions] = useState(() =>
+    String(Math.round(computeDefaultSimBudget(whatIfBasePrice, totalPrice > 0) / 1000000))
+  );
+
+  useEffect(() => {
+    const next = computeDefaultSimBudget(whatIfBasePrice, totalPrice > 0);
+    setSimTargetBudget(next);
+    setSimInputMillions(String(Math.round(next / 1000000)));
+  }, [totalPrice]);
+
+  const applySimBudget = (nextVnd) => {
+    const clamped = Math.min(whatIfMaxBudget, Math.max(WHATIF_MIN_BUDGET, Math.round(nextVnd / 500000) * 500000));
+    setSimTargetBudget(clamped);
+    const millions = clamped / 1000000;
+    setSimInputMillions(Number.isInteger(millions) ? String(millions) : millions.toFixed(1));
+  };
+
+  const simDelta = simTargetBudget - (totalPrice > 0 ? totalPrice : 0);
+  const simDeltaMillions = Math.abs(simDelta) / 1000000;
+  const formattedDeltaMillions = simDeltaMillions >= 1
+    ? `${simDeltaMillions.toFixed(simDeltaMillions % 1 === 0 ? 0 : 1)}Tr`
+    : `${Math.round(Math.abs(simDelta) / 1000)}k`;
+
+  const QUICK_DELTAS = [
+    { label: "-10Tr", value: -10000000 },
+    { label: "-5Tr",  value: -5000000 },
+    { label: "-2Tr",  value: -2000000 },
+    { label: "+2Tr",  value: 2000000 },
+    { label: "+5Tr",  value: 5000000 },
+    { label: "+10Tr", value: 10000000 },
+  ];
 
   return (
     <aside className="builder-summary" aria-label="Build summary">
@@ -242,33 +286,125 @@ export function BuildSummarySidebar({
         isChecking={false}
       />
 
-      {/* What-If Simulation Widget (FIX VẤN ĐỀ 11 — Gọi đúng handleRunWhatIf) */}
+      {/* Interactive What-If Budget Simulator */}
       <div className="whatif-widget">
         <div className="whatif-header">
           <span className="whatif-title">🔮 WHAT-IF SIMULATION</span>
-          <span className="whatif-delta">Mô Phỏng Ngân Sách</span>
-        </div>
-        <p className="whatif-desc">Mô phỏng biến động FPS & linh kiện khi tăng/giảm ngân sách 5 triệu đ:</p>
-        <div className="whatif-actions">
-          <button
-            type="button"
-            className="btn-whatif"
-            onClick={() => handleRunWhatIf(5000000)}
-            disabled={isWhatIfLoading}
-            style={{ backgroundColor: "#f0fdf4", color: "#16a34a", borderColor: "#bbf7d0" }}
+          <span
+            className={`whatif-delta-pill ${
+              totalPrice === 0 || simDelta === 0
+                ? "whatif-delta-pill--neutral"
+                : simDelta > 0
+                ? "whatif-delta-pill--up"
+                : "whatif-delta-pill--down"
+            }`}
           >
-            {isWhatIfLoading ? "⏳ Đang tính toán..." : "🚀 Mô phỏng +5Tr (+25 FPS)"}
-          </button>
-          <button
-            type="button"
-            className="btn-whatif"
-            onClick={() => handleRunWhatIf(-5000000)}
-            disabled={isWhatIfLoading}
-            style={{ backgroundColor: "#fff7ed", color: "#c2410c", borderColor: "#fed7aa" }}
-          >
-            {isWhatIfLoading ? "⏳ Đang tính toán..." : "💡 Mô phỏng -5Tr (Tiết kiệm)"}
-          </button>
+            {totalPrice === 0 || simDelta === 0
+              ? "Mô phỏng tự chọn"
+              : simDelta > 0
+              ? `▲ +${formattedDeltaMillions} Nâng cấp`
+              : `▼ -${formattedDeltaMillions} Tiết kiệm`}
+          </span>
         </div>
+
+        <p className="whatif-desc">
+          Điều chỉnh mức ngân sách muốn thử để xem trước linh kiện &amp; FPS dự kiến:
+        </p>
+
+        {/* Direct budget input (millions VND) */}
+        <div className="whatif-budget-control">
+          <label htmlFor="whatif-budget-input" className="whatif-budget-label">
+            Mục tiêu:
+          </label>
+          <div className="whatif-input-group">
+            <input
+              id="whatif-budget-input"
+              type="number"
+              min={8}
+              max={Math.round(whatIfMaxBudget / 1000000)}
+              step={1}
+              value={simInputMillions}
+              disabled={isWhatIfLoading}
+              aria-label="Ngân sách mô phỏng (triệu đồng)"
+              className="whatif-number-input"
+              onChange={(e) => {
+                const raw = e.target.value;
+                setSimInputMillions(raw);
+                const num = Number(raw);
+                if (Number.isFinite(num) && num >= 8) {
+                  setSimTargetBudget(Math.min(whatIfMaxBudget, Math.max(WHATIF_MIN_BUDGET, Math.round(num * 1000000))));
+                }
+              }}
+              onBlur={() => {
+                const num = Number(simInputMillions);
+                if (!Number.isFinite(num) || num < 8) {
+                  applySimBudget(WHATIF_MIN_BUDGET);
+                } else {
+                  applySimBudget(num * 1000000);
+                }
+              }}
+            />
+            <span className="whatif-input-unit">triệu đ</span>
+          </div>
+          <span className="whatif-budget-exact">
+            {formatCurrency ? `${formatCurrency(simTargetBudget)}đ` : `${simTargetBudget.toLocaleString("vi-VN")}đ`}
+          </span>
+        </div>
+
+        {/* Range Slider */}
+        <div className="whatif-slider-wrap">
+          <input
+            type="range"
+            min={WHATIF_MIN_BUDGET}
+            max={whatIfMaxBudget}
+            step={1000000}
+            value={simTargetBudget}
+            disabled={isWhatIfLoading}
+            aria-label="Kéo chọn ngân sách mô phỏng"
+            className="whatif-slider"
+            onChange={(e) => applySimBudget(Number(e.target.value))}
+          />
+          <div className="whatif-slider-ticks" aria-hidden="true">
+            <span>8Tr</span>
+            <span>{Math.round((WHATIF_MIN_BUDGET + whatIfMaxBudget) / 2000000)}Tr</span>
+            <span>{Math.round(whatIfMaxBudget / 1000000)}Tr</span>
+          </div>
+        </div>
+
+        {/* Quick Delta Chips */}
+        <div className="whatif-chips" role="group" aria-label="Điều chỉnh nhanh ngân sách">
+          {QUICK_DELTAS.map((chip) => {
+            const chipTarget = Math.min(
+              whatIfMaxBudget,
+              Math.max(WHATIF_MIN_BUDGET, Math.round((whatIfBasePrice + chip.value) / 500000) * 500000)
+            );
+            const isActive = Math.abs(simTargetBudget - chipTarget) < 500000;
+            return (
+              <button
+                key={chip.label}
+                type="button"
+                disabled={isWhatIfLoading}
+                className={`whatif-chip ${chip.value > 0 ? "whatif-chip--up" : "whatif-chip--down"} ${isActive ? "is-active" : ""}`}
+                onClick={() => applySimBudget(whatIfBasePrice + chip.value)}
+                title={`Đặt ngân sách mô phỏng: ${chipTarget.toLocaleString("vi-VN")}đ`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Primary Run Simulation CTA */}
+        <button
+          type="button"
+          className="whatif-run-btn"
+          disabled={isWhatIfLoading}
+          onClick={() => handleRunWhatIf(simTargetBudget - whatIfBasePrice, simTargetBudget)}
+        >
+          {isWhatIfLoading
+            ? "⏳ Đang mô phỏng cấu hình..."
+            : `🚀 Mô phỏng dàn ${(simTargetBudget / 1000000).toFixed(simTargetBudget % 1000000 === 0 ? 0 : 1)}Tr →`}
+        </button>
       </div>
 
       {/* Build Health 5-Dimensional Scorecard */}

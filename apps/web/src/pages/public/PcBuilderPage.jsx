@@ -1857,9 +1857,19 @@ export function PcBuilderPage() {
     }
   }
 
-    async function handleRunWhatIf(deltaBudget = 5000000) {
+  async function handleRunWhatIf(deltaBudget = 5000000, explicitTargetBudget = null) {
     setIsWhatIfLoading(true);
-    setLocalMessage(`🔮 Đang kích hoạt What-If Simulation (${deltaBudget >= 0 ? `+${formatCurrency(deltaBudget)}đ` : `${formatCurrency(deltaBudget)}đ`})...`);
+    const currentBasePrice = totalPrice > 0 ? totalPrice : Number(userBudget || 20000000);
+    const simTargetBudget = explicitTargetBudget
+      ? Math.max(8000000, Number(explicitTargetBudget))
+      : Math.max(8000000, currentBasePrice + deltaBudget);
+    const effectiveDelta = totalPrice > 0 ? simTargetBudget - totalPrice : deltaBudget;
+
+    setLocalMessage(
+      `🔮 Đang mô phỏng cấu hình ${formatCurrency(simTargetBudget)}đ (${
+        effectiveDelta >= 0 ? `+${formatCurrency(effectiveDelta)}đ` : `${formatCurrency(effectiveDelta)}đ`
+      })...`
+    );
 
     const snapshot = {
       selectedItems: { ...selectedItems },
@@ -1868,10 +1878,7 @@ export function PcBuilderPage() {
       xaiReport: backendXaiReport || insights
     };
     setWhatIfCurrentSnapshot(snapshot);
-    setWhatIfDeltaBudget(deltaBudget);
-
-    const currentBasePrice = totalPrice > 0 ? totalPrice : Number(suggestionForm.budget || 25000000);
-    const simTargetBudget = Math.max(8000000, currentBasePrice + deltaBudget);
+    setWhatIfDeltaBudget(effectiveDelta);
 
     try {
       const res = await httpClient.post("/pc-builder/suggest", {
