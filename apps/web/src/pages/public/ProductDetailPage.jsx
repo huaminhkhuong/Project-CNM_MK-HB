@@ -974,14 +974,11 @@ const productDetailStyles = `
 
 .buy-sidebar {
   position: sticky;
-  top: 108px;
+  top: 112px;
   display: grid;
-  gap: 14px;
+  gap: 12px;
   padding: 22px;
-  z-index: 50;
-  max-height: calc(100vh - 124px);
-  overflow-y: auto;
-  scrollbar-width: thin;
+  z-index: 10;
 }
 
 .buy-sidebar__label,
@@ -1454,7 +1451,8 @@ const productDetailStyles = `
 /* ── BUY SIDEBAR V2 ── */
 .buy-sidebar {
   position: sticky;
-  top: 108px;
+  top: 112px;
+  z-index: 10;
   display: grid;
   gap: 12px;
   padding: 22px;
