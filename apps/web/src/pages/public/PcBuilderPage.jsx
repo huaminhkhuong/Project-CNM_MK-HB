@@ -74,7 +74,8 @@ import {
   getPsuWattageValue,
   findOptimalAlternative,
   computeCompatibleFilterForCategory,
-  productMatchesCompatibleFilter
+  productMatchesCompatibleFilter,
+  computeBudgetStatus
 } from "../../components/pc-builder/pcBuilderUtils";
 import "./PcBuilderPage.css";
 
@@ -533,9 +534,25 @@ export function PcBuilderPage() {
     return () => clearTimeout(handler);
   }, [searchTerm]);
   const [suggestionForm, setSuggestionForm] = useState(() => {
-    const DEFAULTS = { purpose: "gaming", budget: "25000000", resolution: "1080p", preference: "value", futureNeed: "none" };
+    const DEFAULTS = {
+      purpose: "gaming",
+      budget: "",
+      hasExplicitBudget: false,
+      resolution: "1080p",
+      preference: "value",
+      futureNeed: "none"
+    };
     const s = loadWorkspaceSession();
-    return s.suggestionForm ? { ...DEFAULTS, ...s.suggestionForm } : DEFAULTS;
+    if (s.suggestionForm) {
+      const restored = { ...DEFAULTS, ...s.suggestionForm };
+      // Ignore legacy implicit default "25000000" saved before explicit-budget tracking
+      if (s.suggestionForm.hasExplicitBudget !== true) {
+        restored.hasExplicitBudget = false;
+        restored.budget = "";
+      }
+      return restored;
+    }
+    return DEFAULTS;
   });
   const [localMessage, setLocalMessage] = useState("");
   const [selectedPresetId, setSelectedPresetId] = useState(() => {
@@ -655,7 +672,7 @@ export function PcBuilderPage() {
       (s.activeComponent && s.activeComponent !== "cpu") ||
       (typeof s.searchTerm === "string" && s.searchTerm.length > 0) ||
       (s.selectedPresetId && s.selectedPresetId !== "gaming") ||
-      (s.suggestionForm?.budget && s.suggestionForm.budget !== "25000000") ||
+      (s.suggestionForm?.hasExplicitBudget === true && Number(s.suggestionForm?.budget) > 0) ||
       (s.suggestionForm?.purpose && s.suggestionForm.purpose !== "gaming");
 
     if (isNonDefault) {
@@ -672,22 +689,55 @@ export function PcBuilderPage() {
 
   const activeSection = COMPONENT_SECTIONS.find((s) => s.componentType === activeComponent) || COMPONENT_SECTIONS[0];
   const activeIndex   = COMPONENT_SECTIONS.findIndex((s) => s.componentType === activeComponent);
-  const insights = useMemo(() => calculateBuilderInsights(selectedItems, selectedCount, suggestionForm), [selectedItems, selectedCount, suggestionForm]);
-  const completionPercent = Math.round((insights.requiredSelected / insights.requiredCount) * 100);
 
   /* Budget Exceeded Warning Calculation
-   * Hai mức ngưỡng thống nhất với calculateBuilderInsights:
-   *  - WARNING (>5%):  Banner cam, VẪN cho mua — nhắc nhở nhẹ
-   *  - BLOCKED (>10%): Banner đỏ, DISABLE nút mua — bắt buộc xử lý
+   * Chỉ áp dụng khi người dùng CHỦ ĐỘNG đặt hạn mức ngân sách (hasExplicitBudget === true).
+   * Tự lắp thủ công không bao giờ bị áp trần 25Tr ngầm hoặc khóa nút đặt mua.
    */
-  const BUDGET_WARN_THRESHOLD  = 1.05; // +5%
-  const BUDGET_BLOCK_THRESHOLD = 1.10; // +10% — khớp với calculateBuilderInsights
-  const userBudget         = Number(suggestionForm.budget || 25000000);
-  const isBudgetWarning    = totalPrice > 0 && userBudget > 0 && totalPrice > userBudget * BUDGET_WARN_THRESHOLD;
-  const isBudgetBlocked    = totalPrice > 0 && userBudget > 0 && totalPrice > userBudget * BUDGET_BLOCK_THRESHOLD;
-  const isBudgetExceeded   = isBudgetWarning; // alias cho banner hiển thị (cả 2 mức)
-  const budgetDiff         = totalPrice - userBudget;
-  const budgetExceededPercent = Math.round((budgetDiff / userBudget) * 100);
+  const {
+    userBudget,
+    isBudgetWarning,
+    isBudgetBlocked,
+    isBudgetExceeded,
+    budgetDiff,
+    budgetExceededPercent,
+  } = useMemo(
+    () =>
+      computeBudgetStatus({
+        totalPrice,
+        budget: suggestionForm.budget,
+        hasExplicitBudget: Boolean(suggestionForm.hasExplicitBudget),
+      }),
+    [totalPrice, suggestionForm.budget, suggestionForm.hasExplicitBudget]
+  );
+
+  const effectiveRequirementProfile = useMemo(
+    () => ({ ...suggestionForm, budget: userBudget }),
+    [suggestionForm, userBudget]
+  );
+  const insights = useMemo(
+    () => calculateBuilderInsights(selectedItems, selectedCount, effectiveRequirementProfile),
+    [selectedItems, selectedCount, effectiveRequirementProfile]
+  );
+  const completionPercent = Math.round((insights.requiredSelected / insights.requiredCount) * 100);
+
+  const handleClearBudgetLimit = useCallback(() => {
+    setSuggestionForm((prev) => ({
+      ...prev,
+      budget: "",
+      hasExplicitBudget: false,
+    }));
+  }, []);
+
+  const handleResetBuild = useCallback(() => {
+    setCompatibleFilter(null);
+    setSuggestionForm((prev) => ({
+      ...prev,
+      budget: "",
+      hasExplicitBudget: false,
+    }));
+    actions.clearAll();
+  }, [actions]);
 
   const mostExpensiveComponent = useMemo(() => {
     if (!selectedItems) return null;
@@ -1571,10 +1621,11 @@ export function PcBuilderPage() {
       }
     }
 
-      // Sync budget target with suggestionForm so workspace limit matches AI request
+      // Sync budget target with suggestionForm so workspace limit matches explicit AI/preset request
       setSuggestionForm((prev) => ({
         ...prev,
-        budget: targetBudget,
+        budget: String(targetBudget),
+        hasExplicitBudget: Number(targetBudget) > 0,
         purpose: purpose || prev.purpose
       }));
 
@@ -2001,7 +2052,12 @@ export function PcBuilderPage() {
     const isAi = profile.engineType === "ai";
     const promptText = profile.customPrompt || profile.promptText || "";
 
-    setSuggestionForm(prev => ({ ...prev, ...profile, budget: String(profile.budget) }));
+    setSuggestionForm(prev => ({
+      ...prev,
+      ...profile,
+      budget: String(profile.budget),
+      hasExplicitBudget: Number(profile.budget) > 0
+    }));
     if (isAi && !isAuthenticated) {
       handleRequireLogin({ pendingPrompt: promptText || profile.purpose, action: () => handleAutoRecommend(profile) });
       return;
@@ -2011,7 +2067,7 @@ export function PcBuilderPage() {
 
   async function handlePickCoolingRecommendation() {
     const products = optionsByComponent.cooling || [];
-    const target = Number(suggestionForm.budget || 0) * 0.03;
+    const target = Number(userBudget || 25000000) * 0.03;
     const product = pickRecommendedCoolingProduct(products, selectedItems, target);
     if (!product) { actions.setError("Chưa tìm thấy tản nhiệt phù hợp trong danh mục."); return; }
     await handleSelectProduct("cooling", product);
@@ -2131,7 +2187,7 @@ export function PcBuilderPage() {
         onOpenAiAudit={() => setIsAuditModalOpen(true)}
         onOpenXaiDrawer={handleOpenXaiDrawer}
         onRefreshCatalog={handleRefreshCatalog}
-        onClearAll={actions.clearAll}
+        onClearAll={handleResetBuild}
         selectedCount={selectedCount}
         totalPrice={totalPrice}
         onExportPdf={handleExportPdf}
@@ -2228,7 +2284,7 @@ export function PcBuilderPage() {
               setSearchTerm={setSearchTerm}
               insights={insights}
               onRemoveComponent={actions.removeComponent}
-              onClearAll={actions.clearAll}
+              onClearAll={handleResetBuild}
               completionPercent={completionPercent}
               onSubstitute={handleSubstituteProduct}
               onUpdateQuantity={actions.updateComponentQuantity}
@@ -2366,6 +2422,24 @@ export function PcBuilderPage() {
                     }}
                   >
                     🔮 Mô phỏng -5Tr
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleClearBudgetLimit}
+                    title="Tắt hạn mức ngân sách để tự do lắp cấu hình theo ý muốn"
+                    style={{
+                      backgroundColor: "transparent",
+                      color: isBudgetBlocked ? "#9f1239" : "#9a3412",
+                      border: `1px dashed ${isBudgetBlocked ? "#fda4af" : "#fdba74"}`,
+                      borderRadius: "10px",
+                      padding: "8px 12px",
+                      fontSize: "12px",
+                      fontWeight: "700",
+                      cursor: "pointer"
+                    }}
+                  >
+                    ✕ Bỏ giới hạn
                   </button>
                 </div>
               </div>
@@ -2576,9 +2650,9 @@ export function PcBuilderPage() {
             onSaveBuild={actions.commitSave}
             onAddAllToCart={handleAddAllToCart}
             onShareBuild={handleShareBuild}
-            onClearAll={actions.clearAll}
+            onClearAll={handleResetBuild}
             handleAutoRecommend={handleAutoRecommend}
-            suggestionFormBudget={suggestionForm.budget}
+            suggestionFormBudget={userBudget}
             visibleChecks={visibleChecks}
             onOpenXaiDrawer={setIsXaiDrawerOpen}
             onOpenAiDrawer={() => {
@@ -2860,7 +2934,7 @@ export function PcBuilderPage() {
             variantId: getVariantId(entry)
           })),
           totalPrice,
-          targetBudget: suggestionForm.budget,
+          targetBudget: userBudget || totalPrice || 25000000,
           useCase: suggestionForm.purpose,
           resolution: suggestionForm.resolution
         }}
@@ -2895,6 +2969,12 @@ export function PcBuilderPage() {
           onClose={() => setWhatIfModalOpen(false)}
           onResetToCurrentBuild={() => setWhatIfModalOpen(false)}
           onApplySimulatedBuild={async (simBuild) => {
+            if (suggestionForm.hasExplicitBudget && simBuild?.totalPrice) {
+              setSuggestionForm((prev) => ({
+                ...prev,
+                budget: String(Math.max(Number(prev.budget || 0), Number(simBuild.totalPrice || 0))),
+              }));
+            }
             await handleApplyCandidateBuild(simBuild);
             setWhatIfModalOpen(false);
           }}
@@ -3077,9 +3157,9 @@ export function PcBuilderPage() {
                 setIsMobileSummaryOpen(false);
                 handleShareBuild();
               }}
-              onClearAll={actions.clearAll}
+              onClearAll={handleResetBuild}
               handleAutoRecommend={handleAutoRecommend}
-              suggestionFormBudget={suggestionForm.budget}
+              suggestionFormBudget={userBudget}
               visibleChecks={visibleChecks}
               onOpenXaiDrawer={() => {
                 setIsMobileSummaryOpen(false);

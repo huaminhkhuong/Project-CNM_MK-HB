@@ -3,6 +3,7 @@ import {
   computeCompatibleFilterForCategory,
   productMatchesCompatibleFilter,
   estimateProductPerformance,
+  computeBudgetStatus,
 } from "../pcBuilderUtils";
 
 describe("PC Builder 1-Click Compatible Replacement Filter & Performance Scoring", () => {
@@ -88,4 +89,38 @@ describe("PC Builder 1-Click Compatible Replacement Filter & Performance Scoring
       )
     ).toBeGreaterThanOrEqual(75);
   });
+
+  it("never warns or blocks manual builds when user has NOT explicitly set a budget", () => {
+    const res = computeBudgetStatus({
+      totalPrice: 48000000,
+      budget: 25000000,
+      hasExplicitBudget: false,
+    });
+    expect(res.userBudget).toBe(0);
+    expect(res.isBudgetWarning).toBe(false);
+    expect(res.isBudgetBlocked).toBe(false);
+    expect(res.isBudgetExceeded).toBe(false);
+  });
+
+  it("warns at >5% and blocks at >10% ONLY when user explicitly set a budget", () => {
+    const warn = computeBudgetStatus({
+      totalPrice: 21500000,
+      budget: 20000000,
+      hasExplicitBudget: true,
+    });
+    expect(warn.userBudget).toBe(20000000);
+    expect(warn.isBudgetWarning).toBe(true);
+    expect(warn.isBudgetBlocked).toBe(false);
+    expect(warn.budgetExceededPercent).toBe(8);
+
+    const blocked = computeBudgetStatus({
+      totalPrice: 23000000,
+      budget: 20000000,
+      hasExplicitBudget: true,
+    });
+    expect(blocked.isBudgetWarning).toBe(true);
+    expect(blocked.isBudgetBlocked).toBe(true);
+    expect(blocked.budgetExceededPercent).toBe(15);
+  });
 });
+

@@ -356,6 +356,46 @@ export function productMatchesCompatibleFilter(product, compatFilter) {
   return true;
 }
 
+/**
+ * computeBudgetStatus — Chỉ cảnh báo/khóa ngân sách khi người dùng CHỦ ĐỘNG đặt hạn mức
+ * (qua Khảo sát AI hoặc Preset). Tự chọn linh kiện thủ công KHÔNG bị áp trần 25Tr ngầm.
+ */
+export function computeBudgetStatus({
+  totalPrice = 0,
+  budget = 0,
+  hasExplicitBudget = false,
+  warnThreshold = 1.05,
+  blockThreshold = 1.10,
+} = {}) {
+  const safeTotal = Math.max(0, Number(totalPrice || 0));
+  const userBudget = hasExplicitBudget ? Math.max(0, Number(budget || 0)) : 0;
+
+  if (userBudget <= 0 || safeTotal <= 0) {
+    return {
+      userBudget: 0,
+      isBudgetWarning: false,
+      isBudgetBlocked: false,
+      isBudgetExceeded: false,
+      budgetDiff: 0,
+      budgetExceededPercent: 0,
+    };
+  }
+
+  const isBudgetWarning = safeTotal > userBudget * warnThreshold;
+  const isBudgetBlocked = safeTotal > userBudget * blockThreshold;
+  const budgetDiff = safeTotal - userBudget;
+  const budgetExceededPercent = Math.round((budgetDiff / userBudget) * 100);
+
+  return {
+    userBudget,
+    isBudgetWarning,
+    isBudgetBlocked,
+    isBudgetExceeded: isBudgetWarning,
+    budgetDiff,
+    budgetExceededPercent,
+  };
+}
+
 export function getProductRamType(product) {
   const spec = findSpec(product, SPEC_ALIASES.ramType);
   if (spec) {
