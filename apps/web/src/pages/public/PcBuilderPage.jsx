@@ -9,6 +9,7 @@ import { routeConfig } from "../../routes/routeConfig";
 import { addItemToCart } from "../../services/cart.service";
 import { getCategories, getProductDetail, getProducts, clearCatalogCache } from "../../services/catalog.service";
 import { resolveProductImage } from "../../utils/productImage";
+import { dedupeDisplayProducts } from "../../utils/dedupeProducts";
 import { XAIExplanationDrawer } from "../../components/pc-builder/XAIExplanationDrawer";
 import { AIAdvisorDrawer } from "../../components/pc-builder/AIAdvisorDrawer";
 import { AIAdvisorPanel } from "../../components/pc-builder/AIAdvisorPanel";
@@ -923,10 +924,18 @@ export function PcBuilderPage() {
     return count;
   }, [filterPriceRange, filterBrands, filterAiScoreMin]);
 
+  /* Deduplicated catalog slice for active component (preserves currently selected ID) */
+  const dedupedComponentProducts = useMemo(() => {
+    const selectedId = getProductId(getSelectedProduct(selectedItems[activeComponent]));
+    return dedupeDisplayProducts(optionsByComponent[activeComponent] || [], {
+      pinnedIds: selectedId ? [selectedId] : [],
+    });
+  }, [activeComponent, optionsByComponent, selectedItems]);
+
   /* Filtered products — search + advanced filters */
   const activeProducts = useMemo(() => {
     const keyword = normalizeText(debouncedSearchTerm);
-    let products = (optionsByComponent[activeComponent] || []).filter((p) => {
+    let products = dedupedComponentProducts.filter((p) => {
       const text = `${getProductName(p)} ${getProductBrand(p)} ${findSpec(p, SPEC_ALIASES.coolingType)} ${findSpec(p, SPEC_ALIASES.socket)} ${findSpec(p, SPEC_ALIASES.ramType)}`;
       return !keyword || normalizeText(text).includes(keyword);
     });
@@ -952,16 +961,16 @@ export function PcBuilderPage() {
     }
 
     return products;
-  }, [activeComponent, optionsByComponent, debouncedSearchTerm, filterPriceRange, filterBrands, filterAiScoreMin]);
+  }, [activeComponent, dedupedComponentProducts, debouncedSearchTerm, filterPriceRange, filterBrands, filterAiScoreMin]);
 
   /* Total count before filters (for display purposes) */
   const totalProductsBeforeFilter = useMemo(() => {
     const keyword = normalizeText(debouncedSearchTerm);
-    return (optionsByComponent[activeComponent] || []).filter((p) => {
+    return dedupedComponentProducts.filter((p) => {
       const text = `${getProductName(p)} ${getProductBrand(p)}`;
       return !keyword || normalizeText(text).includes(keyword);
     }).length;
-  }, [activeComponent, optionsByComponent, debouncedSearchTerm]);
+  }, [dedupedComponentProducts, debouncedSearchTerm]);
 
   /* Reset filters when switching component type */
   useEffect(() => {

@@ -1,9 +1,11 @@
 import { Link } from "react-router-dom";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { ProductCard } from "../common/ProductCard";
+import { dedupeDisplayProducts } from "../../utils/dedupeProducts";
 
 export function ProductSection({ title, subtitle, products, eagerCount = 0 }) {
   const gridRef = useRef(null);
+  const uniqueProducts = useMemo(() => dedupeDisplayProducts(products || []), [products]);
 
   /* IntersectionObserver: staggered fade-up for each card */
   useEffect(() => {
@@ -22,7 +24,7 @@ export function ProductSection({ title, subtitle, products, eagerCount = 0 }) {
     );
     cards.forEach((card) => observer.observe(card));
     return () => observer.disconnect();
-  }, [products]);
+  }, [uniqueProducts]);
 
   if (!products?.length) return null;
 
@@ -116,7 +118,7 @@ export function ProductSection({ title, subtitle, products, eagerCount = 0 }) {
         ref={gridRef}
         className="market-product-grid"
       >
-        {products.map((product, idx) => (
+        {uniqueProducts.map((product, idx) => (
           <div
             key={`${product.product_id || product.id}-${product.slug || product.name}`}
             className="v2-pc-wrapper v2-animate-fadeUp"

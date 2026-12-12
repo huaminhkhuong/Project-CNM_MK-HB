@@ -5,6 +5,7 @@ import axios from "axios";
 import { ProductCard } from "../../components/common/ProductCard";
 import { getBrands, getCategories, getProductFilterOptions, getProducts } from "../../services/catalog.service";
 import { resolveProductImage } from "../../utils/productImage";
+import { dedupeDisplayProducts } from "../../utils/dedupeProducts";
 
 /* ── Helpers ─────────────────────────────────────────────────── */
 function normalizeProductResponse(data) {
@@ -308,7 +309,7 @@ export function ProductListPage() {
         const response = await getProducts(queryParams);
         if (!active) return;
         const normalized = normalizeProductResponse(response);
-        setProducts(normalized.items);
+        setProducts(dedupeDisplayProducts(normalized.items));
         setPagination(normalized.pagination);
       } catch (error) {
         if (!active) return;

@@ -8,6 +8,7 @@ import { refreshCart } from "../../store/cartStore";
 import { useAuth } from "../../hooks/useAuth";
 import { getStoredCompareIds, MAX_COMPARE_ITEMS, normalizeCompareIds, storeCompareIds } from "../../utils/compare";
 import { resolveProductImage } from "../../utils/productImage";
+import { dedupeDisplayProducts } from "../../utils/dedupeProducts";
 import { extractSmartSpecs, calculateCategoryAiScores, getCategoryMetricDefinitions, getRecommendedAudience, inspectSuperiorSpecs } from "../../utils/smartSpecExtractor";
 
 function formatCurrency(value) {
@@ -351,7 +352,7 @@ export function CompareProductsPage() {
         const res = await getProducts(params);
         const payload = res?.data || res;
         const items = Array.isArray(payload) ? payload : (Array.isArray(payload?.items) ? payload.items : []);
-        setSearchResults(items);
+        setSearchResults(dedupeDisplayProducts(items, { pinnedIds: selectedIds }));
       } catch { setSearchResults([]); }
       finally { setSearchLoading(false); }
     }, 350);
