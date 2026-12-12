@@ -854,30 +854,50 @@ export function CheckoutPage() {
         </div>
       ) : null}
 
-      {/* Topbar */}
+      {/* Topbar + 3-Step Checkout Progress */}
       <header className="ck-topbar">
-        <div>
+        <div className="ck-topbar-left">
           <nav className="ck-breadcrumb" aria-label="Breadcrumb">
             <Link to="/cart">Giỏ hàng</Link>
             <span>/</span>
-            <span style={{ color: "#0f172a" }}>Thanh toán</span>
+            <span className="ck-breadcrumb-current">Thanh toán</span>
           </nav>
           <h1 className="ck-title">Thanh toán đơn hàng</h1>
         </div>
-        <span className="ck-trust-pill">
-          <ShieldCheckIcon /> Thanh toán 1 trang • Bảo mật SSL 256-bit
-        </span>
+
+        <div className="ck-topbar-right">
+          <div className="ck-stepper" aria-label="Tiến trình đặt hàng">
+            <Link to="/cart" className="ck-step-item done">
+              <span className="ck-step-dot">✓</span>
+              <span>Giỏ hàng</span>
+            </Link>
+            <span className="ck-step-sep" />
+            <span className="ck-step-item active">
+              <span className="ck-step-dot">2</span>
+              <span>Thanh toán</span>
+            </span>
+            <span className="ck-step-sep" />
+            <span className="ck-step-item">
+              <span className="ck-step-dot">3</span>
+              <span>Hoàn tất</span>
+            </span>
+          </div>
+          <span className="ck-trust-pill">
+            <ShieldCheckIcon /> Bảo mật SSL 256-bit
+          </span>
+        </div>
       </header>
 
       <div className="ck-grid">
         {/* ==================== LEFT COLUMN ==================== */}
         <div className="ck-main-col">
-          {/* 1. Shipping Address Card (Shopee Envelope Border) */}
+          {/* 1. Shipping Address Card */}
           <section className="ck-card">
             <div className="ck-envelope-stripe" />
             <div className="ck-card-head">
               <h2 className="ck-card-title">
-                <span className="ck-card-icon" style={{ background: "#eff6ff", color: "#2563eb" }}>
+                <span className="ck-step-num">01</span>
+                <span className="ck-card-icon" style={{ background: "rgba(37, 99, 235, 0.12)", color: "#2563eb" }}>
                   <MapPinIcon />
                 </span>
                 Địa chỉ nhận hàng
@@ -891,7 +911,7 @@ export function CheckoutPage() {
                     setShowAddressModal(true);
                   }}
                 >
-                  Thay đổi
+                  Thay đổi địa chỉ
                 </button>
               ) : null}
             </div>
@@ -899,7 +919,7 @@ export function CheckoutPage() {
             <div className="ck-card-body">
               {!hasPhoneValue ? (
                 <form onSubmit={handleSavePhone} className="ck-phone-bar">
-                  <div style={{ fontSize: 13, fontWeight: 750, color: "#92400e" }}>
+                  <div className="ck-phone-bar-text">
                     Bổ sung SĐT để giao hàng &amp; kích hoạt bảo hành điện tử:
                   </div>
                   <div style={{ display: "flex", gap: 8, flex: "1 1 260px", maxWidth: 360 }}>
@@ -916,8 +936,7 @@ export function CheckoutPage() {
                     <button
                       type="submit"
                       disabled={isUpdatingPhone}
-                      className="ck-btn-link"
-                      style={{ background: "#0f172a", color: "#fff", borderColor: "#0f172a", whiteSpace: "nowrap" }}
+                      className="ck-btn-link ck-btn-link--dark"
                     >
                       {isUpdatingPhone ? "Đang lưu..." : "Lưu SĐT"}
                     </button>
@@ -927,8 +946,8 @@ export function CheckoutPage() {
               ) : null}
 
               {selectedAddress ? (
-                <div className="ck-address-strip">
-                  <div>
+                <div className="ck-address-box">
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="ck-address-recipient">
                       <span className="ck-address-name">{getAddressFullName(selectedAddress, currentUser)}</span>
                       <span className="ck-address-phone">{selectedAddress.phone || effectivePhone}</span>
@@ -939,7 +958,7 @@ export function CheckoutPage() {
                 </div>
               ) : (
                 <form onSubmit={handleSaveAddress} style={{ display: "grid", gap: 12 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 750, color: "#475569" }}>
+                  <div className="ck-section-label">
                     Bạn chưa có địa chỉ giao hàng. Thêm nhanh địa chỉ bên dưới để đặt hàng:
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>
@@ -997,8 +1016,7 @@ export function CheckoutPage() {
                     <button
                       type="submit"
                       disabled={isSavingAddress}
-                      className="ck-btn-link"
-                      style={{ background: "#2563eb", color: "#fff", borderColor: "#2563eb" }}
+                      className="ck-btn-link ck-btn-link--primary"
                     >
                       {isSavingAddress ? "Đang lưu..." : "+ Lưu địa chỉ giao hàng"}
                     </button>
@@ -1012,12 +1030,13 @@ export function CheckoutPage() {
           <section className="ck-card">
             <div className="ck-card-head">
               <h2 className="ck-card-title">
-                <span className="ck-card-icon" style={{ background: "#f0fdf4", color: "#059669" }}>
+                <span className="ck-step-num">02</span>
+                <span className="ck-card-icon" style={{ background: "rgba(16, 185, 129, 0.14)", color: "#059669" }}>
                   <PackageIcon />
                 </span>
                 Sản phẩm &amp; Hình thức nhận hàng
               </h2>
-              <span style={{ fontSize: 12.5, fontWeight: 800, color: "#475569", background: "#f1f5f9", padding: "4px 10px", borderRadius: 999 }}>
+              <span className="ck-count-badge">
                 {items.reduce((s, it) => s + Number(it.quantity || 1), 0)} sản phẩm
               </span>
             </div>
@@ -1043,8 +1062,12 @@ export function CheckoutPage() {
                       <div className="ck-item-info">
                         <div className="ck-item-name">{item.product?.name || item.name || "Linh kiện PC Mall"}</div>
                         <div className="ck-item-meta">
-                          {item.variant?.sku ? <span>SKU: {item.variant.sku}</span> : null}
-                          <span>SL: ×{qty}</span>
+                          {item.variant?.sku ? (
+                            <span className="ck-sku-pill" title={`SKU: ${item.variant.sku}`}>
+                              #{item.variant.sku}
+                            </span>
+                          ) : null}
+                          <span className="ck-qty-pill">SL: ×{qty}</span>
                         </div>
                       </div>
                       <div className="ck-item-price">
@@ -1056,9 +1079,11 @@ export function CheckoutPage() {
                 })}
               </div>
 
+              <div className="ck-section-divider" />
+
               {/* Delivery Mode Choice */}
-              <div style={{ display: "grid", gap: 8 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 800, color: "#475569", display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <div style={{ display: "grid", gap: 10, minWidth: 0 }}>
+                <div className="ck-section-label">
                   <TruckIcon /> Hình thức giao nhận
                 </div>
                 <div className="ck-delivery-grid">
@@ -1068,12 +1093,12 @@ export function CheckoutPage() {
                     onClick={() => setFormValues((p) => ({ ...p, deliveryMode: "STANDARD" }))}
                   >
                     <div className="ck-delivery-top">
-                      <strong style={{ fontSize: 13.5, color: "#0f172a" }}>Giao hàng tiêu chuẩn</strong>
-                      <span style={{ fontSize: 12, fontWeight: 850, color: shippingFee === 0 ? "#059669" : "#2563eb" }}>
+                      <span className="ck-delivery-title">Giao hàng tiêu chuẩn</span>
+                      <span className={`ck-delivery-badge ${shippingFee === 0 ? "" : "ck-delivery-badge--fee"}`}>
                         {shippingFee === 0 ? "Miễn phí" : `${formatCurrency(shippingFee)} đ`}
                       </span>
                     </div>
-                    <span style={{ fontSize: 12, color: "#475569", fontWeight: 600 }}>
+                    <span className="ck-delivery-desc">
                       Dự kiến nhận: <strong>{estimatedDelivery}</strong>
                     </span>
                   </button>
@@ -1084,156 +1109,114 @@ export function CheckoutPage() {
                     onClick={() => setFormValues((p) => ({ ...p, deliveryMode: "SHOWROOM" }))}
                   >
                     <div className="ck-delivery-top">
-                      <strong style={{ fontSize: 13.5, color: "#0f172a" }}>Nhận tại Showroom</strong>
-                      <span style={{ fontSize: 12, fontWeight: 850, color: "#059669" }}>Ưu tiên giữ hàng</span>
+                      <span className="ck-delivery-title">Nhận tại Showroom</span>
+                      <span className="ck-delivery-badge">Ưu tiên giữ hàng</span>
                     </div>
-                    <span style={{ fontSize: 12, color: "#475569", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <span className="ck-delivery-desc" title={storeInfo.storeAddress || BANK_ACCOUNT_CONFIG.address}>
                       {storeInfo.storeAddress || BANK_ACCOUNT_CONFIG.address}
                     </span>
                   </button>
                 </div>
               </div>
 
-              {/* PC Assembly & Stress Test Specialty Option */}
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: 12,
-                  padding: "13px 15px",
-                  borderRadius: 15,
-                  border: requiresPcAssembly ? "1.5px solid #2563eb" : "1px solid #e2e8f0",
-                  background: requiresPcAssembly ? "#eff6ff" : "#f8fafc",
-                  cursor: "pointer",
-                  transition: "all 0.16s ease"
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={requiresPcAssembly}
-                  onChange={(e) => setRequiresPcAssembly(e.target.checked)}
-                  style={{ width: 18, height: 18, marginTop: 2, accentColor: "#2563eb", cursor: "pointer" }}
-                />
-                <div style={{ flex: 1, display: "grid", gap: 3 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                    <strong style={{ fontSize: 13.5, color: "#0f172a" }}>
-                      Yêu cầu kỹ thuật viên PC Mall lắp ráp, đi dây gọn &amp; test Stress
-                    </strong>
-                    <span style={{ fontSize: 11.5, fontWeight: 850, color: "#047857", background: "#dcfce7", padding: "2px 8px", borderRadius: 999 }}>
-                      Miễn phí · 0 đ
+              {/* Add-on Services & Corporate VAT */}
+              <div className="ck-addons-stack">
+                <label className={`ck-addon-card ${requiresPcAssembly ? "active" : ""}`}>
+                  <input
+                    type="checkbox"
+                    className="ck-addon-checkbox"
+                    checked={requiresPcAssembly}
+                    onChange={(e) => setRequiresPcAssembly(e.target.checked)}
+                  />
+                  <div className="ck-addon-body">
+                    <div className="ck-addon-head">
+                      <span className="ck-addon-title">
+                        Yêu cầu kỹ thuật viên PC Mall lắp ráp, đi dây gọn &amp; test Stress
+                      </span>
+                      <span className="ck-addon-pill-free">Miễn phí · 0 đ</span>
+                    </div>
+                    <span className="ck-addon-desc">
+                      Hỗ trợ lắp ráp trọn bộ linh kiện, cập nhật BIOS, cài Windows dùng thử và kiểm tra nhiệt độ ổn định trước khi bàn giao.
                     </span>
                   </div>
-                  <span style={{ fontSize: 12, color: "#475569", lineHeight: 1.45 }}>
-                    Hỗ trợ lắp ráp trọn bộ linh kiện, cập nhật BIOS, cài Windows dùng thử và kiểm tra nhiệt độ ổn định trước khi bàn giao.
-                  </span>
-                </div>
-              </label>
-
-              {/* Corporate VAT e-Invoice Toggle & Form */}
-              <div
-                style={{
-                  borderRadius: 15,
-                  border: requestVatInvoice ? "1.5px solid #0f172a" : "1px solid #e2e8f0",
-                  background: requestVatInvoice ? "#ffffff" : "#f8fafc",
-                  overflow: "hidden",
-                  transition: "all 0.16s ease"
-                }}
-              >
-                <label
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 12,
-                    padding: "13px 15px",
-                    cursor: "pointer"
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <input
-                      type="checkbox"
-                      checked={requestVatInvoice}
-                      onChange={(e) => {
-                        setRequestVatInvoice(e.target.checked);
-                        setErrorMessage("");
-                      }}
-                      style={{ width: 18, height: 18, accentColor: "#0f172a", cursor: "pointer" }}
-                    />
-                    <div>
-                      <strong style={{ fontSize: 13.5, color: "#0f172a", display: "block" }}>
-                        Xuất hóa đơn công ty (VAT điện tử)
-                      </strong>
-                      <span style={{ fontSize: 12, color: "#64748b" }}>
-                        Hóa đơn điện tử hợp lệ gửi qua email ngay sau khi đơn hoàn tất
-                      </span>
-                    </div>
-                  </div>
-                  <span style={{ fontSize: 11, fontWeight: 800, color: "#334155", background: "#e2e8f0", padding: "3px 8px", borderRadius: 999 }}>
-                    e-Invoice
-                  </span>
                 </label>
 
-                {requestVatInvoice ? (
-                  <div style={{ padding: "0 15px 15px", display: "grid", gap: 10, borderTop: "1px dashed #e2e8f0", paddingTop: 12 }}>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
-                      <div>
-                        <label style={{ display: "block", fontSize: 11.5, fontWeight: 800, color: "#475569", marginBottom: 4 }}>
-                          Tên công ty / Đơn vị *
-                        </label>
-                        <input
-                          type="text"
-                          className="ck-input"
-                          placeholder="VD: Công ty TNHH Công Nghệ ABC"
-                          value={vatForm.companyName}
-                          onChange={(e) => setVatForm((p) => ({ ...p, companyName: e.target.value }))}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ display: "block", fontSize: 11.5, fontWeight: 800, color: "#475569", marginBottom: 4 }}>
-                          Mã số thuế (10–13 số) *
-                        </label>
-                        <input
-                          type="text"
-                          className="ck-input"
-                          placeholder="VD: 0316888999"
-                          value={vatForm.taxId}
-                          onChange={(e) => setVatForm((p) => ({ ...p, taxId: e.target.value }))}
-                        />
+                <div className={`ck-vat-box ${requestVatInvoice ? "active" : ""}`}>
+                  <label className="ck-vat-head">
+                    <div style={{ display: "flex", alignItems: "flex-start", gap: 12, minWidth: 0, flex: 1 }}>
+                      <input
+                        type="checkbox"
+                        className="ck-addon-checkbox"
+                        checked={requestVatInvoice}
+                        onChange={(e) => {
+                          setRequestVatInvoice(e.target.checked);
+                          setErrorMessage("");
+                        }}
+                      />
+                      <div className="ck-addon-body">
+                        <span className="ck-addon-title">Xuất hóa đơn công ty (VAT điện tử)</span>
+                        <span className="ck-addon-desc">
+                          Hóa đơn điện tử hợp lệ gửi qua email ngay sau khi đơn hoàn tất
+                        </span>
                       </div>
                     </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
-                      <div>
-                        <label style={{ display: "block", fontSize: 11.5, fontWeight: 800, color: "#475569", marginBottom: 4 }}>
-                          Email nhận hóa đơn điện tử
-                        </label>
-                        <input
-                          type="email"
-                          className="ck-input"
-                          placeholder="ketoan@congty.vn"
-                          value={vatForm.email}
-                          onChange={(e) => setVatForm((p) => ({ ...p, email: e.target.value }))}
-                        />
+                    <span className="ck-addon-pill-neutral">e-Invoice</span>
+                  </label>
+
+                  {requestVatInvoice ? (
+                    <div className="ck-vat-form">
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+                        <div>
+                          <label className="ck-field-label">Tên công ty / Đơn vị *</label>
+                          <input
+                            type="text"
+                            className="ck-input"
+                            placeholder="VD: Công ty TNHH Công Nghệ ABC"
+                            value={vatForm.companyName}
+                            onChange={(e) => setVatForm((p) => ({ ...p, companyName: e.target.value }))}
+                          />
+                        </div>
+                        <div>
+                          <label className="ck-field-label">Mã số thuế (10–13 số) *</label>
+                          <input
+                            type="text"
+                            className="ck-input"
+                            placeholder="VD: 0316888999"
+                            value={vatForm.taxId}
+                            onChange={(e) => setVatForm((p) => ({ ...p, taxId: e.target.value }))}
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label style={{ display: "block", fontSize: 11.5, fontWeight: 800, color: "#475569", marginBottom: 4 }}>
-                          Địa chỉ xuất hóa đơn (tuỳ chọn)
-                        </label>
-                        <input
-                          type="text"
-                          className="ck-input"
-                          placeholder="Địa chỉ theo giấy phép kinh doanh"
-                          value={vatForm.address}
-                          onChange={(e) => setVatForm((p) => ({ ...p, address: e.target.value }))}
-                        />
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+                        <div>
+                          <label className="ck-field-label">Email nhận hóa đơn điện tử</label>
+                          <input
+                            type="email"
+                            className="ck-input"
+                            placeholder="ketoan@congty.vn"
+                            value={vatForm.email}
+                            onChange={(e) => setVatForm((p) => ({ ...p, email: e.target.value }))}
+                          />
+                        </div>
+                        <div>
+                          <label className="ck-field-label">Địa chỉ xuất hóa đơn (tuỳ chọn)</label>
+                          <input
+                            type="text"
+                            className="ck-input"
+                            placeholder="Địa chỉ theo giấy phép kinh doanh"
+                            value={vatForm.address}
+                            onChange={(e) => setVatForm((p) => ({ ...p, address: e.target.value }))}
+                          />
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ) : null}
+                  ) : null}
+                </div>
               </div>
 
               {/* Order Note */}
               <div>
-                <label style={{ display: "block", fontSize: 12.5, fontWeight: 800, color: "#475569", marginBottom: 6 }}>
+                <label className="ck-field-label">
                   Lời nhắn cho PC Mall / Shipper (tuỳ chọn)
                 </label>
                 <input
@@ -1251,12 +1234,13 @@ export function CheckoutPage() {
           <section className="ck-card">
             <div className="ck-card-head">
               <h2 className="ck-card-title">
-                <span className="ck-card-icon" style={{ background: "#fffbeb", color: "#d97706" }}>
+                <span className="ck-step-num">03</span>
+                <span className="ck-card-icon" style={{ background: "rgba(245, 158, 11, 0.14)", color: "#d97706" }}>
                   <CreditCardIcon />
                 </span>
                 Phương thức thanh toán
               </h2>
-              <span style={{ fontSize: 12, fontWeight: 750, color: "#64748b" }}>
+              <span className="ck-head-note">
                 Đổi phương thức dễ dàng sau khi đặt
               </span>
             </div>
@@ -1297,8 +1281,8 @@ export function CheckoutPage() {
                         </span>
                       </div>
                       <div style={{ display: "grid", gap: 4 }}>
-                        <strong style={{ fontSize: 14.5, color: "#0f172a" }}>{option.label}</strong>
-                        <span style={{ fontSize: 12.2, color: "#64748b", lineHeight: 1.45 }}>{option.description}</span>
+                        <strong className="ck-pay-label">{option.label}</strong>
+                        <span className="ck-pay-desc">{option.description}</span>
                       </div>
                     </label>
                   );
@@ -1365,21 +1349,21 @@ export function CheckoutPage() {
 
               {/* Contextual Panel: VNPay */}
               {formValues.paymentMethod === "VNPAY" ? (
-                <div className="ck-trust-panel" style={{ background: "linear-gradient(135deg, #ffffff, #eff6ff)", border: "1px solid #bfdbfe" }}>
-                  <div style={{ fontSize: 14, fontWeight: 850, color: "#1e3a8a" }}>
+                <div className="ck-trust-panel ck-trust-panel--vnpay">
+                  <div className="ck-trust-panel-title">
                     Cổng thanh toán trực tuyến VNPay (Giữ đơn 30 phút)
                   </div>
-                  <div style={{ fontSize: 13, color: "#1e40af", lineHeight: 1.55 }}>
+                  <div className="ck-trust-panel-body">
                     Sau khi bấm <strong>Đặt hàng ngay</strong>, bạn sẽ được chuyển sang cổng VNPay bảo mật. Nếu giao dịch bị gián đoạn, bạn có thể thử thanh toán lại hoặc đổi nhanh sang VietQR / COD ngay trên trang kết quả.
                   </div>
                   <div className="ck-trust-pills">
-                    <span className="ck-trust-chip" style={{ border: "1px solid #bfdbfe", color: "#1d4ed8" }}>
+                    <span className="ck-trust-chip">
                       <CheckIcon size={12} /> Thẻ ATM nội địa &amp; VNPay QR
                     </span>
-                    <span className="ck-trust-chip" style={{ border: "1px solid #bfdbfe", color: "#1d4ed8" }}>
+                    <span className="ck-trust-chip">
                       <CheckIcon size={12} /> Visa / Mastercard / JCB
                     </span>
-                    <span className="ck-trust-chip" style={{ border: "1px solid #bfdbfe", color: "#1d4ed8" }}>
+                    <span className="ck-trust-chip">
                       <CheckIcon size={12} /> Chữ ký HMAC-SHA512
                     </span>
                   </div>
@@ -1388,21 +1372,21 @@ export function CheckoutPage() {
 
               {/* Contextual Panel: COD */}
               {formValues.paymentMethod === "COD" ? (
-                <div className="ck-trust-panel" style={{ background: "linear-gradient(135deg, #ffffff, #ecfdf5)", border: "1px solid #a7f3d0" }}>
-                  <div style={{ fontSize: 14, fontWeight: 850, color: "#065f46" }}>
+                <div className="ck-trust-panel ck-trust-panel--cod">
+                  <div className="ck-trust-panel-title">
                     Thanh toán tiền mặt khi nhận hàng (COD)
                   </div>
-                  <div style={{ fontSize: 13, color: "#047857", lineHeight: 1.55 }}>
+                  <div className="ck-trust-panel-body">
                     Đơn hàng được xác nhận ngay lập tức sau khi đặt. Bạn có thể kiểm tra ngoại quan linh kiện và tem bảo hành trước khi thanh toán cho nhân viên giao hàng.
                   </div>
                   <div className="ck-trust-pills">
-                    <span className="ck-trust-chip" style={{ border: "1px solid #a7f3d0", color: "#065f46" }}>
+                    <span className="ck-trust-chip">
                       <CheckIcon size={12} /> Đồng kiểm ngoại quan
                     </span>
-                    <span className="ck-trust-chip" style={{ border: "1px solid #a7f3d0", color: "#065f46" }}>
+                    <span className="ck-trust-chip">
                       <CheckIcon size={12} /> Không thu phụ phí COD
                     </span>
-                    <span className="ck-trust-chip" style={{ border: "1px solid #a7f3d0", color: "#065f46" }}>
+                    <span className="ck-trust-chip">
                       <CheckIcon size={12} /> Bảo hành điện tử theo S/N
                     </span>
                   </div>
@@ -1427,12 +1411,12 @@ export function CheckoutPage() {
           {/* 1. Freeship Progress Bar */}
           <div className={`ck-freeship-box ${shippingFee === 0 ? "unlocked" : ""}`}>
             {shippingFee === 0 ? (
-              <div style={{ display: "flex", alignItems: "center", gap: 8, color: "#047857", fontSize: 13, fontWeight: 800 }}>
+              <div className="ck-freeship-ok">
                 <CheckIcon size={15} /> Đơn hàng của bạn được Miễn phí vận chuyển!
               </div>
             ) : (
               <>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12.5, fontWeight: 750, color: "#334155" }}>
+                <div className="ck-freeship-text">
                   <span>
                     Mua thêm <strong style={{ color: "#2563eb" }}>{formatCurrency(missingForFreeship)} đ</strong> để được <strong>Freeship</strong>
                   </span>
@@ -1447,45 +1431,55 @@ export function CheckoutPage() {
             )}
           </div>
 
-          {/* 2. Voucher & Price Breakdown Card */}
+          {/* 2. Unified Order Summary Card */}
           <section className="ck-card">
-            <div className="ck-card-body" style={{ padding: 20 }}>
+            <div className="ck-side-summary-head">
+              <h2>Tóm tắt đơn hàng</h2>
+              <Link to="/cart" style={{ fontSize: 12.5, fontWeight: 800, color: "#2563eb", textDecoration: "none" }}>
+                Sửa giỏ hàng
+              </Link>
+            </div>
+
+            <div className="ck-card-body" style={{ padding: 20, gap: 16 }}>
               {/* Voucher Section */}
-              <div style={{ display: "grid", gap: 8, paddingBottom: 14, borderBottom: "1px solid #f1f5f9" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 13.5, fontWeight: 850, color: "#0f172a", display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <div className="ck-voucher-block">
+                <div className="ck-voucher-head-row">
+                  <span className="ck-voucher-label">
                     <TicketIcon /> PC Mall Voucher
                   </span>
-                  {eligibleCouponCount > 0 && !appliedCoupon ? (
-                    <span style={{ fontSize: 11.5, fontWeight: 800, color: "#059669" }}>
+                  {eligibleCouponCount > 0 ? (
+                    <span className="ck-voucher-avail-pill">
                       {eligibleCouponCount} mã khả dụng
                     </span>
                   ) : null}
                 </div>
 
                 {appliedCoupon && appliedCouponSummary ? (
-                  <div style={{ display: "grid", gap: 6, padding: "11px 12px", borderRadius: 12, background: "#ecfdf5", border: "1px solid #a7f3d0", borderLeft: "4px solid #10b981" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                        <span style={{ fontSize: 10.5, fontWeight: 850, padding: "2px 6px", borderRadius: 6, background: "#d1fae5", color: "#065f46" }}>
-                          🏢 PC Mall
-                        </span>
-                        <strong style={{ fontSize: 13.5, fontFamily: "ui-monospace, monospace", color: "#047857" }}>
-                          {appliedCouponSummary.code}
-                        </strong>
+                  <div className="ck-voucher-applied-box">
+                    <div className="ck-voucher-applied-top">
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
+                        <span className="ck-voucher-issuer">🏢 PC Mall</span>
+                        <strong className="ck-voucher-code">{appliedCouponSummary.code}</strong>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleRemoveCoupon}
-                        style={{ padding: "4px 9px", borderRadius: 8, border: "1px solid #fecaca", background: "#ffffff", color: "#dc2626", fontSize: 11.5, fontWeight: 800, cursor: "pointer", flexShrink: 0 }}
-                      >
-                        Gỡ mã
-                      </button>
+                      <div className="ck-voucher-actions">
+                        <button
+                          type="button"
+                          className="ck-voucher-mini-btn"
+                          onClick={() => setShowVoucherModal(true)}
+                        >
+                          Đổi
+                        </button>
+                        <button
+                          type="button"
+                          className="ck-voucher-mini-btn ck-voucher-mini-btn--remove"
+                          onClick={handleRemoveCoupon}
+                        >
+                          Gỡ
+                        </button>
+                      </div>
                     </div>
-                    <div style={{ fontSize: 12, color: "#047857", fontWeight: 750, lineHeight: 1.4 }}>
-                      ✓ {appliedCouponSummary.calculationNote}
-                    </div>
-                    <div style={{ fontSize: 11, color: "#065f46", opacity: 0.85, fontWeight: 650 }}>
+                    <div className="ck-voucher-calc">✓ {appliedCouponSummary.calculationNote}</div>
+                    <div className="ck-voucher-meta">
                       {appliedCouponSummary.scopeLabel}
                       {appliedCouponSummary.expiryLabel ? ` · HSD: ${appliedCouponSummary.expiryLabel}` : ""}
                       {" · Tiết kiệm -"}
@@ -1504,46 +1498,47 @@ export function CheckoutPage() {
                 )}
 
                 {couponMessage && couponMessage.type === "error" ? (
-                  <div style={{ fontSize: 12, color: "#dc2626", fontWeight: 700 }}>{couponMessage.text}</div>
+                  <div className="ck-error-banner">{couponMessage.text}</div>
                 ) : null}
               </div>
 
               {/* Price Breakdown */}
-              <div style={{ display: "grid", gap: 10, fontSize: 14 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", color: "#64748b", fontWeight: 650 }}>
-                  <span>Tạm tính ({items.reduce((s, it) => s + Number(it.quantity || 1), 0)} SP)</span>
-                  <span style={{ color: "#0f172a", fontWeight: 750, fontVariantNumeric: "tabular-nums" }}>
-                    {formatCurrency(totalAmount)} đ
-                  </span>
+              <div className="ck-price-list">
+                <div className="ck-price-row">
+                  <span>Tạm tính ({items.reduce((s, it) => s + Number(it.quantity || 1), 0)} sản phẩm)</span>
+                  <span className="ck-price-val">{formatCurrency(totalAmount)} đ</span>
                 </div>
 
-                <div style={{ display: "flex", justifyContent: "space-between", color: "#64748b", fontWeight: 650 }}>
+                <div className="ck-price-row">
                   <span>Phí vận chuyển</span>
                   {shippingFee === 0 ? (
-                    <span style={{ color: "#059669", fontWeight: 800 }}>Miễn phí</span>
+                    <span className="ck-price-val ck-price-val--free">Miễn phí</span>
                   ) : (
-                    <span style={{ color: "#0f172a", fontWeight: 750 }}>{formatCurrency(shippingFee)} đ</span>
+                    <span className="ck-price-val">{formatCurrency(shippingFee)} đ</span>
                   )}
                 </div>
 
                 {discountAmount > 0 ? (
-                  <div style={{ display: "flex", justifyContent: "space-between", color: "#059669", fontWeight: 750 }}>
-                    <span>Giảm giá ({appliedCoupon?.code})</span>
-                    <span>-{formatCurrency(discountAmount)} đ</span>
+                  <div className="ck-price-row ck-price-row--discount">
+                    <span>Ưu đãi Voucher ({appliedCoupon?.code})</span>
+                    <span style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                      -{formatCurrency(discountAmount)} đ
+                    </span>
                   </div>
                 ) : null}
 
-                <div style={{ borderTop: "1px dashed #cbd5e1", paddingTop: 12, marginTop: 2, display: "flex", justifyContent: "space-between", alignItems: "flex-end" }}>
+                <div className="ck-price-total-row">
                   <div>
-                    <div style={{ fontSize: 15, fontWeight: 850, color: "#0f172a" }}>Tổng thanh toán</div>
-                    <div style={{ fontSize: 11.5, color: "#64748b" }}>(Đã bao gồm VAT)</div>
+                    <div className="ck-total-label">Tổng thanh toán</div>
+                    <div className="ck-total-vat">(Đã bao gồm VAT)</div>
                   </div>
                   <div style={{ textAlign: "right" }}>
-                    <div style={{ fontSize: 24, fontWeight: 950, color: "#2563eb", letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums" }}>
-                      {formatCurrency(finalAmount)} đ
-                    </div>
+                    {discountAmount > 0 ? (
+                      <div className="ck-total-strike">{formatCurrency(totalAmount + shippingFee)} đ</div>
+                    ) : null}
+                    <div className="ck-total-amount">{formatCurrency(finalAmount)} đ</div>
                     {totalSavedAmount > 0 ? (
-                      <div style={{ fontSize: 11.5, fontWeight: 800, color: "#059669" }}>
+                      <div className="ck-savings-pill">
                         Tiết kiệm {formatCurrency(totalSavedAmount)} đ
                       </div>
                     ) : null}
@@ -1551,11 +1546,7 @@ export function CheckoutPage() {
                 </div>
               </div>
 
-              {errorMessage ? (
-                <div style={{ padding: "11px 14px", borderRadius: 12, background: "#fef2f2", border: "1px solid #fecaca", color: "#b91c1c", fontSize: 13, fontWeight: 750 }}>
-                  {errorMessage}
-                </div>
-              ) : null}
+              {errorMessage ? <div className="ck-error-banner">{errorMessage}</div> : null}
 
               <button
                 type="button"
@@ -1569,8 +1560,14 @@ export function CheckoutPage() {
                   : `Đặt hàng ngay (${selectedPaymentOption.shortLabel})`}
               </button>
 
-              <div style={{ fontSize: 11.5, color: "#64748b", textAlign: "center", lineHeight: 1.5 }}>
+              <div className="ck-terms-note">
                 Bằng việc đặt hàng, bạn đồng ý với điều khoản mua hàng &amp; chính sách bảo hành chính hãng của PC Mall.
+              </div>
+
+              <div className="ck-side-trust-strip">
+                <div className="ck-side-trust-item">🛡️ Bảo hành S/N điện tử</div>
+                <div className="ck-side-trust-item">🔄 Đổi mới 30 ngày</div>
+                <div className="ck-side-trust-item">🔒 Giao dịch bảo mật</div>
               </div>
             </div>
           </section>
@@ -1629,12 +1626,12 @@ export function CheckoutPage() {
                         }}
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                          <strong style={{ fontSize: 15, color: "#0f172a" }}>
+                          <strong className="ck-address-name" style={{ fontSize: 15 }}>
                             {getAddressFullName(addr, currentUser)} · {addr.phone || effectivePhone}
                           </strong>
                           {isSelected ? <span className="ck-default-chip">Đang chọn</span> : null}
                         </div>
-                        <div style={{ fontSize: 13.5, color: "#475569", lineHeight: 1.5 }}>{formatAddressDisplay(addr)}</div>
+                        <div className="ck-address-line" style={{ fontSize: 13.5 }}>{formatAddressDisplay(addr)}</div>
                         <div style={{ display: "flex", gap: 8 }}>
                           <button
                             type="button"
@@ -1646,8 +1643,8 @@ export function CheckoutPage() {
                           </button>
                           <button
                             type="button"
-                            className="ck-btn-link"
-                            style={{ padding: "5px 10px", fontSize: 12, color: "#dc2626", borderColor: "#fecaca" }}
+                            className="ck-btn-link ck-btn-link--danger"
+                            style={{ padding: "5px 10px", fontSize: 12 }}
                             onClick={(e) => handleDeleteAddress(addr.id, e)}
                           >
                             Xóa
@@ -1674,7 +1671,7 @@ export function CheckoutPage() {
                 <form onSubmit={handleSaveAddress} style={{ display: "grid", gap: 12 }}>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                     <div>
-                      <label style={{ display: "block", fontSize: 12, fontWeight: 800, color: "#475569", marginBottom: 4 }}>Họ tên</label>
+                      <label className="ck-field-label">Họ tên</label>
                       <input
                         required
                         className="ck-input"
@@ -1683,7 +1680,7 @@ export function CheckoutPage() {
                       />
                     </div>
                     <div>
-                      <label style={{ display: "block", fontSize: 12, fontWeight: 800, color: "#475569", marginBottom: 4 }}>Số điện thoại</label>
+                      <label className="ck-field-label">Số điện thoại</label>
                       <input
                         required
                         className="ck-input"
@@ -1770,7 +1767,7 @@ export function CheckoutPage() {
                 <input
                   type="text"
                   className="ck-input"
-                  placeholder="Nhập mã voucher (VD: WELCOMEPC)..."
+                  placeholder="Nhập mã voucher (VD: PCMALL10, VIPBUILD)..."
                   value={couponInput}
                   onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
                   style={{ textTransform: "uppercase" }}
@@ -1779,17 +1776,14 @@ export function CheckoutPage() {
                   type="button"
                   disabled={isApplyingCoupon || !couponInput.trim()}
                   onClick={() => handleApplyCoupon()}
-                  className="ck-btn-link"
-                  style={{ background: "#0f172a", color: "#fff", borderColor: "#0f172a", whiteSpace: "nowrap" }}
+                  className="ck-btn-link ck-btn-link--primary"
                 >
                   {isApplyingCoupon ? "..." : "Áp dụng"}
                 </button>
               </div>
 
               {couponMessage && couponMessage.type === "error" ? (
-                <div style={{ padding: "10px 12px", borderRadius: 10, background: "#fef2f2", border: "1px solid #fecaca", color: "#b91c1c", fontSize: 12.5, fontWeight: 700 }}>
-                  {couponMessage.text}
-                </div>
+                <div className="ck-error-banner">{couponMessage.text}</div>
               ) : null}
 
               {rankedCoupons.length === 0 ? (
@@ -1806,12 +1800,12 @@ export function CheckoutPage() {
                         key={c.id || c.code}
                         className={`ck-voucher-card ${c.isBest ? "best" : ""} ${!c.eligible ? "ineligible" : ""}`}
                       >
-                        <div style={{ display: "grid", gap: 4 }}>
+                        <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
                           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                            <span style={{ fontSize: 10.5, fontWeight: 850, padding: "2px 6px", borderRadius: 6, background: "#dbeafe", color: "#1e40af" }}>
+                            <span className="ck-voucher-issuer ck-voucher-issuer--blue">
                               🏢 PC Mall
                             </span>
-                            <strong style={{ fontSize: 14, fontFamily: "ui-monospace, monospace", color: "#1d4ed8" }}>
+                            <strong style={{ fontSize: 14, fontFamily: "ui-monospace, monospace", color: "#2563eb" }}>
                               {c.code}
                             </strong>
                             {c.isBest ? (
@@ -1820,24 +1814,24 @@ export function CheckoutPage() {
                               </span>
                             ) : null}
                           </div>
-                          <div style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>
+                          <div className="ck-addon-title" style={{ fontSize: 13.5 }}>
                             {getCouponDiscountHeadline(c)}
                           </div>
-                          <div style={{ fontSize: 11.5, fontWeight: 650, color: "#64748b" }} title={getCouponDescriptionText(c)}>
+                          <div className="ck-addon-desc" style={{ fontSize: 11.8 }} title={getCouponDescriptionText(c)}>
                             {metaLine}
                           </div>
                           {c.eligible ? (
-                            <div style={{ fontSize: 12, fontWeight: 750, color: "#059669" }}>
+                            <div style={{ fontSize: 12, fontWeight: 800, color: "#10b981" }}>
                               {c.estimatedDiscount > 0
                                 ? `Ước tính giảm -${formatCurrency(c.estimatedDiscount)} đ`
                                 : "Đủ điều kiện áp dụng"}
                             </div>
                           ) : c.reason === "MIN_ORDER" ? (
-                            <div style={{ fontSize: 12, fontWeight: 700, color: "#b45309" }}>
+                            <div style={{ fontSize: 12, fontWeight: 750, color: "#d97706" }}>
                               Mua thêm {formatCurrency(c.missingAmount)} đ để sử dụng mã này
                             </div>
                           ) : (
-                            <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b" }}>
+                            <div className="ck-addon-desc" style={{ fontSize: 12, fontWeight: 700 }}>
                               {c.statusLabel}
                             </div>
                           )}
