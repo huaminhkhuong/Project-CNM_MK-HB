@@ -1013,7 +1013,7 @@ function classifyAiQuestion(message) {
   // 1. Câu hỏi hỏi về công nghệ tối tân / mạnh nhất / mới nhất / hiện đại nhất / kiến trúc / flagship / tốt nhất
   const isSuperlativeOrModern =
     /(hien dai|tien tien|toi tan|manh|cao cap|moi|tot|nhanh|xin|khung|dinh|khoe|dat|dang mua|re|vip)\s*nhat\b/.test(text) ||
-    /(toi tan|manh nhat|khung nhat|dinh nhat|cao cap nhat|moi nhat|tot nhat|nhanh nhat|hien dai nhat|tien tien nhat|xin nhat|khoe nhat|dat nhat|dang mua nhat|flagship|top 1|top\s*\d+|the he moi|doi moi|doi moi nhat|gen may|dung dau|dung top|trum|so 1|kien truc|zen \d+|arrow lake|raptor lake|alder lake|lunar lake|blackwell|lovelace)/.test(text) ||
+    /(toi tan|manh nhat|khung nhat|dinh nhat|cao cap nhat|moi nhat|tot nhat|nhanh nhat|hien dai nhat|tien tien nhat|xin nhat|khoe nhat|dat nhat|dang mua nhat|flagship|top 1|top\s*\d+|the he moi|doi moi|doi moi nhat|gen may|dung dau|dung top|trum|so 1|kien truc|\bzen\s+\d+|arrow lake|raptor lake|alder lake|lunar lake|blackwell|lovelace)/.test(text) ||
     /(loai nao|dong nao|con nao|cai nao|chip nao|cpu nao|vga nao|card nao|o nao|ram nao|main nao).*(tot|manh|moi|hien dai|toi tan|khung|on|khoe|ngon|chuan|phu hop|chat luong)/.test(text) ||
     /(hien dai|toi tan|flagship|the he moi|kien truc moi)/.test(text);
 
@@ -1021,7 +1021,34 @@ function classifyAiQuestion(message) {
     return "tech_recommendation";
   }
 
-  // 2. Nhu cầu Build PC / Cấu hình máy theo game hoặc ngân sách
+  // 2. Ưu tiên câu hỏi kiến thức phần cứng, so sánh chuẩn công nghệ (DDR4 vs DDR5, NVMe vs SATA...)
+  //    và câu hỏi tư vấn riêng 1 loại linh kiện (tránh bị nhánh pc_build cướp khi câu có nhắc ngữ cảnh "cho bộ PC 20 triệu")
+  const isExplicitFullBuildRequest =
+    /(build\s*pc|build\s*cau\s*hinh|lap\s*pc|rap\s*pc|len\s*cau\s*hinh|goi\s*y\s*cau\s*hinh|tu\s*van\s*cau\s*hinh|dung\s*cau\s*hinh|de\s*xuat\s*cau\s*hinh|can\s*build|muon\s*build)/.test(text);
+
+  const isTechStandardOrConcept =
+    /(ddr4.*ddr5|ddr5.*ddr4|nvme.*sata|sata.*nvme|tan\s*khi.*aio|aio.*tan\s*khi|tan\s*khi.*tan\s*nuoc|tan\s*nuoc.*tan\s*khi|la\s*gi|khac\s*gi\s*nhau|khac\s*nhau\s*the\s*nao|hoat\s*dong\s*nhu\s*the\s*nao|cpu\s*la\s*gi|ssd\s*nvme\s*la\s*gi|ram\s*la\s*gi)/.test(text);
+
+  if (isTechStandardOrConcept && !isExplicitFullBuildRequest) {
+    return "general_knowledge";
+  }
+
+  // So sánh đối đầu cụ thể (A vs B, so sánh X và Y)
+  if (/(so\s*sanh|chon\s*giua|\bvs\.?\b|versus)/.test(text) && !isExplicitFullBuildRequest) {
+    return "comparison";
+  }
+
+  // Hỏi tư vấn / lựa chọn 1 linh kiện cụ thể trong ngữ cảnh bộ PC (VD: "Tư vấn RAM ... cho bộ PC 20 triệu", "Nên chọn nguồn 650W hay 750W cho dàn PC...")
+  const hasSingleComponentFocus =
+    /(tu\s*van\s*(ram|cpu|vga|gpu|card|ssd|hdd|o\s*cung|psu|nguon|main|mainboard|bo\s*mach|tan\s*nhiet|tan\s*khi|aio|case|vo\s*case))/.test(text) ||
+    (/\b(ram|ddr4|ddr5|cpu|vga|gpu|card\s*man\s*hinh|ssd|nvme|psu|nguon|mainboard|bo\s*mach|tan\s*nhiet|tan\s*khi|aio)\b/.test(text) &&
+      /(hay\b|co\s*nen|nen\s*chon|nen\s*dung|nen\s*mua|hay\s*nen|nen\s*nang\s*cap|co\s*can|co\s*du|co\s*phu\s*hop)/.test(text));
+
+  if (hasSingleComponentFocus && !isExplicitFullBuildRequest) {
+    return "general_knowledge";
+  }
+
+  // 3. Nhu cầu Build PC / Cấu hình máy trọn bộ theo game hoặc ngân sách
   const isGameName = /(dota|lol|lien minh|cs2|csgo|valorant|genshin|pubg|fifa|fc online|fo4|gta|wukong|cyberpunk|roblox|minecraft|apex|free fire|warzone|elden ring)/.test(text);
   const isBuildIntent = /(build|cau hinh|lap pc|rap pc|may pc|bo pc|dan pc|muon choi|de choi|choi game|can build|tu van pc|muon mua pc)/.test(text);
   const isWorkload = /(gaming|render|ai|do hoa|van phong|hoc tap|code|lap trinh)/.test(text);
@@ -1035,11 +1062,8 @@ function classifyAiQuestion(message) {
     return "pc_build";
   }
 
-  // 3. So sánh đối đầu
-  if (/(so sanh|chon giua|vs|versus)/.test(text)) return "comparison";
-
-  // 4. Kiến thức công nghệ & tư vấn lựa chọn linh kiện
-  if (/(ddr4.*ddr5|ddr5.*ddr4|la gi|khac gi nhau|khac nhau the nao|hoat dong nhu the nao|cpu la gi|ssd nvme la gi|ram la gi|co nen|nen chon|nen dung|nen mua|hay nen|nen nang cap|co can|co phu hop)/.test(text)) {
+  // 4. Kiến thức công nghệ chung còn lại
+  if (/(co nen|nen chon|nen dung|nen mua|hay nen|nen nang cap|co can|co phu hop)/.test(text)) {
     return "general_knowledge";
   }
 
@@ -1765,8 +1789,13 @@ async function askDatabaseGroundedAdvisor(payload: AdvisorInput = {}) {
 
   let rawProducts = [];
   try {
+    // Không áp ngân sách tổng bộ PC (VD: "RAM DDR4 hay DDR5 cho bộ PC 20 triệu") làm trần lọc giá linh kiện đơn lẻ
+    const shouldApplyBudgetFilter =
+      intent !== "pc_build" &&
+      intent !== "general_knowledge" &&
+      intent !== "comparison";
     rawProducts = await fetchAiCatalogProducts({
-      budget: intent === "pc_build" ? null : budget,
+      budget: shouldApplyBudgetFilter ? budget : null,
       limit: 300,
       laptopOnly: intent === "laptop_advice",
       categoryKey: requested.categoryKey
@@ -1860,57 +1889,85 @@ Yêu cầu trả lời:
 
   // 2. KIẾN THỨC CÔNG NGHỆ CHUNG & LỰA CHỌN LINH KIỆN (DDR4 vs DDR5, CPU, SSD, VGA...)
   if (intent === "general_knowledge") {
-    response.actions = ["Đưa vào PC Builder", "So sánh linh kiện", "Tư vấn cấu hình"];
+    response.actions = ["So sánh linh kiện", "Đưa vào PC Builder", "Tư vấn cấu hình"];
 
     // Tìm kiếm các sản phẩm kho hàng liên quan đến các từ khóa công nghệ trong câu hỏi (ví dụ DDR4, DDR5, RAM, SSD...)
-    let candidatePool = products || [];
+    const inStockPool = (products || []).filter((p) => Number(p.stock ?? 1) > 0);
+    const seenNames = new Set<string>();
+    const dedupedPool = inStockPool.filter((p) => {
+      const key = normalizeVietnamese(p.name || "").replace(/\s+/g, " ").trim();
+      if (!key || seenNames.has(key)) return false;
+      seenNames.add(key);
+      return true;
+    });
+
     const normMsg = normalizeVietnamese(message);
-
-    if (/\b(ddr4|ddr5)\b/i.test(normMsg)) {
-      // Ưu tiên gom cả RAM DDR4 và DDR5 để so sánh thực tế
-      const ddr4Products = candidatePool.filter(p => /ddr4/i.test(p.name || "")).slice(0, 2);
-      const ddr5Products = candidatePool.filter(p => /ddr5/i.test(p.name || "")).slice(0, 2);
-      candidatePool = [...ddr4Products, ...ddr5Products];
-    }
-
+    const asksBothDdr = /\bddr4\b/i.test(normMsg) && /\bddr5\b/i.test(normMsg);
     let topMatched = [];
-    if (candidatePool.length > 0) {
-      topMatched = pickTopProducts(candidatePool, useCase, message, 2);
+
+    if (asksBothDdr) {
+      // Chọn cân bằng 2 kit DDR4 tiêu biểu + 2 kit DDR5 tiêu biểu (ưu tiên kit 16GB hợp lý cho Gaming/Đa nhiệm)
+      const rankRamKit = (p: any) => {
+        const nm = String(p.name || "").toUpperCase();
+        const price = Number(p.price || 0);
+        const is16Gb = /\b16\s*GB\b/i.test(nm) && !/2\s*x\s*16/i.test(nm);
+        const is32Gb = /\b32\s*GB\b/i.test(nm);
+        const capBonus = is16Gb ? 0 : is32Gb ? 1 : 2;
+        return capBonus * 1_000_000_000 + price;
+      };
+      const ddr4Picked = dedupedPool
+        .filter((p) => /\bddr4\b/i.test(p.name || ""))
+        .sort((a, b) => rankRamKit(a) - rankRamKit(b))
+        .slice(0, 2);
+      const ddr5Picked = dedupedPool
+        .filter((p) => /\bddr5\b/i.test(p.name || ""))
+        .sort((a, b) => rankRamKit(a) - rankRamKit(b))
+        .slice(0, 2);
+      topMatched = [...ddr4Picked, ...ddr5Picked];
+    } else if (/\b(ddr4|ddr5)\b/i.test(normMsg)) {
+      const wantDdr5 = /\bddr5\b/i.test(normMsg);
+      const filtered = dedupedPool.filter((p) => (wantDdr5 ? /\bddr5\b/i : /\bddr4\b/i).test(p.name || ""));
+      topMatched = pickTopProducts(filtered.length > 0 ? filtered : dedupedPool, useCase, message, 3);
+    } else if (dedupedPool.length > 0) {
+      topMatched = pickTopProducts(dedupedPool, useCase, message, 3);
     }
 
-    const productContext = topMatched.length > 0
+    const cardLimit = asksBothDdr ? 4 : 3;
+    const selectedCards = topMatched.slice(0, cardLimit);
+
+    const productContext = selectedCards.length > 0
       ? `\n\nDanh sách sản phẩm thực tế đang có sẵn trong kho PC Mall liên quan:\n` +
-        topMatched.map(p => `- [SKU: ${p.sku || p.skuId}] ${p.name} (Giá: ${Number(p.price).toLocaleString("vi-VN")}đ, tồn kho: ${p.stock})`).join("\n")
+        selectedCards.map(p => `- [SKU: ${p.sku || p.skuId}] ${p.name} (Giá: ${Number(p.price).toLocaleString("vi-VN")}đ, tồn kho: ${p.stock})`).join("\n")
       : "";
+
+    const focusedInstructions = `
+Yêu cầu trả lời bắt buộc:
+- Tập trung TRỰC TIẾP vào câu hỏi của khách hàng (so sánh kỹ thuật, chi phí thực tế, hiệu năng/giá theo đúng bối cảnh ngân sách khách nêu).
+- KHÔNG tự ý dựng nguyên danh sách cấu hình 8 linh kiện PC (CPU, Case, PSU, Tản nhiệt...) khi khách chỉ hỏi tư vấn riêng về 1 linh kiện/chuẩn công nghệ. Cuối câu trả lời có thể mở lời hỏi khách có muốn dựng trọn bộ cấu hình theo lựa chọn đó không.
+- BẮT BUỘC ƯU TIÊN SẢN PHẨM THẬT: Dẫn chiếu cụ thể các mã sản phẩm phù hợp đang sẵn hàng trong danh sách kho PC Mall phía trên (kèm Tên, Giá bán thực tế) để khách đối chiếu trực tiếp.
+- QUY TẮC TRUNG THỰC: Tuyệt đối không bịa đặt tên sản phẩm, mã SKU hay mức giá không có trong danh sách.
+- Định dạng Markdown gọn gàng, dễ đọc (bullet points hoặc bảng so sánh ngắn, in đậm điểm mấu chốt).`;
 
     try {
       const promptToLlm = (ragData && ragData.grounded_system_prompt)
-        ? `${ragData.grounded_system_prompt}\n\nKhách hàng hỏi: "${message}"\n${productContext}`
-        : `${effectiveSystemPrompt}
-Khách hàng đang hỏi chuyên gia phần cứng PC Mall câu hỏi kiến thức/so sánh linh kiện: "${message}".
-${productContext}
-
-Yêu cầu trả lời:
-- Giải thích chi tiết, khách quan, súc tích và dễ hiểu cho người dùng Việt Nam (xung nhịp, băng thông, socket/khe cắm, chi phí đầu tư).
-- BẮT BUỘC ƯU TIÊN SẢN PHẨM THẬT: Nếu có sản phẩm trong danh sách kho PC Mall phía trên phù hợp, hãy ưu tiên giới thiệu cụ thể các mã sản phẩm này (kèm Tên, Giá bán và SKU).
-- QUY TẮC TRUNG THỰC: Không tự bịa đặt sản phẩm hoặc giá cả không có thật. Nếu kho chưa có mã sản phẩm khách hỏi, hãy giải thích công nghệ và gợi ý linh kiện thay thế đang có sẵn trong kho.
-- Định dạng Markdown rõ ràng, bullet points, bảng biểu hoặc in đậm điểm cốt lõi.`;
+        ? `${ragData.grounded_system_prompt}\n\nKhách hàng hỏi: "${message}"\n${productContext}\n${focusedInstructions}`
+        : `${effectiveSystemPrompt}\nKhách hàng đang hỏi chuyên gia phần cứng PC Mall câu hỏi tư vấn/so sánh linh kiện: "${message}".\n${productContext}\n${focusedInstructions}`;
 
       const llmRes = await createResponsesRequest(promptToLlm, message, llmGenOptions);
       if (llmRes && llmRes.output_text) {
         response.reply = llmRes.output_text;
-        response.products = buildProductCardPayload(topMatched.slice(0, 2));
+        response.products = buildProductCardPayload(selectedCards);
         return response;
       }
     } catch (err: any) {
       console.warn("[AI Service] LLM general_knowledge error, fallback to local:", err.message);
     }
 
-    const stockLines = topMatched.length > 0
-      ? `\n\n**📦 Sản phẩm thực tế sẵn hàng tại PC Mall:**\n` + topMatched.slice(0, 2).map(formatProductLine).join("\n")
+    const stockLines = selectedCards.length > 0
+      ? `\n\n**📦 Sản phẩm thực tế sẵn hàng tại PC Mall:**\n` + selectedCards.map(formatProductLine).join("\n")
       : "";
     response.reply = `${generalKnowledgeReply(message)}${stockLines}`;
-    response.products = buildProductCardPayload(topMatched.slice(0, 2));
+    response.products = buildProductCardPayload(selectedCards);
     return response;
   }
 
@@ -2396,6 +2453,7 @@ async function askBuildAdvisor(userId, buildId, payload: AdvisorInput = {}) {
 
 export {
   PC_MALL_SALES_SYSTEM_PROMPT,
+  classifyAiQuestion,
   askDatabaseGroundedAdvisor as askTechnicalAdvisor,
   askBuildAdvisor,
   saveUserAiChat,
