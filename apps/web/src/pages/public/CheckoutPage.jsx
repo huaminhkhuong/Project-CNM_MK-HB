@@ -111,8 +111,27 @@ const STORAGE_KEYS = {
   paymentMethod: "checkout_payment_method",
   note: "checkout_note",
   addressDraft: "checkout_address_draft_v2",
-  directDraft: "checkout_direct_draft_v1"
+  directDraft: "checkout_direct_draft_v1",
+  lastCreatedOrderId: "checkout_last_created_order_id"
 };
+
+function localizeCheckoutApiError(rawMessage) {
+  const text = String(rawMessage || "").trim();
+  const lower = text.toLowerCase();
+  if (!text) {
+    return "Đặt hàng thất bại. Vui lòng kiểm tra lại thông tin và thử lại.";
+  }
+  if (lower.includes("cart is empty")) {
+    return "Giỏ hàng đã được tạo thành đơn hàng trước đó hoặc hiện đang trống. Bạn có thể vào mục Đơn hàng để thanh toán lại hoặc đổi sang COD / VietQR.";
+  }
+  if (lower.includes("insufficient stock")) {
+    return "Một số linh kiện trong giỏ vừa thay đổi tồn kho và không đủ số lượng. Vui lòng kiểm tra lại giỏ hàng.";
+  }
+  if (lower.includes("shipping address not found")) {
+    return "Địa chỉ nhận hàng không còn tồn tại. Vui lòng chọn hoặc thêm địa chỉ giao hàng mới.";
+  }
+  return text;
+}
 
 const PAYMENT_METHODS = [
   {
@@ -283,6 +302,8 @@ export function CheckoutPage() {
   const [loading, setLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [showOrdersShortcut, setShowOrdersShortcut] = useState(false);
+  const [recentOrderId, setRecentOrderId] = useState(() => sessionStorage.getItem(STORAGE_KEYS.lastCreatedOrderId) || "");
   const [toast, setToast] = useState({ type: "", message: "" });
   const idempotencyKeyRef = useRef({ fingerprint: "", key: "" });
 
@@ -401,7 +422,12 @@ export function CheckoutPage() {
           });
         } else {
           const cartRes = await getCart();
-          setCart(cartRes?.data || cartRes);
+          const loadedCart = cartRes?.data || cartRes;
+          setCart(loadedCart);
+          if ((loadedCart?.items || []).length > 0) {
+            sessionStorage.removeItem(STORAGE_KEYS.lastCreatedOrderId);
+            setRecentOrderId("");
+          }
         }
 
         setAddresses(addrData);
@@ -419,6 +445,31 @@ export function CheckoutPage() {
     }
 
     initCheckout();
+  }, [isAuthenticated, directCheckoutDraft]);
+
+  // Re-sync live cart if user returns via Browser Back (BFCache) from VNPay / external gateway
+  useEffect(() => {
+    if (!isAuthenticated || directCheckoutDraft?.items?.length) return undefined;
+
+    async function handlePageShow(event) {
+      const navEntry = performance.getEntriesByType?.("navigation")?.[0];
+      const isBackForward = Boolean(event?.persisted || navEntry?.type === "back_forward");
+      if (!isBackForward) return;
+
+      try {
+        const [cartRes] = await Promise.all([getCart(), refreshCart().catch(() => {})]);
+        const latestCart = cartRes?.data || cartRes;
+        setCart(latestCart);
+        setRecentOrderId(sessionStorage.getItem(STORAGE_KEYS.lastCreatedOrderId) || "");
+        setErrorMessage("");
+        setShowOrdersShortcut(false);
+      } catch {
+        // Silent fallback; user can still refresh manually
+      }
+    }
+
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
   }, [isAuthenticated, directCheckoutDraft]);
 
   const items = useMemo(() => cart?.items || [], [cart]);
@@ -749,6 +800,11 @@ export function CheckoutPage() {
 
       const order = response?.data?.data || response?.data || response;
 
+      if (order?.id) {
+        sessionStorage.setItem(STORAGE_KEYS.lastCreatedOrderId, String(order.id));
+        setRecentOrderId(String(order.id));
+      }
+
       await refreshCart().catch(() => {});
 
       localStorage.removeItem(STORAGE_KEYS.addressId);
@@ -756,6 +812,7 @@ export function CheckoutPage() {
       localStorage.removeItem(STORAGE_KEYS.addressDraft);
       sessionStorage.removeItem(STORAGE_KEYS.directDraft);
       setDirectCheckoutDraft(null);
+      setCart({ items: [], totalAmount: 0, totalItems: 0 });
 
       if (formValues.paymentMethod === "VNPAY") {
         try {
@@ -792,8 +849,17 @@ export function CheckoutPage() {
         state: { createdOrderId: order.id, paymentMethod: formValues.paymentMethod }
       });
     } catch (error) {
-      const errMsg = error?.response?.data?.message || error?.message || "Đặt hàng thất bại. Vui lòng kiểm tra lại và thử lại.";
-      setErrorMessage(errMsg);
+      const rawMsg = error?.response?.data?.message || error?.message || "";
+      const isCartEmpty = String(rawMsg).toLowerCase().includes("cart is empty");
+      setShowOrdersShortcut(isCartEmpty);
+      setErrorMessage(localizeCheckoutApiError(rawMsg));
+      if (isCartEmpty) {
+        Promise.all([getCart(), refreshCart().catch(() => {})])
+          .then(([cartRes]) => {
+            if (cartRes) setCart(cartRes?.data || cartRes);
+          })
+          .catch(() => {});
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -842,14 +908,47 @@ export function CheckoutPage() {
   if (items.length === 0) {
     return (
       <div style={{ minHeight: "58vh", display: "grid", placeItems: "center", padding: 20 }}>
-        <div className="ck-card" style={{ maxWidth: 460, width: "100%", padding: 36, textAlign: "center", display: "grid", gap: 14 }}>
-          <h2 style={{ margin: 0, fontSize: 24, fontWeight: 900 }}>Giỏ hàng của bạn đang trống</h2>
-          <p style={{ margin: 0, color: "#64748b", fontSize: 14.5 }}>
-            Hãy chọn thêm linh kiện hoặc cấu hình PC yêu thích trước khi thanh toán.
-          </p>
-          <Link to="/products" className="ck-submit-btn" style={{ textDecoration: "none" }}>
-            Khám phá sản phẩm
-          </Link>
+        <div className="ck-card" style={{ maxWidth: 480, width: "100%", padding: 36, textAlign: "center", display: "grid", gap: 14 }}>
+          {recentOrderId ? (
+            <>
+              <div style={{ fontSize: 40, lineHeight: 1 }}>🧾</div>
+              <h2 className="ck-card-title" style={{ justifyContent: "center", fontSize: 22 }}>
+                Đơn hàng #{recentOrderId} đã được khởi tạo
+              </h2>
+              <p className="ck-addon-desc" style={{ margin: 0, fontSize: 14, lineHeight: 1.6 }}>
+                Giỏ hàng trước đó của bạn đã được chuyển thành <strong>Đơn hàng #{recentOrderId}</strong>. Bạn có thể vào chi tiết đơn hàng để thanh toán lại VNPay hoặc đổi nhanh sang VietQR / COD mà không cần đặt lại.
+              </p>
+              <Link
+                to={routeConfig.public.orderDetail.replace(":orderId", String(recentOrderId))}
+                className="ck-submit-btn"
+                style={{ textDecoration: "none", marginTop: 4 }}
+              >
+                Xem &amp; thanh toán đơn #{recentOrderId}
+              </Link>
+              <Link
+                to="/products"
+                className="ck-btn-link"
+                style={{ textDecoration: "none", justifyContent: "center" }}
+              >
+                Tiếp tục mua sắm linh kiện
+              </Link>
+            </>
+          ) : (
+            <>
+              <h2 className="ck-card-title" style={{ justifyContent: "center", fontSize: 24 }}>
+                Giỏ hàng của bạn đang trống
+              </h2>
+              <p className="ck-addon-desc" style={{ margin: 0, fontSize: 14.5 }}>
+                Hãy chọn thêm linh kiện hoặc cấu hình PC yêu thích trước khi thanh toán.
+              </p>
+              <Link to="/products" className="ck-submit-btn" style={{ textDecoration: "none" }}>
+                Khám phá sản phẩm
+              </Link>
+              <Link to="/orders" className="ck-btn-link" style={{ textDecoration: "none", justifyContent: "center" }}>
+                Xem Đơn hàng của tôi
+              </Link>
+            </>
+          )}
         </div>
       </div>
     );
@@ -1612,7 +1711,19 @@ export function CheckoutPage() {
                 </div>
               </div>
 
-              {errorMessage ? <div className="ck-error-banner">{errorMessage}</div> : null}
+              {errorMessage ? (
+                <div className="ck-error-banner" style={{ display: "grid", gap: 8 }}>
+                  <span>{errorMessage}</span>
+                  {showOrdersShortcut ? (
+                    <Link
+                      to={recentOrderId ? routeConfig.public.orderDetail.replace(":orderId", String(recentOrderId)) : "/orders"}
+                      style={{ color: "inherit", fontWeight: 900, textDecoration: "underline" }}
+                    >
+                      → {recentOrderId ? `Mở đơn hàng #${recentOrderId} để đổi thanh toán` : "Xem Đơn hàng của tôi"}
+                    </Link>
+                  ) : null}
+                </div>
+              ) : null}
 
               <button
                 type="button"
