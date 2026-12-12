@@ -130,10 +130,10 @@ export function ProfilePage() {
 
   const memberSince = profile?.createdAt || profile?.created_at || authState?.user?.createdAt;
   const memberLevel = useMemo(() => {
-    if (orders.length >= 20) return "Diamond";
-    if (orders.length >= 10) return "Gold";
-    if (orders.length >= 4) return "Silver";
-    return "Member";
+    if (orders.length >= 20) return "Kim cương";
+    if (orders.length >= 10) return "Vàng";
+    if (orders.length >= 4) return "Bạc";
+    return "Thành viên";
   }, [orders.length]);
   const strength = useMemo(() => getPasswordStrength(passwordForm.newPassword), [passwordForm.newPassword]);
   const defaultAddress = useMemo(
@@ -246,37 +246,66 @@ export function ProfilePage() {
   return (
     <div className="profile-page">
       <style>{`
-        .profile-page { min-height: 100vh; padding: 32px 20px 80px; background: radial-gradient(circle at 0% 0%, rgba(37,99,235,0.08), transparent 40%), #f8fafc; }
-        .profile-shell { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 22px; align-items: start; }
+        .profile-page { min-height: 100vh; padding: 32px 20px 80px; background: radial-gradient(circle at 0% 0%, rgba(37,99,235,0.08), transparent 40%), #f8fafc; color: #0f172a; }
+        .profile-shell { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 22px; align-items: start; }
         .profile-sidebar, .profile-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 24px; box-shadow: 0 18px 48px rgba(15,23,42,0.06); }
-        .profile-sidebar { position: sticky; top: 20px; overflow: hidden; }
+        .profile-sidebar { position: sticky; top: 112px; overflow: hidden; }
         .profile-sidebar-head { padding: 24px; background: linear-gradient(135deg, #0f172a, #1d4ed8); color: #fff; display: grid; justify-items: center; text-align: center; gap: 10px; }
         .profile-avatar { width: 76px; height: 76px; border-radius: 24px; display: grid; place-items: center; background: linear-gradient(135deg, #60a5fa, #22c55e); color: #fff; font-size: 24px; font-weight: 950; box-shadow: 0 14px 30px rgba(15,23,42,0.22); }
         .profile-menu { padding: 12px; display: grid; gap: 6px; }
         .profile-menu a, .profile-menu button { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 14px; border: none; background: transparent; color: #334155; font-weight: 850; text-decoration: none; cursor: pointer; transition: 0.18s ease; width: 100%; text-align: left; }
         .profile-menu a:hover, .profile-menu button:hover, .profile-menu .active { background: #eff6ff; color: #1d4ed8; transform: translateX(3px); }
-        .profile-content { display: grid; gap: 22px; }
+        .profile-content { display: grid; gap: 22px; min-width: 0; }
         .profile-hero { padding: 28px; border-radius: 26px; background: linear-gradient(135deg, #0f172a, #1e40af); color: #fff; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: center; }
         .profile-hero-avatar { width: 104px; height: 104px; border-radius: 30px; display: grid; place-items: center; background: linear-gradient(135deg, #60a5fa, #14b8a6); font-size: 34px; font-weight: 950; }
         .profile-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
         .profile-stat { padding: 14px; border-radius: 16px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.14); }
-        .profile-card { padding: 24px; }
+        .profile-card { padding: 24px; min-width: 0; }
         .profile-section-title { margin: 0 0 16px; font-size: 22px; color: #0f172a; letter-spacing: -0.02em; }
         .profile-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
         .profile-field { display: grid; gap: 8px; color: #475569; font-weight: 850; font-size: 13px; }
         .profile-input, .profile-select { width: 100%; height: 46px; border-radius: 14px; border: 1px solid #dbe4ef; background: #f8fafc; padding: 0 13px; color: #0f172a; font-weight: 700; box-sizing: border-box; outline: none; }
         .profile-input:focus, .profile-select:focus { background: #fff; border-color: #2563eb; box-shadow: 0 0 0 4px rgba(37,99,235,0.1); }
+        .profile-input:disabled { opacity: 0.78; cursor: not-allowed; }
         .profile-password-wrap { position: relative; }
+        .profile-password-wrap .profile-input { padding-right: 68px; }
         .profile-password-wrap button { position: absolute; top: 6px; right: 6px; height: 34px; border: none; border-radius: 10px; background: #e2e8f0; color: #334155; font-weight: 900; cursor: pointer; padding: 0 10px; }
-        .profile-primary-btn { height: 46px; display: inline-flex; align-items: center; justify-content: center; border-radius: 14px; border: none; background: linear-gradient(135deg, #2563eb, #1e40af); color: #fff; font-weight: 950; padding: 0 16px; text-decoration: none; cursor: pointer; }
-        .profile-secondary-btn { height: 40px; border-radius: 12px; border: 1px solid #dbe4ef; background: #fff; color: #334155; font-weight: 850; padding: 0 12px; cursor: pointer; }
+        .profile-primary-btn { height: 46px; display: inline-flex; align-items: center; justify-content: center; border-radius: 14px; border: none; background: linear-gradient(135deg, #2563eb, #1e40af); color: #fff; font-weight: 950; padding: 0 18px; text-decoration: none; cursor: pointer; }
+        .profile-primary-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+        .profile-secondary-btn { height: 40px; border-radius: 12px; border: 1px solid #dbe4ef; background: #fff; color: #334155; font-weight: 850; padding: 0 14px; cursor: pointer; }
+        .profile-muted { color: #64748b; }
+        .profile-address-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 0.9fr); gap: 18px; align-items: start; }
         .profile-address-list { display: grid; gap: 12px; }
-        .profile-address { padding: 15px; border-radius: 16px; border: 1px solid #edf2f7; background: #fff; transition: 0.18s ease; }
+        .profile-address { padding: 16px; border-radius: 16px; border: 1px solid #e2e8f0; background: #f8fafc; transition: 0.18s ease; }
         .profile-address:hover { transform: translateY(-2px); box-shadow: 0 12px 28px rgba(15,23,42,0.06); }
+        .profile-address-form-box { padding: 18px; border-radius: 18px; border: 1px dashed #cbd5e1; background: #f8fafc; display: grid; gap: 10px; }
+        .profile-address-form-title { margin: 0 0 2px; font-size: 15px; font-weight: 900; color: #0f172a; }
+        .profile-address-form-sub { margin: 0 0 6px; font-size: 12.5px; color: #64748b; }
         .profile-toast { position: fixed; right: 24px; bottom: 24px; z-index: 40; padding: 14px 16px; border-radius: 16px; font-weight: 900; box-shadow: 0 18px 48px rgba(15,23,42,0.16); }
         .profile-toast.success { background: #ecfdf5; color: #047857; border: 1px solid #bbf7d0; }
         .profile-toast.error { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
-        @media (max-width: 980px) { .profile-shell { grid-template-columns: 1fr; } .profile-sidebar { position: static; } .profile-menu { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+        [data-theme="dark"] .profile-page { background: radial-gradient(circle at 0% 0%, rgba(37,99,235,0.14), transparent 40%), #0b1120; color: #f8fafc; }
+        [data-theme="dark"] .profile-sidebar,
+        [data-theme="dark"] .profile-card { background: #1e293b; border-color: #334155; box-shadow: 0 18px 48px rgba(0,0,0,0.35); }
+        [data-theme="dark"] .profile-section-title,
+        [data-theme="dark"] .profile-address-form-title { color: #f8fafc; }
+        [data-theme="dark"] .profile-field { color: #cbd5e1; }
+        [data-theme="dark"] .profile-muted,
+        [data-theme="dark"] .profile-address-form-sub { color: #94a3b8; }
+        [data-theme="dark"] .profile-input,
+        [data-theme="dark"] .profile-select { background: #0f172a; border-color: #334155; color: #f8fafc; }
+        [data-theme="dark"] .profile-input:focus,
+        [data-theme="dark"] .profile-select:focus { background: #0f172a; border-color: #60a5fa; }
+        [data-theme="dark"] .profile-password-wrap button { background: #334155; color: #e2e8f0; }
+        [data-theme="dark"] .profile-menu a,
+        [data-theme="dark"] .profile-menu button { color: #cbd5e1; }
+        [data-theme="dark"] .profile-menu a:hover,
+        [data-theme="dark"] .profile-menu button:hover,
+        [data-theme="dark"] .profile-menu .active { background: rgba(59,130,246,0.18); color: #93c5fd; }
+        [data-theme="dark"] .profile-address,
+        [data-theme="dark"] .profile-address-form-box { background: #0f172a; border-color: #334155; }
+        [data-theme="dark"] .profile-secondary-btn { background: #1e293b; border-color: #475569; color: #e2e8f0; }
+        @media (max-width: 980px) { .profile-shell, .profile-address-layout { grid-template-columns: 1fr; } .profile-sidebar { position: static; } .profile-menu { grid-template-columns: repeat(2, minmax(0,1fr)); } }
         @media (max-width: 680px) { .profile-page { padding: 18px 12px 60px; } .profile-hero, .profile-form-grid { grid-template-columns: 1fr; } .profile-stats, .profile-menu { grid-template-columns: 1fr; } .profile-card { padding: 18px; } }
       `}</style>
 
@@ -287,8 +316,8 @@ export function ProfilePage() {
           <div className="profile-sidebar-head">
             <div className="profile-avatar">{getInitials(profile?.fullName, profile?.email)}</div>
             <div>
-              <div style={{ fontWeight: 950, fontSize: 18 }}>{profile?.fullName || "PC Mall Member"}</div>
-              <div style={{ color: "#bfdbfe", fontSize: 13 }}>Member since {formatDate(memberSince)}</div>
+              <div style={{ fontWeight: 950, fontSize: 18 }}>{profile?.fullName || "Thành viên PC Mall"}</div>
+              <div style={{ color: "#bfdbfe", fontSize: 13 }}>Thành viên từ {formatDate(memberSince)}</div>
             </div>
           </div>
           <nav className="profile-menu">
@@ -297,7 +326,7 @@ export function ProfilePage() {
             <a href="#addresses">Địa chỉ</a>
             <Link to="/checkout">Thanh toán</Link>
             <Link to="/warranties">Bảo hành</Link>
-            <Link to="/products">Wishlist</Link>
+            <Link to="/products">Khám phá linh kiện</Link>
             <button type="button" onClick={handleLogout}>Đăng xuất</button>
           </nav>
         </aside>
@@ -312,7 +341,7 @@ export function ProfilePage() {
                 <div>
                   <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                     <h1 style={{ margin: 0, fontSize: 34, letterSpacing: "-0.04em" }}>{profile?.fullName || "Tài khoản PC Mall"}</h1>
-                    <span style={{ padding: "5px 9px", borderRadius: 999, background: "#dcfce7", color: "#047857", fontSize: 12, fontWeight: 950 }}>Email verified</span>
+                    <span style={{ padding: "5px 10px", borderRadius: 999, background: "#dcfce7", color: "#047857", fontSize: 12, fontWeight: 950 }}>Đã xác thực Email</span>
                   </div>
                   <div style={{ color: "#cbd5e1", marginTop: 6 }}>{profile?.email}</div>
                   <div className="profile-stats">
@@ -331,7 +360,7 @@ export function ProfilePage() {
                   <label className="profile-field"><span>Số điện thoại</span><input className="profile-input" value={profileForm.phone} onChange={(event) => setProfileForm((prev) => ({ ...prev, phone: event.target.value }))} /></label>
                   <label className="profile-field"><span>Địa chỉ mặc định</span><select className="profile-select" value={profileForm.defaultAddressId} onChange={(event) => setProfileForm((prev) => ({ ...prev, defaultAddressId: event.target.value }))}><option value="">Chưa chọn</option>{(profile?.addresses || []).map((address) => <option key={address.id} value={address.id}>{address.addressLine || address.province || `Địa chỉ #${address.id}`}</option>)}</select></label>
                   <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-                    <div style={{ color: "#64748b", fontSize: 14 }}>Địa chỉ mặc định: <strong>{defaultAddress ? [defaultAddress.addressLine, defaultAddress.ward, defaultAddress.district, defaultAddress.province].filter(Boolean).join(", ") : "Chưa cập nhật"}</strong></div>
+                    <div className="profile-muted" style={{ fontSize: 14 }}>Địa chỉ mặc định: <strong style={{ color: "inherit" }}>{defaultAddress ? [defaultAddress.addressLine, defaultAddress.ward, defaultAddress.district, defaultAddress.province].filter(Boolean).join(", ") : "Chưa cập nhật"}</strong></div>
                     <button className="profile-primary-btn" type="submit" disabled={submitting}>{submitting ? "Đang lưu..." : "Lưu hồ sơ"}</button>
                   </div>
                 </form>
@@ -340,10 +369,10 @@ export function ProfilePage() {
               <section className="profile-card">
                 <h2 className="profile-section-title">Bảo mật tài khoản</h2>
                 <form onSubmit={handlePasswordSubmit} className="profile-form-grid">
-                  <PasswordInput label="Current password" value={passwordForm.currentPassword} visible={showPassword.current} onToggle={() => setShowPassword((prev) => ({ ...prev, current: !prev.current }))} onChange={(event) => setPasswordForm((prev) => ({ ...prev, currentPassword: event.target.value }))} placeholder="Mật khẩu hiện tại" />
-                  <PasswordInput label="New password" value={passwordForm.newPassword} visible={showPassword.next} onToggle={() => setShowPassword((prev) => ({ ...prev, next: !prev.next }))} onChange={(event) => setPasswordForm((prev) => ({ ...prev, newPassword: event.target.value }))} placeholder="Tối thiểu 8 ký tự" />
+                  <PasswordInput label="Mật khẩu hiện tại" value={passwordForm.currentPassword} visible={showPassword.current} onToggle={() => setShowPassword((prev) => ({ ...prev, current: !prev.current }))} onChange={(event) => setPasswordForm((prev) => ({ ...prev, currentPassword: event.target.value }))} placeholder="Nhập mật khẩu hiện tại" />
+                  <PasswordInput label="Mật khẩu mới" value={passwordForm.newPassword} visible={showPassword.next} onToggle={() => setShowPassword((prev) => ({ ...prev, next: !prev.next }))} onChange={(event) => setPasswordForm((prev) => ({ ...prev, newPassword: event.target.value }))} placeholder="Tối thiểu 8 ký tự" />
                   <div style={{ display: "grid", gap: 8 }}>
-                    <PasswordInput label="Confirm password" value={passwordForm.confirmPassword} visible={showPassword.confirm} onToggle={() => setShowPassword((prev) => ({ ...prev, confirm: !prev.confirm }))} onChange={(event) => setPasswordForm((prev) => ({ ...prev, confirmPassword: event.target.value }))} placeholder="Nhập lại mật khẩu mới" />
+                    <PasswordInput label="Xác nhận mật khẩu mới" value={passwordForm.confirmPassword} visible={showPassword.confirm} onToggle={() => setShowPassword((prev) => ({ ...prev, confirm: !prev.confirm }))} onChange={(event) => setPasswordForm((prev) => ({ ...prev, confirmPassword: event.target.value }))} placeholder="Nhập lại mật khẩu mới" />
                   </div>
                   <div style={{ display: "grid", gap: 8, alignSelf: "end" }}>
                     <div style={{ height: 8, borderRadius: 999, background: "#e2e8f0", overflow: "hidden" }}><div style={{ width: `${strength.percent}%`, height: "100%", background: strength.tone }} /></div>
@@ -355,31 +384,44 @@ export function ProfilePage() {
 
               <section id="addresses" className="profile-card">
                 <h2 className="profile-section-title">Địa chỉ giao hàng</h2>
-                <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(320px, 0.8fr)", gap: 18 }}>
+                <div className="profile-address-layout">
                   <div className="profile-address-list">
                     {(profile?.addresses || []).length > 0 ? (profile.addresses || []).map((address) => (
                       <article key={address.id} className="profile-address">
                         <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
                           <strong>{address.fullName || profile?.fullName || "Người nhận"}</strong>
-                          {String(profileForm.defaultAddressId) === String(address.id) ? <span style={{ color: "#047857", fontWeight: 900, fontSize: 12 }}>Mặc định</span> : null}
+                          {String(profileForm.defaultAddressId) === String(address.id) ? <span style={{ color: "#10b981", fontWeight: 900, fontSize: 12 }}>✓ Mặc định</span> : null}
                         </div>
-                        <div style={{ color: "#64748b", marginTop: 6 }}>{[address.addressLine, address.ward, address.district, address.province].filter(Boolean).join(", ") || "Chưa có địa chỉ đầy đủ"}</div>
-                        <div style={{ color: "#64748b", fontSize: 13, marginTop: 4 }}>{address.phone || "Chưa có số điện thoại"}</div>
+                        <div className="profile-muted" style={{ marginTop: 6, lineHeight: 1.45 }}>{[address.addressLine, address.ward, address.district, address.province].filter(Boolean).join(", ") || "Chưa có địa chỉ đầy đủ"}</div>
+                        <div className="profile-muted" style={{ fontSize: 13, marginTop: 4 }}>📞 {address.phone || "Chưa có số điện thoại"}</div>
                         <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-                          <button type="button" className="profile-secondary-btn" onClick={() => setAddressForm(createAddressFormState(address))}>Chỉnh sửa</button>
-                          <button type="button" className="profile-secondary-btn" onClick={() => handleDeleteAddress(address.id)} style={{ color: "#b91c1c" }}>Xóa</button>
+                          <button type="button" className="profile-secondary-btn" onClick={() => setAddressForm(createAddressFormState(address))}>✏️ Chỉnh sửa</button>
+                          <button type="button" className="profile-secondary-btn" onClick={() => handleDeleteAddress(address.id)} style={{ color: "#ef4444" }}>Xóa</button>
                         </div>
                       </article>
-                    )) : <div style={{ color: "#64748b" }}>Bạn chưa có địa chỉ nào được lưu.</div>}
+                    )) : <div className="profile-muted">Bạn chưa có địa chỉ nào được lưu.</div>}
                   </div>
-                  <form onSubmit={handleAddressSubmit} style={{ display: "grid", gap: 10 }}>
+                  <form onSubmit={handleAddressSubmit} className="profile-address-form-box">
+                    <h3 className="profile-address-form-title">
+                      {addressForm.id ? "✏️ Chỉnh sửa địa chỉ đã lưu" : "➕ Thêm địa chỉ giao hàng mới"}
+                    </h3>
+                    <p className="profile-address-form-sub">
+                      {addressForm.id
+                        ? "Chỉnh sửa các thông tin bên dưới rồi bấm Lưu địa chỉ."
+                        : "Điền thông tin để lưu thêm địa chỉ nhận hàng khác (hoặc bấm Chỉnh sửa ở thẻ bên trái)."}
+                    </p>
                     <input className="profile-input" value={addressForm.fullName} onChange={(event) => setAddressForm((prev) => ({ ...prev, fullName: event.target.value }))} placeholder="Họ tên người nhận" />
                     <input className="profile-input" value={addressForm.phone} onChange={(event) => setAddressForm((prev) => ({ ...prev, phone: event.target.value }))} placeholder="Số điện thoại" />
-                    <input className="profile-input" value={addressForm.addressLine} onChange={(event) => setAddressForm((prev) => ({ ...prev, addressLine: event.target.value }))} placeholder="Số nhà, đường..." />
+                    <input className="profile-input" value={addressForm.addressLine} onChange={(event) => setAddressForm((prev) => ({ ...prev, addressLine: event.target.value }))} placeholder="Số nhà, tên đường..." />
                     <input className="profile-input" value={addressForm.ward} onChange={(event) => setAddressForm((prev) => ({ ...prev, ward: event.target.value }))} placeholder="Phường / Xã" />
                     <input className="profile-input" value={addressForm.district} onChange={(event) => setAddressForm((prev) => ({ ...prev, district: event.target.value }))} placeholder="Quận / Huyện" />
                     <input className="profile-input" value={addressForm.province} onChange={(event) => setAddressForm((prev) => ({ ...prev, province: event.target.value }))} placeholder="Tỉnh / Thành phố" />
-                    <button type="submit" className="profile-primary-btn" disabled={submitting}>{addressForm.id ? "Lưu địa chỉ" : "Thêm địa chỉ"}</button>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button type="submit" className="profile-primary-btn" style={{ flex: 1 }} disabled={submitting}>{addressForm.id ? "Lưu địa chỉ" : "Thêm địa chỉ"}</button>
+                      {addressForm.id ? (
+                        <button type="button" className="profile-secondary-btn" onClick={() => setAddressForm(createAddressFormState())}>Hủy</button>
+                      ) : null}
+                    </div>
                   </form>
                 </div>
               </section>
