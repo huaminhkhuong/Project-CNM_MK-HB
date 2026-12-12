@@ -1,10 +1,10 @@
 ﻿.admin-command-page {
-  max-width: 1440px;
+  max-width: 100%;
   margin: 0 auto;
-  padding: 24px;
+  padding: 0;
   display: grid;
-  gap: 20px;
-  background: #f5f7fb;
+  gap: 18px;
+  background: transparent;
   color: #0f172a;
 }
 
@@ -13,16 +13,16 @@
 }
 
 .admin-command-header {
-  min-height: 300px;
-  padding: 24px;
-  border-radius: 22px;
-  background: #0f1f3d;
+  min-height: 224px;
+  padding: 22px 24px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, #0b1529 0%, #0f1f3d 55%, #172554 100%);
   color: #ffffff;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 430px;
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 400px);
+  gap: 22px;
   align-items: stretch;
-  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 20px 46px -18px rgba(15, 23, 42, 0.3);
   overflow: visible;
 }
 
