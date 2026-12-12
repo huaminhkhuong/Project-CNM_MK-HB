@@ -202,10 +202,23 @@ _survey_model_lock = Lock()
 _survey_model_cooldowns: dict[str, float] = {}
 
 
-def select_survey_model():
+def _list_survey_gemini_models():
     primary = os.getenv("SURVEY_GEMINI_MODEL") or os.getenv("LLM_MODEL") or "gemini-3.5-flash-lite"
     alternate = os.getenv("SURVEY_GEMINI_ALTERNATE_MODEL") or os.getenv("LLM_FALLBACK_MODEL")
-    models = (primary, alternate) if alternate and alternate != primary else (primary,)
+    third = os.getenv("SURVEY_GEMINI_THIRD_MODEL")
+    models = []
+    for m in (primary, alternate, third):
+        if m and m not in models:
+            models.append(m)
+    return tuple(models)
+
+
+def _in_request_failover_enabled():
+    return os.getenv("AI_SURVEY_IN_REQUEST_FAILOVER", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def select_survey_model():
+    models = _list_survey_gemini_models()
     now = monotonic()
     with _survey_model_lock:
         for model in models:
@@ -277,39 +290,158 @@ def survey_response_schema(topics_by_domain, offered, needs_profile, candidate_c
     return {"anyOf": [invalid, valid]}
 
 
+def _call_single_gemini_survey(model, key, instruction, context, schema, read_timeout):
+    response = requests.post(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        headers={"x-goog-api-key": key},
+        json={"systemInstruction": {"parts": [{"text": instruction}]},
+              "contents": [{"parts": [{"text": json.dumps(context, ensure_ascii=False)}]}],
+              "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2,
+                                   "responseJsonSchema": schema, "maxOutputTokens": 4096}},
+        timeout=(1.0, read_timeout), allow_redirects=False,
+    )
+    response.raise_for_status()
+    parts = response.json()["candidates"][0]["content"]["parts"]
+    result = json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
+    return result if isinstance(result, dict) else None
+
+
+def _parse_json_object_text(raw_text):
+    if not isinstance(raw_text, str):
+        return None
+    cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE).strip()
+    data = json.loads(cleaned)
+    return data if isinstance(data, dict) else None
+
+
+def _call_groq_survey_fallback(instruction, context, read_timeout):
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not groq_key:
+        return None
+    groq_model = os.getenv("SURVEY_GROQ_MODEL", "").strip() or "qwen/qwen3.8-27b"
+    cooldown_key = f"groq:{groq_model}"
+    with _survey_model_lock:
+        if _survey_model_cooldowns.get(cooldown_key, 0) > monotonic():
+            return None
+    groq_system = (
+        instruction
+        + "\nBắt buộc trả duy nhất 1 JSON object hợp lệ (không thêm giải thích hay markdown). "
+        + "Mỗi câu hỏi trong mảng questions phải có đủ id, type, label và options với đúng toàn bộ mã value trong chu_de."
+    )
+    logger.warning("PC survey failing over from Gemini to Groq model=%s", groq_model)
+    response = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
+        json={
+            "model": groq_model,
+            "messages": [
+                {"role": "system", "content": groq_system},
+                {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0.2,
+            "max_tokens": 4096,
+        },
+        timeout=(1.5, read_timeout),
+        allow_redirects=False,
+    )
+    response.raise_for_status()
+    content = response.json()["choices"][0]["message"]["content"]
+    return _parse_json_object_text(content)
+
+
 def request_survey_model(instruction, context, schema):
     key = os.getenv("GEMINI_API_KEY") or os.getenv("LLM_API_KEY")
-    if not key:
+    if not key and not (_in_request_failover_enabled() and os.getenv("GROQ_API_KEY", "").strip()):
         return None
-    model = select_survey_model()
+
+    # Default single-attempt path (preserves existing unit test & cooldown contract)
+    if not _in_request_failover_enabled():
+        if not key:
+            return None
+        model = select_survey_model()
+        started = monotonic()
+        try:
+            result = _call_single_gemini_survey(model, key, instruction, context, schema, read_timeout=7.5)
+            if monotonic() - started >= 8.5:
+                raise SurveyTimeout()
+            return result
+        except requests.Timeout as exc:
+            raise SurveyTimeout() from exc
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+            status = exc.response.status_code if isinstance(exc, requests.HTTPError) and exc.response is not None else None
+            logger.info("PC survey model %s unavailable: %s (HTTP %s)", model, type(exc).__name__, status)
+            if status == 429:
+                raise SurveyRateLimited() from exc
+            if status == 503:
+                record_survey_overload(model, exc.response)
+                raise SurveyProviderOverloaded() from exc
+            return None
+
+    # Resilient production path: in-request Gemini multi-model + Groq cross-provider failover
     started = monotonic()
-    try:
-        response = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            headers={"x-goog-api-key": key},
-            json={"systemInstruction": {"parts": [{"text": instruction}]},
-                  "contents": [{"parts": [{"text": json.dumps(context, ensure_ascii=False)}]}],
-                  "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2,
-                                       "responseJsonSchema": schema, "maxOutputTokens": 4096}},
-            timeout=(1.0, 7.5), allow_redirects=False,
-        )
-        response.raise_for_status()
-        parts = response.json()["candidates"][0]["content"]["parts"]
-        result = json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
-        if monotonic() - started >= 8.5:
-            raise SurveyTimeout()
-        return result if isinstance(result, dict) else None
-    except requests.Timeout as exc:
-        raise SurveyTimeout() from exc
-    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
-        status = exc.response.status_code if isinstance(exc, requests.HTTPError) and exc.response is not None else None
-        logger.info("PC survey model %s unavailable: %s (HTTP %s)", model, type(exc).__name__, status)
-        if status == 429:
-            raise SurveyRateLimited() from exc
-        if status == 503:
-            record_survey_overload(model, exc.response)
-            raise SurveyProviderOverloaded() from exc
-        return None
+    deadline_s = 11.5
+    last_error = None
+    saw_overload = False
+    saw_rate_limit = False
+
+    if key:
+        now = monotonic()
+        with _survey_model_lock:
+            gemini_candidates = [m for m in _list_survey_gemini_models() if _survey_model_cooldowns.get(m, 0) <= now]
+        if not gemini_candidates:
+            saw_overload = True
+
+        for model in gemini_candidates:
+            remaining = deadline_s - (monotonic() - started)
+            if remaining < 1.5:
+                last_error = SurveyTimeout()
+                break
+            try:
+                result = _call_single_gemini_survey(model, key, instruction, context, schema, read_timeout=min(5.5, remaining))
+                if result is not None:
+                    return result
+            except requests.Timeout as exc:
+                logger.info("PC survey model %s timed out; trying next failover candidate", model)
+                last_error = SurveyTimeout()
+                continue
+            except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+                status = exc.response.status_code if isinstance(exc, requests.HTTPError) and exc.response is not None else None
+                logger.info("PC survey model %s unavailable: %s (HTTP %s)", model, type(exc).__name__, status)
+                if status == 503:
+                    record_survey_overload(model, exc.response)
+                    saw_overload = True
+                    continue
+                if status == 429:
+                    saw_rate_limit = True
+                    continue
+                # Non-overload parse/HTTP error on primary: still allow Groq fallback if available
+                continue
+
+    remaining = deadline_s - (monotonic() - started)
+    if remaining >= 1.5 and os.getenv("GROQ_API_KEY", "").strip():
+        try:
+            groq_result = _call_groq_survey_fallback(instruction, context, read_timeout=min(5.5, remaining))
+            if groq_result is not None:
+                return groq_result
+        except requests.Timeout:
+            last_error = SurveyTimeout()
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+            status = exc.response.status_code if isinstance(exc, requests.HTTPError) and exc.response is not None else None
+            logger.warning("PC survey Groq fallback unavailable: %s (HTTP %s)", type(exc).__name__, status)
+            if status == 503:
+                saw_overload = True
+            elif status == 429:
+                saw_rate_limit = True
+
+    if saw_overload:
+        raise SurveyProviderOverloaded()
+    if saw_rate_limit:
+        raise SurveyRateLimited()
+    if isinstance(last_error, SurveyTimeout):
+        raise last_error
+    return None
 
 
 ALLOWED_FACT_KEYS = {

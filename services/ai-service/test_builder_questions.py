@@ -529,5 +529,56 @@ class BuilderQuestionsTest(unittest.TestCase):
         self.assertEqual(outside_scope["properties"]["questions"]["maxItems"], 0)
         self.post.assert_called_once()
 
+    def test_in_request_failover_recovers_from_503_to_alternate_gemini_in_same_call(self):
+        overloaded = survey.requests.Response()
+        overloaded.status_code = 503
+        self.post.side_effect = [overloaded, self.plan("peak_load", "storage_growth", "ram_expansion")]
+        previous = {"retail_camera": {"topic": "retail_camera", "value": "continuous"}}
+        params = {"step": 2, "previous_answers": previous, "need_profile": {"version": 1, "domain": "retail"}}
+        with patch.dict(survey.os.environ, {"AI_SURVEY_IN_REQUEST_FAILOVER": "true", "GROQ_API_KEY": ""}):
+            result = survey.generate_dynamic_questions("Quản lý quán cà phê", **params)
+        self.assertTrue(result["is_valid"])
+        self.assertEqual(len(result["questions"]), 3)
+        self.assertEqual(self.post.call_count, 2)
+        self.assertIn("/one:generateContent", self.post.call_args_list[0].args[0])
+        self.assertIn("/two:generateContent", self.post.call_args_list[1].args[0])
+
+    def test_in_request_failover_falls_back_to_groq_when_all_gemini_models_503(self):
+        from unittest.mock import Mock
+        overloaded = survey.requests.Response()
+        overloaded.status_code = 503
+        groq_payload = {
+            "need_profile": {"domain": "gaming", "tags": ["esports_gaming"], "facts": []},
+            "questions": [
+                {
+                    "id": key,
+                    "type": survey.SURVEY["questions"][key].get("type", "single_select"),
+                    "label": survey.SURVEY["questions"][key]["label"],
+                    "options": [{"value": o["value"], "label": o["label"]} for o in survey.SURVEY["questions"][key]["options"]],
+                }
+                for key in ("target_fps", "game_stream", "multitask_habit", "storage_capacity")
+            ],
+        }
+        groq_resp = Mock()
+        groq_resp.json.return_value = {
+            "choices": [{"message": {"content": json.dumps(groq_payload, ensure_ascii=False)}}]
+        }
+        self.post.side_effect = [overloaded, overloaded, overloaded, groq_resp]
+        with patch.dict(
+            survey.os.environ,
+            {
+                "AI_SURVEY_IN_REQUEST_FAILOVER": "true",
+                "SURVEY_GEMINI_THIRD_MODEL": "three",
+                "GROQ_API_KEY": "gsk_test_key",
+                "SURVEY_GROQ_MODEL": "qwen/qwen3.8-27b",
+            },
+        ):
+            result = survey.generate_dynamic_questions("Chơi game Valorant 1080p", step=1)
+        self.assertTrue(result["is_valid"])
+        self.assertEqual(result["domain"], "gaming")
+        self.assertGreaterEqual(len(result["questions"]), 3)
+        self.assertEqual(self.post.call_count, 4)
+        self.assertEqual(self.post.call_args_list[3].args[0], "https://api.groq.com/openai/v1/chat/completions")
+
 if __name__ == "__main__":
     unittest.main()
