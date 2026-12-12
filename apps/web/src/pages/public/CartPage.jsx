@@ -25,11 +25,12 @@ function formatCurrency(value) {
 
 const SECTION_STYLE = {
   padding: "32px",
-  background: "rgba(255, 255, 255, 0.85)",
+  background: "var(--market-surface, #ffffff)",
+  color: "var(--market-text, #0f172a)",
   backdropFilter: "blur(30px) saturate(180%)",
-  borderRadius: "32px",
-  border: "1px solid rgba(255, 255, 255, 0.7)",
-  boxShadow: "0 20px 60px rgba(0, 0, 0, 0.04), inset 0 0 0 1px rgba(255,255,255,1)",
+  borderRadius: "28px",
+  border: "1px solid var(--market-border, #e2e8f0)",
+  boxShadow: "var(--v2-shadow-md, 0 20px 60px rgba(0, 0, 0, 0.05))",
   animation: "fadeInUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) both"
 };
 
@@ -184,15 +185,18 @@ export function CartPage() {
         @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
         .cart-item-card { transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1); border: 1.5px solid transparent; }
         .cart-item-card:hover { transform: translateY(-4px); border-color: rgba(37, 99, 235, 0.1); box-shadow: 0 20px 40px rgba(0,0,0,0.04); }
-        .qty-btn { width: 36px; height: 36px; border-radius: 12px; border: none; background: #fff; cursor: pointer; font-weight: 900; color: #1e293b; box-shadow: 0 2px 8px rgba(0,0,0,0.05); transition: all 0.2s; }
-        .qty-btn:hover:not(:disabled) { background: #f1f5f9; transform: scale(1.05); }
+        .qty-btn { width: 36px; height: 36px; border-radius: 12px; border: none; background: var(--market-surface, #fff); cursor: pointer; font-weight: 900; color: var(--market-text, #1e293b); box-shadow: 0 2px 8px rgba(0,0,0,0.08); transition: all 0.2s; }
+        .qty-btn:hover:not(:disabled) { background: var(--market-surface-soft, #f1f5f9); transform: scale(1.05); }
         .qty-btn:active:not(:disabled) { transform: scale(0.95); }
         .qty-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        [data-theme="dark"] .cart-item-card h3 { color: #f8fafc !important; }
+        [data-theme="dark"] .cart-page-root h1, [data-theme="dark"] .cart-page-root h2 { color: #f8fafc !important; }
+        [data-theme="dark"] .cart-page-root input[type="text"] { background: #1e293b; color: #f8fafc; border-color: rgba(148, 163, 184, 0.3) !important; }
       `}</style>
 
-      <div style={{ marginBottom: 40 }}>
-        <h1 style={{ fontSize: 42, fontWeight: 950, letterSpacing: "-0.05em", color: "#0f172a", marginBottom: 8 }}>Giỏ hàng</h1>
-        <p style={{ color: "#64748b", fontSize: 17, fontWeight: 600 }}>Thiết kế bộ PC mơ ước, thanh toán linh hoạt.</p>
+      <div className="cart-page-root" style={{ marginBottom: 40 }}>
+        <h1 style={{ fontSize: 42, fontWeight: 950, letterSpacing: "-0.05em", color: "var(--market-text, #0f172a)", marginBottom: 8 }}>Giỏ hàng</h1>
+        <p style={{ color: "var(--market-muted, #64748b)", fontSize: 17, fontWeight: 600 }}>Thiết kế bộ PC mơ ước, thanh toán linh hoạt.</p>
       </div>
 
       {!isAuthenticated && items.length > 0 && (
@@ -268,12 +272,12 @@ export function CartPage() {
                       <div style={{ 
                         display: "flex", 
                         alignItems: "center", 
-                        background: "#f1f5f9", 
+                        background: "var(--market-surface-soft, #f1f5f9)", 
                         borderRadius: 16, 
                         padding: '6px' 
                       }}>
                         <button type="button" className="qty-btn" onClick={() => handleUpdateQuantity(item.id, Number(item.quantity) - 1)} disabled={isProcessing}>−</button>
-                        <div style={{ minWidth: 48, textAlign: "center", fontWeight: 900, fontSize: 16 }}>{item.quantity}</div>
+                        <div style={{ minWidth: 48, textAlign: "center", fontWeight: 900, fontSize: 16, color: "var(--market-text, #0f172a)" }}>{item.quantity}</div>
                         <button type="button" className="qty-btn" onClick={() => handleUpdateQuantity(item.id, Number(item.quantity) + 1)} disabled={isProcessing}>+</button>
                       </div>
 
@@ -303,12 +307,12 @@ export function CartPage() {
           {/* Checkout Summary */}
           <aside style={{ position: "sticky", top: 40 }}>
             <div style={{ ...SECTION_STYLE, padding: 32 }}>
-              <h2 style={{ margin: "0 0 24px", fontSize: 24, fontWeight: 950 }}>Tạm tính</h2>
+              <h2 style={{ margin: "0 0 24px", fontSize: 24, fontWeight: 950, color: "var(--market-text, #0f172a)" }}>Tạm tính</h2>
               
               <div style={{ display: "grid", gap: 16, marginBottom: 32 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", color: "#64748b", fontSize: 16, fontWeight: 600 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", color: "var(--market-muted, #64748b)", fontSize: 16, fontWeight: 600 }}>
                   <span>Số lượng:</span>
-                  <span style={{ fontWeight: 800, color: '#1e293b' }}>{cart?.totalItems || 0} sản phẩm</span>
+                  <span style={{ fontWeight: 800, color: "var(--market-text, #1e293b)" }}>{cart?.totalItems || 0} sản phẩm</span>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", color: "#64748b", fontSize: 16, fontWeight: 600 }}>
                   <span>Phí vận chuyển:</span>
@@ -417,7 +421,7 @@ export function CartPage() {
 
                 <div style={{ height: 1, background: '#e2e8f0', margin: '8px 0' }} />
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: 'flex-end', marginTop: 8 }}>
-                  <span style={{ fontWeight: 900, fontSize: 18, color: "#0f172a" }}>Tổng cộng</span>
+                  <span style={{ fontWeight: 900, fontSize: 18, color: "var(--market-text, #0f172a)" }}>Tổng cộng</span>
                   <div style={{ textAlign: 'right' }}>
                     <div style={{ fontSize: 28, fontWeight: 950, color: 'var(--market-primary)' }}>
                       {formatCurrency(Math.max(0, totalAmount - Number(appliedCoupon?.discountAmount || 0)))} đ

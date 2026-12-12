@@ -2,18 +2,22 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
 
-import { PageCard } from "../../components/common/PageCard";
 import { useAuth } from "../../hooks/useAuth";
+import "./LoginPage.css";
 
-const inputStyle = {
-  padding: "14px 16px",
-  borderRadius: 16,
-  border: "1px solid rgba(122, 92, 48, 0.18)",
-  outline: "none",
-  width: "100%",
-  background: "rgba(255,255,255,0.88)",
-  color: "var(--text)"
-};
+const MailIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2" y="4" width="20" height="16" rx="2" />
+    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+  </svg>
+);
+
+const LockIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+  </svg>
+);
 
 function resolveSafeInternalPath(candidate) {
   if (!candidate) return "";
@@ -56,13 +60,14 @@ export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { login } = useAuth();
-  
+
   const isExpired = useMemo(() => new URLSearchParams(location.search).get("expired") === "true", [location.search]);
 
   const [formValues, setFormValues] = useState({
     email: "",
     password: ""
   });
+  const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -129,69 +134,81 @@ export function LoginPage() {
   }
 
   return (
-    <div style={{ maxWidth: 560, margin: "36px auto" }}>
-      <PageCard title="Đăng nhập" description="Đăng nhập để mua hàng, theo dõi đơn hàng và tiếp tục các cấu hình đang lưu.">
-        <form onSubmit={handleSubmit} style={{ display: "grid", gap: 16 }}>
+    <div className="auth-login-wrap">
+      <section className="auth-login-card" aria-label="Đăng nhập tài khoản PC Mall">
+        <span className="auth-login-eyebrow">PC Mall Account</span>
+        <h1 className="auth-login-title">Đăng nhập</h1>
+        <p className="auth-login-desc">
+          Đăng nhập để mua hàng, theo dõi đơn hàng và tiếp tục các cấu hình đang lưu.
+        </p>
+
+        <form onSubmit={handleSubmit} className="auth-login-form">
           {isExpired && (
-            <div style={{ padding: '16px 20px', borderRadius: 16, background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span style={{ fontSize: 20 }}>⏳</span> Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.
+            <div className="auth-login-alert auth-login-alert--warn">
+              <span aria-hidden="true">⏳</span>
+              <span>Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.</span>
             </div>
           )}
-          <div style={{ display: "grid", gap: 8 }}>
-            <label htmlFor="email" style={{ fontWeight: 700 }}>Email</label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              value={formValues.email}
-              onChange={handleChange}
-              placeholder="customer@example.com"
-              style={inputStyle}
-            />
-            {errors.email ? <span style={{ color: "var(--danger)", fontSize: 14 }}>{errors.email}</span> : null}
+
+          <div className="auth-login-field">
+            <label htmlFor="email" className="auth-login-label">Email</label>
+            <div className="auth-login-input-wrap">
+              <span className="auth-login-input-icon"><MailIcon /></span>
+              <input
+                id="email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                value={formValues.email}
+                onChange={handleChange}
+                placeholder="customer@example.com"
+                className="auth-login-input"
+              />
+            </div>
+            {errors.email ? <span className="auth-login-error-inline">{errors.email}</span> : null}
           </div>
 
-          <div style={{ display: "grid", gap: 8 }}>
-            <label htmlFor="password" style={{ fontWeight: 700 }}>Mật khẩu</label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              value={formValues.password}
-              onChange={handleChange}
-              placeholder="Nhập mật khẩu của bạn"
-              style={inputStyle}
-            />
-            {errors.password ? <span style={{ color: "var(--danger)", fontSize: 14 }}>{errors.password}</span> : null}
+          <div className="auth-login-field">
+            <label htmlFor="password" className="auth-login-label">Mật khẩu</label>
+            <div className="auth-login-input-wrap">
+              <span className="auth-login-input-icon"><LockIcon /></span>
+              <input
+                id="password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                value={formValues.password}
+                onChange={handleChange}
+                placeholder="Nhập mật khẩu của bạn"
+                className="auth-login-input"
+              />
+              <button
+                type="button"
+                className="auth-login-pw-toggle"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+              >
+                {showPassword ? "Ẩn" : "Hiện"}
+              </button>
+            </div>
+            {errors.password ? <span className="auth-login-error-inline">{errors.password}</span> : null}
           </div>
 
           {serverError ? (
-            <div style={{ padding: 14, borderRadius: 16, background: "rgba(255, 240, 236, 0.92)", color: "var(--danger)", border: "1px solid rgba(182, 64, 44, 0.22)" }}>
+            <div className="auth-login-alert auth-login-alert--error">
               {serverError}
             </div>
           ) : null}
 
-          <button
-            type="submit"
-            disabled={isDisabled}
-            style={{
-              padding: 14,
-              borderRadius: 16,
-              border: "none",
-              background: isDisabled ? "#9ca3af" : "linear-gradient(135deg, var(--primary), #2b6b58)",
-              color: "#ffffff",
-              fontWeight: 800,
-              cursor: isDisabled ? "not-allowed" : "pointer"
-            }}
-          >
+          <button type="submit" disabled={isDisabled} className="auth-login-submit">
             {isSubmitting ? "Đang đăng nhập..." : "Đăng nhập"}
           </button>
 
-          <div style={{ fontSize: 15, color: "var(--muted)" }}>
-            Chưa có tài khoản? <Link to="/register" style={{ color: "var(--primary)", fontWeight: 700 }}>Tạo tài khoản</Link>
+          <div className="auth-login-footer">
+            Chưa có tài khoản? <Link to="/register">Tạo tài khoản</Link>
           </div>
         </form>
-      </PageCard>
+      </section>
     </div>
   );
 }
