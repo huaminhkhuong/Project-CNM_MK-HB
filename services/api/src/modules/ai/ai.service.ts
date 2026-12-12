@@ -985,15 +985,24 @@ function detectRequestedCategory(message) {
   if (/(tan nhiet|tản nhiệt|cooler|cooling|fan aio|tản nước|tản khí|ls720|ak620|ak400|kraken)/.test(text)) {
     categoryKey = "cooling";
     label = "Tản Nhiệt";
+  } else if (/vga|gpu|card man hinh|card do hoa|rtx|gtx|radeon|rx\s*\d/.test(text)) {
+    categoryKey = "gpu";
+    label = "Card màn hình (GPU)";
+  } else if (/(man\s*hinh|monitor|\boled\b|qd-?oled|\bips\b|tan\s*so\s*quet|\d{2,3}\s*hz)/.test(text)) {
+    categoryKey = "monitor";
+    label = "Màn hình";
+  } else if (/(tai\s*nghe|headphone|headset|earbuds|airpods)/.test(text)) {
+    categoryKey = "headphone";
+    label = "Tai nghe";
+  } else if (/(ban\s*phim|keyboard|chuot\s*gaming|chuot\s*khong\s*day|\bchuot\b|\bmouse\b)/.test(text)) {
+    categoryKey = "keyboard_mouse";
+    label = "Bàn phím & Chuột";
   } else if (/\bcpu\b|bo xu ly|bộ xử lý|chip cpu|intel core|amd ryzen|^cpu\s*|\scpu\b/.test(text)) {
     categoryKey = "cpu";
     label = "Bộ xử lý CPU";
   } else if (/\bram\b|thanh ram|bo nho ram|ddr4|ddr5/.test(text)) {
     categoryKey = "ram";
     label = "Bộ nhớ RAM";
-  } else if (/vga|gpu|card man hinh|card do hoa|rtx|gtx|radeon|rx\s*\d/.test(text)) {
-    categoryKey = "gpu";
-    label = "Card màn hình (GPU)";
   } else if (/ssd|nvme|o cung|storage|hdd/.test(text)) {
     categoryKey = "storage";
     label = "Ổ cứng SSD";
@@ -1040,7 +1049,7 @@ function classifyAiQuestion(message) {
     /(build\s*pc|build\s*cau\s*hinh|lap\s*pc|rap\s*pc|len\s*cau\s*hinh|goi\s*y\s*cau\s*hinh|tu\s*van\s*cau\s*hinh|dung\s*cau\s*hinh|de\s*xuat\s*cau\s*hinh|can\s*build|muon\s*build)/.test(text);
 
   const isTechStandardOrConcept =
-    /(ddr4.*ddr5|ddr5.*ddr4|nvme.*sata|sata.*nvme|tan\s*khi.*aio|aio.*tan\s*khi|tan\s*khi.*tan\s*nuoc|tan\s*nuoc.*tan\s*khi|la\s*gi|khac\s*gi\s*nhau|khac\s*nhau\s*the\s*nao|hoat\s*dong\s*nhu\s*the\s*nao|cpu\s*la\s*gi|ssd\s*nvme\s*la\s*gi|ram\s*la\s*gi)/.test(text);
+    /(ddr4.*ddr5|ddr5.*ddr4|nvme.*sata|sata.*nvme|tan\s*khi.*aio|aio.*tan\s*khi|tan\s*khi.*tan\s*nuoc|tan\s*nuoc.*tan\s*khi|ips.*oled|oled.*ips|ips.*va\b|va\b.*ips|co\s*day.*khong\s*day|khong\s*day.*co\s*day|la\s*gi|khac\s*gi\s*nhau|khac\s*nhau\s*the\s*nao|hoat\s*dong\s*nhu\s*the\s*nao|cpu\s*la\s*gi|ssd\s*nvme\s*la\s*gi|ram\s*la\s*gi)/.test(text);
 
   if (isTechStandardOrConcept && !isExplicitFullBuildRequest) {
     return "general_knowledge";
@@ -1051,11 +1060,11 @@ function classifyAiQuestion(message) {
     return "comparison";
   }
 
-  // Hỏi tư vấn / lựa chọn 1 linh kiện cụ thể trong ngữ cảnh bộ PC (VD: "Tư vấn RAM ... cho bộ PC 20 triệu", "Nên chọn nguồn 650W hay 750W cho dàn PC...")
+  // Hỏi tư vấn / lựa chọn 1 linh kiện hoặc thiết bị ngoại vi cụ thể (VD: RAM, Nguồn, Tản nhiệt, Màn hình, Bàn phím, Chuột, Tai nghe)
   const hasSingleComponentFocus =
-    /(tu\s*van\s*(ram|cpu|vga|gpu|card|ssd|hdd|o\s*cung|psu|nguon|main|mainboard|bo\s*mach|tan\s*nhiet|tan\s*khi|aio|case|vo\s*case))/.test(text) ||
-    (/\b(ram|ddr4|ddr5|cpu|vga|gpu|card\s*man\s*hinh|ssd|nvme|psu|nguon|mainboard|bo\s*mach|tan\s*nhiet|tan\s*khi|aio)\b/.test(text) &&
-      /(hay\b|co\s*nen|nen\s*chon|nen\s*dung|nen\s*mua|hay\s*nen|nen\s*nang\s*cap|co\s*can|co\s*du|co\s*phu\s*hop)/.test(text));
+    /(tu\s*van\s*(ram|cpu|vga|gpu|card|ssd|hdd|o\s*cung|psu|nguon|main|mainboard|bo\s*mach|tan\s*nhiet|tan\s*khi|aio|case|vo\s*case|man\s*hinh|monitor|ban\s*phim|keyboard|chuot|mouse|tai\s*nghe|headphone|headset))/.test(text) ||
+    (/\b(ram|ddr4|ddr5|cpu|vga|gpu|card\s*man\s*hinh|ssd|nvme|psu|nguon|mainboard|bo\s*mach|tan\s*nhiet|tan\s*khi|aio|man\s*hinh|monitor|ban\s*phim|keyboard|chuot|mouse|tai\s*nghe|headphone|headset)\b/.test(text) &&
+      /(hay\b|co\s*nen|nen\s*chon|nen\s*lay|nen\s*dung|nen\s*mua|hay\s*nen|nen\s*nang\s*cap|co\s*can|co\s*du|co\s*phu\s*hop|hop\s*ly|switch\s*nao|bao\s*nhieu\s*hz|tam\s*nen)/.test(text));
 
   if (hasSingleComponentFocus && !isExplicitFullBuildRequest) {
     return "general_knowledge";
@@ -1133,15 +1142,17 @@ function detectUseCase(message) {
 
 function productCategoryKey(product) {
   const category = normalizeVietnamese(product.categoryName || "");
-  // 1. Phụ kiện & Thiết bị ngoại vi: Không bao giờ là linh kiện cốt lõi PC
-  if (
-    category.includes("tai nghe") || category.includes("headphone") ||
-    category.includes("ban phim") || category.includes("keyboard") ||
-    category.includes("chuot") || category.includes("mouse") ||
-    category.includes("man hinh") || category.includes("monitor") ||
-    category.includes("loa") || category.includes("speaker") ||
-    category.includes("phu kien") || category.includes("lot chuot")
-  ) {
+  // 1. Phụ kiện & Thiết bị ngoại vi: Phân loại tách biệt (không bao giờ lẫn vào linh kiện cốt lõi thùng PC)
+  if (category.includes("man hinh") || category.includes("monitor")) {
+    return "monitor";
+  }
+  if (category.includes("tai nghe") || category.includes("headphone") || category.includes("headset")) {
+    return "headphone";
+  }
+  if (category.includes("ban phim") || category.includes("keyboard") || category.includes("chuot") || category.includes("mouse")) {
+    return "keyboard_mouse";
+  }
+  if (category.includes("loa") || category.includes("speaker") || category.includes("phu kien") || category.includes("lot chuot")) {
     return "peripheral";
   }
 
@@ -1158,10 +1169,11 @@ function productCategoryKey(product) {
 
   // Fallback: detect by product name / SKU tokens
   const haystack = normalizeVietnamese(`${product.name || ""} ${product.sku || ""}`);
-  // Lọc bỏ phụ kiện ngoại vi trong tên sản phẩm trước khi quét token
-  if (/(tai nghe|headphone|earbuds|cloud stinger|ban phim|keyboard|chuot|mouse|lot chuot|pad|man hinh|monitor|loa|speaker)/.test(haystack)) {
-    return "peripheral";
-  }
+  // Lọc tách thiết bị ngoại vi theo tên sản phẩm trước khi quét token thùng PC
+  if (/(man hinh|monitor)/.test(haystack) && !haystack.includes("card man hinh")) return "monitor";
+  if (/(tai nghe|headphone|headset|earbuds|cloud stinger|airpods)/.test(haystack)) return "headphone";
+  if (/(ban phim|keyboard|chuot|mouse)/.test(haystack) && !haystack.includes("lot chuot")) return "keyboard_mouse";
+  if (/(lot chuot|pad|loa|speaker)/.test(haystack)) return "peripheral";
 
   if (/(ak400|ak620|ak400|ls720|ls360|kraken|nzxt h|id-cooling|aio liquid|tan nhiet|tan khi|tan nuoc)/.test(haystack)) return "cooling";
   const found = BUILD_COMPONENTS.find((component) => component.tokens.some((token) => haystack.includes(normalizeVietnamese(token))));
@@ -1245,6 +1257,12 @@ async function fetchAiCatalogProducts({ keyword = "", budget = null, limit = 300
       where.push("(LOWER(c.name) LIKE '%psu%' OR LOWER(c.name) LIKE '%nguồn%' OR LOWER(p.name) LIKE '% nguồn%' OR LOWER(p.name) LIKE '%80 plus%')");
     } else if (categoryKey === "case") {
       where.push("(LOWER(c.name) LIKE '%case%' OR LOWER(c.name) LIKE '%vỏ%' OR LOWER(p.name) LIKE '%case %' OR LOWER(p.name) LIKE '%vỏ may%')");
+    } else if (categoryKey === "monitor") {
+      where.push("((LOWER(c.name) LIKE '%monitor%' OR LOWER(c.name) LIKE '%màn hình%' OR LOWER(p.name) LIKE '%màn hình%') AND LOWER(c.name) NOT LIKE '%gpu%' AND LOWER(c.name) NOT LIKE '%vga%' AND LOWER(p.name) NOT LIKE '%card màn hình%')");
+    } else if (categoryKey === "headphone") {
+      where.push("(LOWER(c.name) LIKE '%headphone%' OR LOWER(c.name) LIKE '%tai nghe%' OR LOWER(p.name) LIKE '%tai nghe%' OR LOWER(p.name) LIKE '%headset%')");
+    } else if (categoryKey === "keyboard_mouse") {
+      where.push("(LOWER(c.name) LIKE '%keyboard%' OR LOWER(c.name) LIKE '%mouse%' OR LOWER(c.name) LIKE '%bàn phím%' OR LOWER(c.name) LIKE '%chuột%' OR LOWER(p.name) LIKE '%bàn phím%' OR LOWER(p.name) LIKE '%chuột%')");
     }
   }
 
@@ -1916,6 +1934,7 @@ Yêu cầu trả lời:
 
     const normMsg = normalizeVietnamese(message);
     const asksBothDdr = /\bddr4\b/i.test(normMsg) && /\bddr5\b/i.test(normMsg);
+    const asksBothPanels = requested.categoryKey === "monitor" && /\bips\b/i.test(normMsg) && /\boled\b/i.test(normMsg);
     let topMatched = [];
 
     if (asksBothDdr) {
@@ -1937,15 +1956,35 @@ Yêu cầu trả lời:
         .sort((a, b) => rankRamKit(a) - rankRamKit(b))
         .slice(0, 2);
       topMatched = [...ddr4Picked, ...ddr5Picked];
+    } else if (asksBothPanels) {
+      // Chọn cân bằng 2 màn hình IPS + 2 màn hình OLED sẵn hàng để đối chiếu trực tiếp
+      const ipsPicked = dedupedPool
+        .filter((p) => /\bips\b/i.test(p.name || "") && !/oled/i.test(p.name || ""))
+        .sort((a, b) => Number(a.price || 0) - Number(b.price || 0))
+        .slice(0, 2);
+      const oledPicked = dedupedPool
+        .filter((p) => /oled/i.test(p.name || ""))
+        .sort((a, b) => Number(a.price || 0) - Number(b.price || 0))
+        .slice(0, 2);
+      topMatched = [...ipsPicked, ...oledPicked];
     } else if (/\b(ddr4|ddr5)\b/i.test(normMsg)) {
       const wantDdr5 = /\bddr5\b/i.test(normMsg);
       const filtered = dedupedPool.filter((p) => (wantDdr5 ? /\bddr5\b/i : /\bddr4\b/i).test(p.name || ""));
       topMatched = pickTopProducts(filtered.length > 0 ? filtered : dedupedPool, useCase, message, 3);
+    } else if (requested.categoryKey === "keyboard_mouse") {
+      const wantsMouse = /\b(chuot|mouse)\b/i.test(normMsg) && !/\b(ban phim|keyboard)\b/i.test(normMsg);
+      const wantsKeyboard = /\b(ban phim|keyboard)\b/i.test(normMsg) && !/\b(chuot|mouse)\b/i.test(normMsg);
+      const scoped = wantsMouse
+        ? dedupedPool.filter((p) => /chuot|mouse/i.test(normalizeVietnamese(p.name || "")))
+        : wantsKeyboard
+        ? dedupedPool.filter((p) => /ban phim|keyboard/i.test(normalizeVietnamese(p.name || "")))
+        : dedupedPool;
+      topMatched = pickTopProducts(scoped.length > 0 ? scoped : dedupedPool, useCase, message, 3);
     } else if (dedupedPool.length > 0) {
       topMatched = pickTopProducts(dedupedPool, useCase, message, 3);
     }
 
-    const cardLimit = asksBothDdr ? 4 : 3;
+    const cardLimit = asksBothDdr || asksBothPanels ? 4 : 3;
     const selectedCards = topMatched.slice(0, cardLimit);
 
     const productContext = selectedCards.length > 0

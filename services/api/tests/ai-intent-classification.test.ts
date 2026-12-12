@@ -24,6 +24,22 @@ describe("AI Intent Classification (Component Advice vs Full PC Build)", () => {
       classifyAiQuestion("Tư vấn SSD NVMe cho bộ PC 20 triệu"),
       "general_knowledge"
     );
+    assert.equal(
+      classifyAiQuestion("Màn hình chơi game FPS như Valorant nên lấy tấm nền IPS hay OLED, tần số quét bao nhiêu Hz là hợp lý?"),
+      "general_knowledge"
+    );
+    assert.equal(
+      classifyAiQuestion("Tư vấn chuột gaming chơi Valorant dưới 2 triệu"),
+      "general_knowledge"
+    );
+    assert.equal(
+      classifyAiQuestion("Nên mua tai nghe có dây hay không dây chơi CS2?"),
+      "general_knowledge"
+    );
+    assert.equal(
+      classifyAiQuestion("Bàn phím cơ chơi game nên chọn switch nào?"),
+      "general_knowledge"
+    );
   });
 
   test("routes head-to-head model comparison questions with PC budget context to comparison", () => {
