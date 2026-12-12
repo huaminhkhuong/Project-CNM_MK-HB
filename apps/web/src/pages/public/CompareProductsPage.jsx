@@ -8,7 +8,7 @@ import { refreshCart } from "../../store/cartStore";
 import { useAuth } from "../../hooks/useAuth";
 import { getStoredCompareIds, MAX_COMPARE_ITEMS, normalizeCompareIds, storeCompareIds } from "../../utils/compare";
 import { resolveProductImage } from "../../utils/productImage";
-import { extractSmartSpecs, calculateCategoryAiScores, getCategoryMetricDefinitions, inspectSuperiorSpecs } from "../../utils/smartSpecExtractor";
+import { extractSmartSpecs, calculateCategoryAiScores, getCategoryMetricDefinitions, getRecommendedAudience, inspectSuperiorSpecs } from "../../utils/smartSpecExtractor";
 
 function formatCurrency(value) {
   return Number(value || 0).toLocaleString("vi-VN");
@@ -506,19 +506,48 @@ export function CompareProductsPage() {
     isCpuCompare ? buildCpuAnalysis(comparedItems) : {}
   ), [comparedItems, isCpuCompare]);
 
-  // Merge all specs rows across all products with Smart Extractor fallback
+  // Merge smart extracted specs FIRST, then add any non-redundant DB attributes
   const allSpecKeys = useMemo(() => {
-    const keys = new Set();
-    comparedItems.forEach(item => {
+    const smartKeySet = new Set();
+    comparedItems.forEach((item) => {
       const smartSpecs = extractSmartSpecs(item);
-      Object.keys(smartSpecs).forEach(k => {
-        if (k !== "category") keys.add(k);
+      Object.keys(smartSpecs).forEach((k) => {
+        if (k !== "category") smartKeySet.add(k);
       });
-      const specs = normalizeSpecs(item);
-      Object.keys(specs).forEach(k => keys.add(k));
+    });
+
+    const normalizeToken = (k) =>
+      String(k || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
+
+    const smartNorms = Array.from(smartKeySet).map(normalizeToken);
+    const isRedundantWithSmart = (rawKey) => {
+      const norm = normalizeToken(rawKey);
+      if (!norm) return true;
+      return smartNorms.some(
+        (sn) =>
+          sn === norm ||
+          sn.includes(norm) ||
+          (norm.includes("ram") && sn.includes("ram")) ||
+          (norm.includes("socket") && sn.includes("socket")) ||
+          (norm.includes("tdp") && sn.includes("tdp"))
+      );
+    };
+
+    const keys = new Set(smartKeySet);
+    const rawPool = [
+      ...attributeNames,
+      ...comparedItems.flatMap((item) => Object.keys(normalizeSpecs(item))),
+    ];
+    rawPool.forEach((k) => {
+      if (!isRedundantWithSmart(k)) keys.add(k);
     });
     return Array.from(keys);
-  }, [comparedItems]);
+  }, [attributeNames, comparedItems]);
 
   // ✅ Pre-compute extractSmartSpecs() một lần cho mỗi sản phẩm (tránh gọi lại N×M lần trong spec rows)
   const smartSpecsMap = useMemo(() => {
@@ -533,7 +562,7 @@ export function CompareProductsPage() {
   const superiorSpecMap = useMemo(() => inspectSuperiorSpecs(comparedItems), [comparedItems]);
 
   return (
-    <div style={{ background: "#f8fafc", minHeight: "100vh", paddingBottom: 80 }}>
+    <div className="compare-page-root" style={{ background: "#f8fafc", minHeight: "100vh", paddingBottom: 80 }}>
 
       {/* ── Header ── */}
       <div style={{ background: "linear-gradient(135deg, #0f172a 0%, #1e293b 100%)", padding: "56px 20px 80px", color: "#fff" }}>
@@ -870,8 +899,8 @@ export function CompareProductsPage() {
                         </div>
                         <div>
                           <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em", color: "#94a3b8", marginBottom: 4 }}>PHÙ HỢP CHO AI</div>
-                          <div style={{ fontSize: 13, fontWeight: 700, color: "#374151" }}>
-                            {scores.overall >= 90 ? "Người dùng chuyên nghiệp" : scores.overall >= 75 ? "Gaming / Đa dụng" : "Cần thêm thông số"}
+                          <div className="compare-audience-text" style={{ fontSize: 13, fontWeight: 700, color: "#374151" }}>
+                            {getRecommendedAudience(item, scores, detectedCategory)}
                           </div>
                         </div>
                       </div>
@@ -972,12 +1001,12 @@ export function CompareProductsPage() {
             ))}
 
             {/* Dynamic spec rows */}
-            {(attributeNames.length > 0 ? attributeNames : allSpecKeys).length > 0 && (
+            {allSpecKeys.length > 0 && (
               <>
-                <div style={{ padding: "14px 24px", background: "#f8fafc", borderTop: "2px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>
+                <div className="compare-spec-group-head" style={{ padding: "14px 24px", background: "#f8fafc", borderTop: "2px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>
                   <div style={{ fontWeight: 900, fontSize: 14, color: "#374151", textTransform: "uppercase", letterSpacing: "0.05em" }}>⚙️ {specGroupTitle}</div>
                 </div>
-                {(attributeNames.length > 0 ? attributeNames : allSpecKeys).map((key, ki) => {
+                {allSpecKeys.map((key, ki) => {
                   // ✅ Fix Bug #5: dùng superiorSpecMap đã được tính sẵn ngoài .map()
                   return (
                     <div key={ki} style={{ display: "grid", gridTemplateColumns: `220px repeat(${comparedItems.length}, minmax(220px, 1fr))`, borderBottom: "1px solid #f1f5f9", background: ki % 2 === 0 ? "#fff" : "#fafbff", minWidth: 220 + comparedItems.length * 220 }}>
@@ -1077,6 +1106,21 @@ export function CompareProductsPage() {
       <style>{`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         select option { background: #fff; color: #0f172a; }
+        [data-theme="dark"] .compare-page-root {
+          background: #0f172a !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .compare-page-root input,
+        [data-theme="dark"] .compare-page-root select {
+          background: #1e293b !important;
+          border-color: rgba(148, 163, 184, 0.3) !important;
+          color: #f8fafc !important;
+          color-scheme: dark;
+        }
+        [data-theme="dark"] .compare-page-root select option {
+          background: #0f172a;
+          color: #f8fafc;
+        }
       `}</style>
     </div>
   );
