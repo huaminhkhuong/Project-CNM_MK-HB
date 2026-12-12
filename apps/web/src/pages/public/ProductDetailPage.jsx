@@ -855,15 +855,24 @@ const productDetailStyles = `
 
 .product-hero {
   display: grid;
-  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr) 380px;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr) minmax(320px, 360px);
   gap: 22px;
   align-items: start;
+  width: 100%;
 }
 
 .product-gallery,
 .product-info {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.product-info > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .product-gallery__image {
@@ -918,15 +927,20 @@ const productDetailStyles = `
 .product-info h1 {
   margin: 0;
   color: #0f172a;
-  font-size: clamp(34px, 4vw, 54px);
-  line-height: 1.05;
+  font-size: clamp(24px, 2.35vw, 34px);
+  line-height: 1.24;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .product-info p {
   margin: 0;
   color: #475569;
-  line-height: 1.75;
-  font-size: 16px;
+  line-height: 1.7;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .product-rating {
@@ -944,6 +958,7 @@ const productDetailStyles = `
 .product-rating span {
   color: #64748b;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .product-overview {
@@ -951,6 +966,7 @@ const productDetailStyles = `
   border: 1px solid #dbeafe;
   border-radius: 22px;
   background: #eff6ff;
+  min-width: 0;
 }
 
 .product-overview h2,
@@ -976,9 +992,12 @@ const productDetailStyles = `
   position: sticky;
   top: 112px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 22px;
   z-index: 10;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .buy-sidebar__label,
@@ -1205,6 +1224,8 @@ const productDetailStyles = `
 .muted-text {
   color: #475569;
   line-height: 1.75;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .spec-table {
@@ -1241,6 +1262,8 @@ const productDetailStyles = `
 .spec-table strong,
 .pc-config-grid strong {
   color: #0f172a;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .pc-config-grid,
