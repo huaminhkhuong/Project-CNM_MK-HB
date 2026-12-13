@@ -531,6 +531,19 @@ export function AiChatPage() {
                             </div>
                           );
                         })}
+                        {(message.build.excludedComponents || []).map((item) => (
+                          <div key={`excluded-${item.componentType}`} className="ai-build-component-row ai-build-component-row--excluded">
+                            <span className="ai-comp-type-badge ai-comp-type-badge--excluded">
+                              {String(item.componentType || "").toUpperCase()}
+                            </span>
+                            <div className="ai-comp-main-info">
+                              <span className="ai-comp-full-name ai-comp-full-name--excluded">
+                                ♻️ {item.label || item.componentType} — {item.reason || "Bạn đã có sẵn (Đã loại trừ)"}
+                              </span>
+                            </div>
+                            <span className="ai-comp-row-price ai-comp-row-price--excluded">0đ</span>
+                          </div>
+                        ))}
                       </div>
 
                       <div className="ai-build-card-bottom">
@@ -1111,6 +1124,49 @@ const aiChatStyles = `
   color: #2563eb;
   white-space: nowrap;
   text-align: right;
+}
+
+.ai-build-component-row--excluded {
+  background: #ecfdf5;
+  border: 1px dashed #6ee7b7;
+}
+
+.ai-build-component-row--excluded:hover {
+  background: #d1fae5;
+  border-color: #34d399;
+}
+
+.ai-comp-type-badge--excluded {
+  background: #d1fae5;
+  color: #047857;
+  border-color: #6ee7b7;
+}
+
+.ai-comp-full-name--excluded {
+  color: #065f46;
+}
+
+.ai-comp-row-price--excluded {
+  color: #059669;
+}
+
+[data-theme="dark"] .ai-build-component-row--excluded {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+[data-theme="dark"] .ai-comp-type-badge--excluded {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+[data-theme="dark"] .ai-comp-full-name--excluded {
+  color: #a7f3d0;
+}
+
+[data-theme="dark"] .ai-comp-row-price--excluded {
+  color: #34d399;
 }
 
 .ai-build-card-bottom {

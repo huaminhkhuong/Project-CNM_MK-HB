@@ -975,6 +975,100 @@ function normalizeVietnamese(value) {
     .replace(/đ/g, "d");
 }
 
+const EXCLUDED_COMPONENT_LABELS: Record<string, string> = {
+  storage: "Ổ cứng SSD",
+  gpu: "Card đồ họa (GPU)",
+  ram: "Bộ nhớ RAM",
+  psu: "Bộ nguồn (PSU)",
+  case: "Vỏ Case",
+  cooling: "Tản nhiệt",
+  cpu: "Bộ xử lý CPU",
+  mainboard: "Bo mạch chủ (Mainboard)"
+};
+
+const EXCLUDED_COMPONENT_MATCHERS: Array<{ type: string; pattern: RegExp }> = [
+  { type: "cooling", pattern: /\b(tan\s+nhiet|tan\s+khi|tan\s+nuoc|aio|cooler|cooling)\b/i },
+  { type: "storage", pattern: /\b(ssd|hdd|nvme|m\.?2|o\s+cung|storage)\b/i },
+  { type: "gpu", pattern: /\b(vga|gpu|card\s+man\s+hinh|card\s+do\s+hoa|card\s+roi|card\s+cu|card\s+roi|rtx\s*\d+|gtx\s*\d+|rx\s*\d+)\b/i },
+  { type: "ram", pattern: /\b(ram|bo\s+nho\s+trong)\b/i },
+  { type: "psu", pattern: /\b(psu|nguon(?:\s+may\s+tinh)?|bo\s+nguon)\b/i },
+  { type: "case", pattern: /\b(vo\s+case|vo\s+may|thung\s+may|\bcase\b)\b/i },
+  { type: "mainboard", pattern: /\b(mainboard|motherboard|bo\s+mach\s+chu|\bmain\b)\b/i },
+  { type: "cpu", pattern: /\b(cpu|vi\s+xu\s+ly|chip\s+cpu)\b/i }
+];
+
+function extractExcludedComponentTypes(message: string): string[] {
+  const rawLower = String(message || "").toLowerCase();
+  if (!rawLower.trim()) return [];
+
+  const found = new Set<string>();
+  const rawClauses = rawLower.split(/[,;.\n!?]+/).map((s) => s.trim()).filter(Boolean);
+
+  const storeStockGuard =
+    /(?:shop|cua\s+hang|kho|pc\s*mall|ben\s+(?:ban|em|anh|shop|minh))\s+(?:co\s+san|con\s+hang)|co\s+san\s+khong\b/i;
+
+  // Các cụm từ khẳng định người dùng đã có sẵn / không mua / tận dụng lại (an toàn sau khi bỏ dấu)
+  const triggerBeforeRe =
+    /(?:da\s+co(?:\s+san)?|co\s+san|san\s+co|o\s+nha\s+(?:da\s+)?co|tu\s+co|khong\s+(?:can|lay|mua|tinh|them|bao\s+gom)|ko\s+(?:can|lay|mua|tinh)|k\s+(?:can|lay|mua)|bo\s+qua|bo\s+ra|dung\s+lai|tan\s+dung(?:\s+lai)?|giu\s+lai)\s+([^,.;!?\n]+)/gi;
+
+  // Các cụm từ "bỏ ..." / "trừ ..." chỉ kiểm tra trên chuỗi CÓ DẤU để không nhầm với "bộ PC" hay "lưu trữ"
+  const accentedTriggerBeforeRe =
+    /(?:^|\s)(?:bỏ|trừ)(?:\s+qua|\s+ra)?\s+([^,.;!?\n]+)/gi;
+
+  // Mẫu đảo ngược: "ổ cứng SSD có sẵn", "card RTX 3060 đã có sẵn", "SSD cũ dùng lại"
+  const triggerAfterRe =
+    /([^,.;!?\n]{2,48}?)\s+(?:da\s+co(?:\s+san)?|co\s+san|san\s+co|o\s+nha\s+(?:da\s+)?co|dung\s+lai|tan\s+dung)\b/gi;
+
+  const stopBoundaryRe =
+    /\b(?:build|lap\s+pc|rap\s+pc|tu\s+van|chon\s+mua|can\s+mua|chi\s+can|nhung\s+can|con\s+lai|ngan\s+sach|tam\s+gia|gia\s+khoang)\b/i;
+
+  const scanSpan = (rawSpan: string) => {
+    const normSpan = normalizeVietnamese(rawSpan);
+    const trimmed = normSpan.split(stopBoundaryRe)[0].trim();
+    if (!trimmed) return;
+    // Tránh trường hợp "tản nhiệt cpu" bị khớp nhầm thêm "cpu"
+    let working = trimmed;
+    for (const matcher of EXCLUDED_COMPONENT_MATCHERS) {
+      if (matcher.pattern.test(working)) {
+        found.add(matcher.type);
+        if (matcher.type === "cooling") {
+          working = working.replace(/tan\s+nhiet\s+cpu/gi, " ");
+        }
+      }
+    }
+  };
+
+  for (const rawClause of rawClauses) {
+    const normClause = normalizeVietnamese(rawClause);
+    if (storeStockGuard.test(normClause)) continue;
+
+    let match: RegExpExecArray | null;
+    triggerBeforeRe.lastIndex = 0;
+    while ((match = triggerBeforeRe.exec(normClause)) !== null) {
+      scanSpan(match[1]);
+    }
+
+    accentedTriggerBeforeRe.lastIndex = 0;
+    while ((match = accentedTriggerBeforeRe.exec(rawClause)) !== null) {
+      // Đảm bảo không phải cụm "lưu trữ ..." (đã tách bằng chữ "trừ" có dấu huyền)
+      scanSpan(match[1]);
+    }
+
+    triggerAfterRe.lastIndex = 0;
+    while ((match = triggerAfterRe.exec(normClause)) !== null) {
+      // Cắt lấy nửa sau gần trigger nhất để tránh ăn nhầm GPU ở đầu câu ("Build PC RTX 4060 đã có sẵn SSD")
+      const tail = match[1].split(/\b(?:build|pc|gaming|trieu|tr|choi|do\s+hoa|van\s+phong|voi|nhu\s+cau)\b/i).pop() || "";
+      if (tail.trim()) {
+        scanSpan(tail);
+      }
+    }
+  }
+
+  // Giữ an toàn: không loại trừ toàn bộ dàn máy nếu câu quá mơ hồ
+  const result = Array.from(found);
+  return result.length >= 7 ? [] : result;
+}
+
 function detectRequestedCategory(message) {
   const text = normalizeVietnamese(message);
 
@@ -2026,6 +2120,13 @@ Yêu cầu trả lời bắt buộc:
   // 3. BUILD PC / CẤU HÌNH THEO GAME HOẶC NGÂN SÁCH
   if (intent === "pc_build") {
     const effectiveBudget = budget || inferDefaultBudget(message, useCase);
+    const excludedTypes = extractExcludedComponentTypes(message);
+    const excludedDetails = excludedTypes.map((type) => ({
+      componentType: type,
+      label: EXCLUDED_COMPONENT_LABELS[type] || type.toUpperCase(),
+      reason: "Bạn đã có sẵn — Đã tự động loại trừ (0đ)"
+    }));
+
     let candidateBuild = null;
     try {
       let builderSvc = global.pcBuilderService;
@@ -2043,7 +2144,8 @@ Yêu cầu trả lời bắt buộc:
       if (builderSvc && typeof builderSvc.suggestBuild === "function") {
         const suggestRes = await builderSvc.suggestBuild({
           budget: effectiveBudget,
-          useCase: useCase || "gaming"
+          useCase: useCase || "gaming",
+          excludedTypes
         });
         if (suggestRes && suggestRes.candidates?.bestValue) {
           candidateBuild = suggestRes.candidates.bestValue;
@@ -2057,23 +2159,26 @@ Yêu cầu trả lời bắt buộc:
     let total = 0;
     let checks = [];
     let score = 100;
+    const minExpectedComponents = Math.max(2, 5 - excludedTypes.length);
 
-    if (candidateBuild && candidateBuild.components && Object.keys(candidateBuild.components).length >= 5) {
-      components = Object.entries<Partial<CatalogPart> & { slug?: string; explanation?: string }>(candidateBuild.components).map(([type, item]) => ({
-        id: item.productId || item.variantId,
-        productId: item.productId || item.variantId,
-        variantId: item.variantId,
-        componentType: type,
-        componentLabel: type.toUpperCase(),
-        name: item.name || item.productName,
-        price: Number(item.price || 0),
-        stock: item.stock !== undefined ? item.stock : 10,
-        imageUrl: item.imageUrl,
-        slug: item.slug || "",
-        specs: item.specs || {},
-        explanation: item.explanation || ""
-      }));
-      total = candidateBuild.totalPrice;
+    if (candidateBuild && candidateBuild.components && Object.keys(candidateBuild.components).length >= minExpectedComponents) {
+      components = Object.entries<Partial<CatalogPart> & { slug?: string; explanation?: string }>(candidateBuild.components)
+        .filter(([type]) => !excludedTypes.includes(String(type).toLowerCase()))
+        .map(([type, item]) => ({
+          id: item.productId || item.variantId,
+          productId: item.productId || item.variantId,
+          variantId: item.variantId,
+          componentType: type,
+          componentLabel: type.toUpperCase(),
+          name: item.name || item.productName,
+          price: Number(item.price || 0),
+          stock: item.stock !== undefined ? item.stock : 10,
+          imageUrl: item.imageUrl,
+          slug: item.slug || "",
+          specs: item.specs || {},
+          explanation: item.explanation || ""
+        }));
+      total = components.reduce((sum, item) => sum + Number(item.price || 0), 0);
       const report = candidateBuild.compatibilityReport;
       score = report?.score || 100;
       checks = (report?.checks || []).map((c) => ({
@@ -2086,6 +2191,11 @@ Yêu cầu trả lời bắt buộc:
       if (!rawComps || rawComps.length < 6) {
         rawComps = getSynthesizedBuildByBudget(effectiveBudget, useCase);
       }
+      if (excludedTypes.length > 0) {
+        rawComps = rawComps.filter(
+          (item: any) => !excludedTypes.includes(String(item.componentType || item.category || "").toLowerCase())
+        );
+      }
       components = rawComps;
       total = components.reduce((sum, item) => sum + Number(item.price || 0), 0);
       checks = checkBuildCompatibility(components);
@@ -2096,10 +2206,15 @@ Yêu cầu trả lời bắt buộc:
     response.products = [];
     response.build = {
       components: buildComps,
+      excludedComponents: excludedDetails,
       totalPrice: total,
       compatibilityChecks: checks.length > 0 ? checks : [{ ok: true, label: "Phần cứng tương thích 100%", detail: "Đã kiểm tra socket, chuẩn RAM, TDP và công suất nguồn" }],
       compatibilityScore: score
     };
+
+    const excludedPromptBlock = excludedDetails.length > 0
+      ? `\nLinh kiện khách hàng ĐÃ CÓ SẴN (Exclusion Engine đã TỰ ĐỘNG LOẠI TRỪ = 0đ, KHÔNG có trong bảng và KHÔNG tính vào tổng tiền): ${excludedDetails.map((e) => e.label).join(", ")}.\nBẮT BUỘC: Không khuyên mua thêm các linh kiện đã loại trừ này; hãy nhấn mạnh rằng chi phí đã được dồn tối ưu vào các linh kiện còn lại bên trên.`
+      : "";
 
     // Tạo phần phân tích kỹ thuật thông minh cho game / tác vụ
     let buildIntro = "";
@@ -2107,7 +2222,7 @@ Yêu cầu trả lời bắt buộc:
       const promptToLlm = `${effectiveSystemPrompt}
 Khách hàng muốn build PC với yêu cầu: "${message}".
 Cấu hình đề xuất (ngân sách ~${effectiveBudget.toLocaleString("vi-VN")}đ):
-${components.map(c => `- ${(c.componentType || c.componentLabel || "").toUpperCase()}: ${c.name} (${Number(c.price).toLocaleString("vi-VN")}đ)`).join("\n")}
+${components.map(c => `- ${(c.componentType || c.componentLabel || "").toUpperCase()}: ${c.name} (${Number(c.price).toLocaleString("vi-VN")}đ)`).join("\n")}${excludedPromptBlock}
 Tổng chi phí: ${total.toLocaleString("vi-VN")}đ.
 
 Hãy viết phần tư vấn chuyên sâu, súc tích (khoảng 2-3 đoạn ngắn):
@@ -2124,7 +2239,10 @@ Không cần in lại danh sách gạch đầu dòng tất cả linh kiện vì 
       console.warn("[AI Service] LLM build intro error:", err.message);
     }
 
-    const headerLead = `Mình đã kết nối trực tiếp với PC Mall Rule Engine và tối ưu cấu hình 100% tương thích phần cứng theo nhu cầu **${useCase}** (ngân sách khoảng **${effectiveBudget.toLocaleString("vi-VN")}đ**).`;
+    const excludedLeadSuffix = excludedDetails.length > 0
+      ? ` — đồng thời **Exclusion Engine** đã tự động loại trừ linh kiện bạn có sẵn: **${excludedDetails.map((e) => e.label).join(", ")} (0đ)** để dồn toàn bộ ngân sách sang các linh kiện còn lại`
+      : "";
+    const headerLead = `Mình đã kết nối trực tiếp với PC Mall Rule Engine và tối ưu cấu hình 100% tương thích phần cứng theo nhu cầu **${useCase}** (ngân sách khoảng **${effectiveBudget.toLocaleString("vi-VN")}đ**)${excludedLeadSuffix}.`;
 
     if (!buildIntro) {
       buildIntro = [
@@ -2506,6 +2624,7 @@ async function askBuildAdvisor(userId, buildId, payload: AdvisorInput = {}) {
 export {
   PC_MALL_SALES_SYSTEM_PROMPT,
   classifyAiQuestion,
+  extractExcludedComponentTypes,
   sanitizeAiReply,
   askDatabaseGroundedAdvisor as askTechnicalAdvisor,
   askBuildAdvisor,

@@ -1332,7 +1332,7 @@ class PcBuilderService {
     const isGpuFirst = /(aaa|render|rendering|editing|do_hoa|ai|deep|workstation)/i.test(String(useCase || ""));
 
     let gpuItem: any = null;
-    let gpuTdp = 0;
+    let gpuTdp = excluded.includes("gpu") && !/office|van\s*phong|văn\s*phòng/i.test(String(useCase || "")) ? 170 : 0;
     let cpuItem: any = null;
     let cpuSocket = "LGA1700";
     let cpuTdp = 65;
@@ -1744,6 +1744,24 @@ class PcBuilderService {
       ratios.cpu = Math.max(0.15, ratios.cpu - 0.04);
     }
 
+    const validExcludeSlots = new Set(["cpu", "mainboard", "ram", "gpu", "storage", "psu", "case", "cooling"]);
+    const excludedTypes: string[] = Array.isArray(payload.excludedTypes)
+      ? Array.from(
+          new Set(
+            payload.excludedTypes
+              .map((t: any) => String(t || "").toLowerCase().trim())
+              .filter((t: string) => validExcludeSlots.has(t))
+          )
+        )
+      : [];
+
+    // Đặt tỷ trọng các linh kiện khách đã có sẵn về 0 để dồn 100% ngân sách sang phần còn lại
+    for (const ex of excludedTypes) {
+      if (ex in ratios) {
+        ratios[ex] = 0;
+      }
+    }
+
     // Normalize ratios để tổng các tỷ lệ luôn bằng ~1.0
     const totalRatioSum = Object.values(ratios).reduce((sum, val) => sum + val, 0);
     if (totalRatioSum > 0) {
@@ -1769,7 +1787,8 @@ class PcBuilderService {
     const candidateOptions = {
       futureNeed,
       colorScheme: candidateColorScheme,
-      caseStyle: candidateCaseStyle
+      caseStyle: candidateCaseStyle,
+      excludedTypes
     };
 
     // Generate 3 Candidates concurrently

@@ -1,6 +1,6 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
-import { classifyAiQuestion, sanitizeAiReply } from "../src/modules/ai/ai.service";
+import { classifyAiQuestion, extractExcludedComponentTypes, sanitizeAiReply } from "../src/modules/ai/ai.service";
 
 describe("AI Intent Classification (Component Advice vs Full PC Build)", () => {
   test("routes single-component & standard comparison questions with PC budget context to general_knowledge", () => {
@@ -73,6 +73,38 @@ describe("AI Intent Classification (Component Advice vs Full PC Build)", () => {
     const cleaned = sanitizeAiReply(dirty);
     assert.equal(cleaned, "Cần cân nhắc độ tương thích với vỏ case. Áp dụng [LUẬT: COMP-001].");
     assert.equal(cleaned.includes("doc_"), false);
+  });
+
+  test("extractExcludedComponentTypes accurately detects owned/excluded parts without false positives", () => {
+    assert.deepEqual(
+      extractExcludedComponentTypes("Tư vấn cấu hình PC gaming 20 triệu, mình đã có sẵn SSD ở nhà rồi"),
+      ["storage"]
+    );
+    assert.deepEqual(
+      extractExcludedComponentTypes("Build PC gaming 18tr không lấy SSD và vỏ case"),
+      ["storage", "case"]
+    );
+    assert.deepEqual(
+      extractExcludedComponentTypes("Lắp PC đồ họa 25 triệu, tận dụng lại card RTX 3060 cũ với nguồn 750W"),
+      ["gpu", "psu"]
+    );
+    assert.deepEqual(
+      extractExcludedComponentTypes("Build PC 20 triệu, bỏ tản nhiệt và ổ cứng"),
+      ["cooling", "storage"]
+    );
+    assert.deepEqual(
+      extractExcludedComponentTypes("Build PC 20tr RTX 4060, mình đã có sẵn SSD"),
+      ["storage"]
+    );
+    // Không nhận nhầm "bộ PC", "lưu trữ", hay câu hỏi tồn kho cửa hàng
+    assert.deepEqual(
+      extractExcludedComponentTypes("Tư vấn bộ PC gaming 20 triệu có SSD lưu trữ 500GB"),
+      []
+    );
+    assert.deepEqual(
+      extractExcludedComponentTypes("Shop có sẵn SSD NVMe không, tư vấn bộ PC 20 triệu"),
+      []
+    );
   });
 });
 
